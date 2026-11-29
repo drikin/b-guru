@@ -12,6 +12,13 @@ import AVFoundation
 final class VoiceDictation {
     static let shared = VoiceDictation()
 
+    init() {
+        #if DEBUG
+        // 開発用: 覚えた直しを消してから始める（UI テスト）。
+        if ProcessInfo.processInfo.environment["BGURU_DEMO_FORGET"] != nil { DictationReview.forget() }
+        #endif
+    }
+
     /// 聞き取り中の欄（DictationButton ごとの id）。nil = 止まっている。
     private(set) var activeID: UUID?
     /// 始めている途中（許可を聞いている・マイクを開けている）。
@@ -23,6 +30,8 @@ final class VoiceDictation {
     static let bars = 28
     /// 欄の下に出す一言（許可がない など）。
     var notice: (id: UUID, text: String)?
+    /// 聞き終わって、聞き取った文を整えている欄（覚えた直し・端末の中の AI）。
+    private(set) var polishing: UUID?
 
     /// ボイスルーム（"voice"）・オフ会（"offkai"）がマイク・音声を使っている間。どのスレッドからも書く。
     nonisolated(unsafe) static var roomsUsingAudio: Set<String> = []
@@ -40,6 +49,24 @@ final class VoiceDictation {
     @ObservationIgnored private var lastApplied: String?
     @ObservationIgnored private var base = ""
     @ObservationIgnored private var applyText: (@MainActor (String) -> Void)?
+    @ObservationIgnored private var readText: (@MainActor () -> String)?
+    @ObservationIgnored private var sep = ""
+    /// 入れ終わった直後の手直しを見張る（すぐ直し始めたら、直し終わりの差分を覚える）。
+    private struct Watch {
+        let id: UUID
+        let final: String
+        let segment: Range<Int>
+        let at: Date
+        var latest: String
+        var edited = false
+    }
+    @ObservationIgnored private var watch: Watch?
+    @ObservationIgnored private var watchCommit: Task<Void, Never>?
+    /// 入れ終わってから、これより後に始めた手直しは学ばない（オーナーの例は 3 秒。読んで・欄を押して・消し始めるまでに
+    /// 3 秒では足りないことが多いので 8 秒。覚えるのは聞き取った部分の中の短い置き換えだけ）。
+    private let correctionWindow: TimeInterval = 8
+    /// 手がこれだけ止まったら直し終わりとみなす。
+    private let correctionIdle: Duration = .seconds(5)
 
     /// 黙ってこれだけ経つと止める（マイクを開けっぱなしにしない）。
     private let silenceLimit: Duration = .seconds(8)
@@ -47,22 +74,75 @@ final class VoiceDictation {
     func isActive(_ id: UUID) -> Bool { activeID == id }
 
     /// 🎤 を押した: 止まっていれば始める、聞き取り中なら止める。
-    func toggle(id: UUID, current: String, apply: @escaping @MainActor (String) -> Void) {
-        if activeID == id || starting == id { stop(); return }
+    func toggle(id: UUID, read: @escaping @MainActor () -> String, apply: @escaping @MainActor (String) -> Void) {
+        if activeID == id || starting == id { finish(); return }
         stop()
+        commitWatch()
         starting = id
         notice = nil
-        Task { await start(id: id, base: current, apply: apply) }
+        readText = read
+        Task { await start(id: id, base: read(), apply: apply) }
     }
 
-    /// 欄の文字が外から変わった（送って空になった など）: その欄の聞き取りなら止める。
+    /// 欄の文字が外から変わった: 聞き取り中なら止める（送って空になった・手で打った）。
+    /// 入れ終わった直後なら、手直しとして見張る。
     func textChanged(id: UUID, to text: String) {
-        guard activeID == id, text != (lastApplied ?? base) else { return }
+        if activeID == id {
+            if text != (lastApplied ?? base) { stop() }
+            return
+        }
+        guard var w = watch, w.id == id else { return }
+        if !w.edited, text == w.final { return }
+        if text.isEmpty { commitWatch(); return } // 送った（直前の文で覚える）
+        if !w.edited, Date().timeIntervalSince(w.at) > correctionWindow { watch = nil; return }
+        w.edited = true
+        w.latest = text
+        watch = w
+        watchCommit?.cancel()
+        let idle = correctionIdle
+        watchCommit = Task { [weak self] in
+            try? await Task.sleep(for: idle)
+            guard !Task.isCancelled else { return }
+            self?.commitWatch()
+        }
+    }
+
+    /// ✓・黙った・認識が終わった: マイクを止めて、聞き取った部分を整える。
+    func finish() {
+        guard let id = activeID, let apply = applyText, let applied = lastApplied else { stop(); return }
+        let prefix = base + sep
+        let read = readText
         stop()
+        guard applied.hasPrefix(prefix) else { return }
+        let heard = String(applied.dropFirst(prefix.count))
+        guard !heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        polishing = id
+        Task {
+            let fixed = await DictationReview.polish(heard)
+            if polishing == id { polishing = nil }
+            // 整えている間に本人が打っていたら、そちらを優先（上書きしない）。
+            guard read?() == applied else { return }
+            let final = prefix + fixed
+            if fixed != heard {
+                NSLog("[dictation] polished %d → %d chars", heard.count, fixed.count)
+                apply(final)
+            }
+            watch = Watch(id: id, final: final, segment: prefix.count..<final.count, at: Date(), latest: final)
+        }
+    }
+
+    private func commitWatch() {
+        watchCommit?.cancel()
+        watchCommit = nil
+        guard let w = watch else { return }
+        watch = nil
+        guard w.edited, w.latest != w.final else { return }
+        DictationReview.remember(DictationLogic.corrections(final: w.final, edited: w.latest, segment: w.segment))
     }
 
     /// ✕: 聞き取りをやめて、始める前の文に戻す。
     func cancel() {
+        if polishing != nil { polishing = nil }
         if activeID != nil || starting != nil, let apply = applyText {
             let b = base
             stop()
@@ -117,6 +197,8 @@ final class VoiceDictation {
         req.taskHint = .dictation
         let usesOnDevice = onDevice && rec.supportsOnDeviceRecognition
         if usesOnDevice { req.requiresOnDeviceRecognition = true }
+        // 本人が前に直した言葉を聞き取りやすく。
+        req.contextualStrings = DictationReview.hints
 
         let engine = AVAudioEngine()
         do {
@@ -146,15 +228,11 @@ final class VoiceDictation {
         self.request = req
         self.base = base
         self.applyText = apply
+        let sep = Self.separator(after: base)
+        self.sep = sep
         starting = nil
         activeID = id
         armSilence(id: id)
-
-        // 前の文の後ろに続ける。英数字どうしだけ空白を挟む。
-        let sep: String = {
-            guard let last = base.last, !last.isWhitespace else { return "" }
-            return last.isASCII && (last.isLetter || last.isNumber) ? " " : ""
-        }()
         task = Self.recognize(rec, request: req) { [weak self] text, done, err in
             Task { @MainActor in
                 guard let self, self.activeID == id else { return }
@@ -180,15 +258,23 @@ final class VoiceDictation {
                         self.armSilence(id: id)
                     }
                 }
-                if done { self.stop() }
+                if done { self.finish() }
             }
         }
+    }
+
+    /// 前の文の後ろに続ける。英数字どうしだけ空白を挟む。
+    private static func separator(after base: String) -> String {
+        guard let last = base.last, !last.isWhitespace else { return "" }
+        return last.isASCII && (last.isLetter || last.isNumber) ? " " : ""
     }
 
     #if DEBUG
     private func startDemo(id: UUID, base: String, words: String, apply: @escaping @MainActor (String) -> Void) {
         self.base = base
         self.applyText = apply
+        let sep = Self.separator(after: base)
+        self.sep = sep
         starting = nil
         activeID = id
         let chars = Array(words)
@@ -202,7 +288,7 @@ final class VoiceDictation {
                 self.levels.removeFirst()
                 self.levels.append(v)
                 if i < chars.count, i % 2 == 0 {
-                    let t = base + String(chars[0...min(chars.count - 1, i + 1)])
+                    let t = base + sep + String(chars[0...min(chars.count - 1, i + 1)])
                     self.lastApplied = t
                     apply(t)
                 }
@@ -218,7 +304,7 @@ final class VoiceDictation {
         silence = Task { [weak self] in
             try? await Task.sleep(for: limit)
             guard !Task.isCancelled, let self, self.activeID == id else { return }
-            self.stop()
+            self.finish()
         }
     }
 
@@ -279,12 +365,20 @@ struct DictationButton: View {
     var body: some View {
         let on = dictation.isActive(id) || dictation.starting == id
         Group {
-            if on {
+            if dictation.polishing == id {
+                // 聞き終わって整えている間（覚えた直し・端末の中の AI）。
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 30, height: height)
+                    .help("聞き取った文を整えています")
+                    .accessibilityLabel("聞き取った文を整えています")
+                    .accessibilityIdentifier("bguru-dictation-polishing")
+            } else if on {
                 pill
                     .transition(.scale(scale: 0.6, anchor: .trailing).combined(with: .opacity))
             } else {
                 Button {
-                    withAnimation(.snappy(duration: 0.2)) { dictation.toggle(id: id, current: text) { v in text = v } }
+                    withAnimation(.snappy(duration: 0.2)) { dictation.toggle(id: id, read: { text }) { v in text = v } }
                 } label: {
                     Image(systemName: "mic")
                         .font(.system(size: size, weight: .regular))
@@ -294,7 +388,7 @@ struct DictationButton: View {
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("音声入力")
-                .accessibilityIdentifier("dictation")
+                .accessibilityIdentifier("bguru-dictation")
                 .help("音声入力（話した言葉をここに入れます）")
             }
         }
@@ -324,14 +418,14 @@ struct DictationButton: View {
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("音声入力をやめる")
-            .accessibilityIdentifier("dictation-cancel")
+            .accessibilityIdentifier("bguru-dictation-cancel")
 
             DictationWaveform(levels: dictation.levels, active: listening)
                 .frame(width: 48, height: side * 0.8)
                 .accessibilityHidden(true)
 
             Button {
-                withAnimation(.snappy(duration: 0.2)) { dictation.stop() }
+                withAnimation(.snappy(duration: 0.2)) { dictation.finish() }
             } label: {
                 Image(systemName: "checkmark")
                     .font(.system(size: side * 0.42, weight: .bold))
@@ -343,7 +437,7 @@ struct DictationButton: View {
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("音声入力を止める")
-            .accessibilityIdentifier("dictation-done")
+            .accessibilityIdentifier("bguru-dictation-done")
         }
         .padding(.horizontal, 4)
         .frame(height: height)

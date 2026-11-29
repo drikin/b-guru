@@ -80,12 +80,25 @@ object Dictation {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private const val SILENCE_MS = 8_000L
 
+    private var appCtx: Context? = null
+    /** 入れ終わった直後の手直しを見張る（すぐ直し始めたら、直し終わりの差分を覚える）。 */
+    private class Watch(val id: Long, val final: String, val segStart: Int, val at: Long) {
+        var latest = final
+        var edited = false
+    }
+    private var watch: Watch? = null
+    private const val CORRECTION_WINDOW_MS = 8_000L // 読んで・押して・消し始めるまで（iOS/Mac と同じ）
+    private const val CORRECTION_IDLE_MS = 5_000L
+    private val commitWatchRunnable = Runnable { commitWatch() }
+
     private var nextId = 1L
     fun newId(): Long = nextId++
 
     fun toggle(ctx: Context, id: Long, current: String, apply: (String) -> Unit) {
-        if (activeId == id) { stop(); return }
+        if (activeId == id) { finish(); return }
         stop()
+        commitWatch()
+        appCtx = ctx.applicationContext
         notice = null
         if (audioBusy()) { notice = id to "ボイスルーム・オフ会の間は音声入力を使えません"; return }
         if (!SpeechRecognizer.isRecognitionAvailable(ctx)) { notice = id to "この端末では音声認識を使えません"; return }
@@ -98,9 +111,44 @@ object Dictation {
         main.postDelayed(silenceCheck, 1000)
     }
 
-    /** 欄の文字が外から変わった: その欄なら止める。 */
+    /** 欄の文字が外から変わった: 聞き取り中なら止める。入れ終わった直後なら手直しとして見張る。 */
     fun textChanged(id: Long, text: String) {
-        if (activeId == id && text != lastApplied) stop()
+        if (activeId == id) { if (text != (lastApplied ?: base)) stop(); return }
+        val w = watch?.takeIf { it.id == id } ?: return
+        if (!w.edited && text == w.final) return
+        if (text.isEmpty()) { commitWatch(); return } // 送った（直前の文で覚える）
+        if (!w.edited && System.currentTimeMillis() - w.at > CORRECTION_WINDOW_MS) { watch = null; return }
+        w.edited = true
+        w.latest = text
+        main.removeCallbacks(commitWatchRunnable)
+        main.postDelayed(commitWatchRunnable, CORRECTION_IDLE_MS)
+    }
+
+    /** ✓・黙った: 止めて、覚えた直し（2 回以上）を当て、手直しの見張りを始める。 */
+    fun finish() {
+        val id = activeId
+        val a = apply
+        val applied = lastApplied
+        val b = base
+        stop()
+        if (id == null || a == null || applied == null || !applied.startsWith(b)) return
+        val ctx = appCtx ?: return
+        val prefix = applied.substring(0, b.length) + applied.substring(b.length).takeWhile { it == ' ' }
+        val heardPart = applied.substring(prefix.length)
+        if (heardPart.isBlank()) return
+        val fixed = DictationMemory.applyKnown(heardPart, DictationMemory.load(ctx))
+        val final = prefix + fixed
+        if (fixed != heardPart) a(final)
+        watch = Watch(id, final, prefix.length, System.currentTimeMillis())
+    }
+
+    private fun commitWatch() {
+        main.removeCallbacks(commitWatchRunnable)
+        val w = watch ?: return
+        watch = null
+        val ctx = appCtx ?: return
+        if (!w.edited || w.latest == w.final) return
+        DictationMemory.rememberAll(ctx, DictationMemory.corrections(w.final, w.latest, w.segStart, w.final.length))
     }
 
     /** ✕: やめて、始める前の文に戻す。 */
@@ -125,7 +173,7 @@ object Dictation {
     private val silenceCheck = object : Runnable {
         override fun run() {
             if (activeId == null) return
-            if (System.currentTimeMillis() - lastHeardAt > SILENCE_MS) stop() else main.postDelayed(this, 1000)
+            if (System.currentTimeMillis() - lastHeardAt > SILENCE_MS) finish() else main.postDelayed(this, 1000)
         }
     }
 
@@ -187,6 +235,11 @@ object Dictation {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ja-JP")
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            .apply {
+                // 本人が前に直した言葉を聞き取りやすく（Android 13 以降）。
+                val hints = DictationMemory.hints(DictationMemory.load(ctx))
+                if (android.os.Build.VERSION.SDK_INT >= 33 && hints.isNotEmpty()) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(hints))
+            }
         runCatching { r.startListening(intent) }.onFailure { notice = id to "音声認識を始められませんでした"; stop() }
     }
 }
@@ -240,7 +293,7 @@ fun DictationIcon(state: TextFieldState, enabled: Boolean = true) {
                 }
             }
             Box(
-                Modifier.size(28.dp).clip(CircleShape).background(fg).clickable { Dictation.stop() }.semantics { contentDescription = "音声入力を止める" },
+                Modifier.size(28.dp).clip(CircleShape).background(fg).clickable { Dictation.finish() }.semantics { contentDescription = "音声入力を止める" },
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.surface, modifier = Modifier.size(16.dp)) }
         }

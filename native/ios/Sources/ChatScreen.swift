@@ -445,12 +445,15 @@ private struct ChatComposerBar: View {
     /// Empty the composer after a send — also when dictation or the Japanese IME
     /// still holds uncommitted text, which used to stay in the field.
     private func clearComposer(sent text: String) {
+        // 送る前に入力欄にフォーカスがあったときだけ戻す（打っていた人はキーボードがそのまま）。
+        // 🎤 音声入力で欄に触れずに入れて送ったときはキーボードを出さない（オーナー 2026-11-29）。
+        let keepKeyboard = composer.focused
         justSent = (text, Date())
         composer.draft = ""
         composerGeneration += 1        // new field: the old one's marked text / dictation goes away
         let composer = composer
         DispatchQueue.main.async {
-            composer.focused = true     // keep the keyboard up on the new field
+            if keepKeyboard { composer.focused = true } // keep the keyboard up on the new field
             if composer.draft == text { composer.draft = "" }
         }
     }

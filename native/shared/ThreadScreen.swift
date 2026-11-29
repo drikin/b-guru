@@ -210,11 +210,13 @@ struct ThreadScreen: View {
 
     private func sendReply(whisper: Bool = false) {
         guard draft.canSend else { return }
+        // 送る前に返信欄にフォーカスがあったときだけ戻す（🎤 音声入力で入れて送ったときはキーボードを出さない）。
+        let keepKeyboard = replyFocused
         Task {
             if let post = await draft.send(api: timeline.api, parentId: id, whisper: whisper) {
                 replies.append(post)
                 timeline.didPublish(post, whisper: whisper)
-                replyFocused = true
+                if keepKeyboard { replyFocused = true }
             }
         }
     }
