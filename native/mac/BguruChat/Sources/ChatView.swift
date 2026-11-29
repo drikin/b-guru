@@ -387,6 +387,8 @@ private struct ChatMessageList: View {
 
 /// [📷] [message … 😊] [send], the mention suggestions and the photos to send.
 private struct ChatComposerBar: View {
+    /// 🎤 で聞いている間（写真・ビーグルのボタンを隠してカプセルの場所を空ける）。
+    @State private var dictating = false
     let store: ChatStore
     let pin: PinState
     @Bindable var composer: ChatComposerModel
@@ -421,7 +423,7 @@ private struct ChatComposerBar: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 // [📷] [message … 😊] [send], one height, bottoms aligned (a long draft grows upwards).
-                if composer.editingId == nil, store.capabilities?.canSendChatImages == true {
+                if !dictating, composer.editingId == nil, store.capabilities?.canSendChatImages == true {
                     Button { importing = true } label: {
                         Image(systemName: "photo").font(.app(size: 15))
                             .frame(width: 26, height: Self.composerHeight)
@@ -432,7 +434,7 @@ private struct ChatComposerBar: View {
                         .help("写真を付ける（ドラッグ＆ドロップ・⌘V でも）")
                         .accessibilityLabel("写真を付ける")
                 }
-                if composer.editingId == nil, store.canAskBeagle {
+                if !dictating, composer.editingId == nil, store.canAskBeagle {
                     BeagleCallButton(composer: composer, size: 15, height: Self.composerHeight)
                 }
                 TextField(composer.editingId == nil ? "メッセージ（Enter 送信・⇧Enter 改行）" : "編集内容（Enter 保存）",
@@ -483,6 +485,8 @@ private struct ChatComposerBar: View {
                     }
                     .background(RoundedRectangle(cornerRadius: 9).fill(Color(nsColor: .textBackgroundColor)))
                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.12)))
+                // 🎤 音声入力。
+                DictationButton(text: $composer.draft, size: 15, height: Self.composerHeight, isOn: $dictating)
                 let canSubmit = !((composer.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (composer.editingId != nil || photos.images.isEmpty)) || !(store.capabilities?.canSend ?? true))
                 Button(action: submit) {
                     Image(systemName: composer.editingId == nil ? "paperplane.fill" : "checkmark")
@@ -531,6 +535,7 @@ private struct ChatComposerBar: View {
     }
 
     private func submit() {
+        VoiceDictation.shared.stop()
         if let first = mentionMatches.first {
             pickMention(first) // Return with suggestions open = complete, not send
             return

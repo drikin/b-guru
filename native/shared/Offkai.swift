@@ -80,7 +80,10 @@ final class OffkaiStore {
     /// 「⬇ まとめて保存」の進み具合（アルバムを閉じたら中止）。
     let saver: OffkaiAlbumSaver
     private(set) var audio: Audio = .off {
-        didSet { if audio == .off, oldValue != .off { readingEnded?() } } // out of the sound: stop reading (ChatStore decides)
+        didSet {
+            if audio == .off, oldValue != .off { readingEnded?() } // out of the sound: stop reading (ChatStore decides)
+            if (audio != .off) != (oldValue != .off) { VoiceDictation.setRoom("offkai", using: audio != .off) }
+        }
     }
     /// My microphone is going out to the room.
     private(set) var speaking = false

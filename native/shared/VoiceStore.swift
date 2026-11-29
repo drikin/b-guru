@@ -27,7 +27,9 @@ final class VoiceStore {
 
     /// Server's view of the room (for people who have not joined).
     private(set) var roomInfo: VoiceRoomInfo?
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle {
+        didSet { if (phase != .idle) != (oldValue != .idle) { VoiceDictation.setRoom("voice", using: phase != .idle) } }
+    }
     /// People in the room while I am in it (me first), from LiveKit itself.
     private(set) var members: [Member] = []
     private(set) var micOn = false

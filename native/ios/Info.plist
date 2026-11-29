@@ -27,7 +27,9 @@
 	<key>NSCameraUsageDescription</key>
 	<string>タイムラインやチャットに付ける写真をその場で撮るときにカメラを使います。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>ボイスルームで話すときだけマイクを使います。録音はしません。</string>
+	<string>ボイスルームで話すときと、🎤 音声入力のときだけマイクを使います。録音はしません。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>🎤 音声入力で、話した言葉を文字にします。できる端末では端末の中だけで文字にします。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>オフ会のアルバムの写真を写真アプリに保存します。</string>
 	<key>UIApplicationSceneManifest</key>

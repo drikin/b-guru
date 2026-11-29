@@ -323,6 +323,8 @@ private struct ChatComposerBar: View {
     @State private var composerGeneration = 0
     /// What was just sent, to swallow a late echo of it (dictation finalising after Send).
     @State private var justSent: (text: String, at: Date)?
+    /// 🎤 で聞いている間（写真・カメラ・ビーグルのボタンを隠してカプセルの場所を空ける）。
+    @State private var dictating = false
 
     private var photos: PostDraft { composer.photos }
 
@@ -347,7 +349,7 @@ private struct ChatComposerBar: View {
                 if let e = photos.error { Text(e).font(.caption).foregroundStyle(.red) }
             }
             HStack(alignment: .bottom, spacing: 8) {
-                if composer.editingId == nil, store.capabilities?.canSendChatImages == true {
+                if !dictating, composer.editingId == nil, store.capabilities?.canSendChatImages == true {
                     PhotosPicker(selection: Bindable(photos).picks, maxSelectionCount: max(1, photos.maxImages - photos.images.count), matching: .images) {
                         Image(systemName: "photo").font(.system(size: 22))
                             .frame(width: 30, height: 36)
@@ -359,7 +361,7 @@ private struct ChatComposerBar: View {
                             .frame(width: 30, height: 36)
                     }
                 }
-                if composer.editingId == nil, store.canAskBeagle {
+                if !dictating, composer.editingId == nil, store.canAskBeagle {
                     BeagleCallButton(composer: composer, size: 21, height: 36)
                 }
                 // Hardware keyboard (iPad): Return sends, Shift+Return is a newline, and the
@@ -394,6 +396,8 @@ private struct ChatComposerBar: View {
                         let limit = store.capabilities?.maxBody ?? 1000
                         if v.count > limit { composer.draft = String(v.prefix(limit)) }
                     }
+                // 🎤 音声入力（押してもキーボードは出ない）。
+                DictationButton(text: $composer.draft, size: 21, height: 36, isOn: $dictating)
                 Button(action: submit) {
                     Image(systemName: composer.editingId == nil ? "arrow.up.circle.fill" : "checkmark.circle.fill")
                         .font(.system(size: 30))
@@ -417,6 +421,7 @@ private struct ChatComposerBar: View {
     }
 
     private func submit() {
+        VoiceDictation.shared.stop()
         if let first = mentionMatches.first {
             pickMention(first) // Return with suggestions open = complete, not send
             return

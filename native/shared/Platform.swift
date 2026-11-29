@@ -287,14 +287,22 @@ struct PostTextInput: View {
     #endif
 
     var body: some View {
+        // 🎤 音声入力は欄の右（押してもキーボードは出ない）。
+        HStack(alignment: .bottom, spacing: 4) {
+            field
+            DictationButton(text: $text, size: 18, height: 28)
+        }
+    }
+
+    @ViewBuilder private var field: some View {
         #if os(iOS)
         ComposerTextView(text: $text, isFocused: $isFocused, placeholder: placeholder,
-                         minLines: minLines, maxLines: maxLines, onSubmit: onSubmit, onPasteImage: onPasteImage)
+                         minLines: minLines, maxLines: maxLines, onSubmit: { VoiceDictation.shared.stop(); onSubmit() }, onPasteImage: onPasteImage)
         #else
         TextField(ComposerHint.with(placeholder), text: $text, axis: .vertical)
             .lineLimit(minLines...maxLines)
             .focused($focused)
-            .returnSends(onSubmit)
+            .returnSends { VoiceDictation.shared.stop(); onSubmit() }
             .onChange(of: isFocused, initial: true) { _, v in if focused != v { focused = v } }
             .onChange(of: focused) { _, v in if isFocused != v { isFocused = v } }
         #endif

@@ -89,6 +89,11 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
     val scriptTab = NetaTabStore(api.token)
     /** 🍻 オフ会 — only when the server turns it on for this member (capabilities.offkai). */
     val offkai: OffkaiStore = OffkaiStore(api, app.applicationContext, reader, readerWanted = { chatReading }).also { it.fallbackMe = { myUserId } }
+
+    init {
+        // 🎤 音声入力はボイスルーム・オフ会で音声を使っている間は使わない。
+        Dictation.audioBusy = { voice.inRoom || offkai.phase != OffkaiStore.Phase.IDLE }
+    }
     private val voiceApp = app.applicationContext
     /** Bumped by a voice_handoff tap and a chat notification ([reveal]): the phone pager / the wide layout shows the chat. */
     var chatRevealTick by mutableIntStateOf(0); private set

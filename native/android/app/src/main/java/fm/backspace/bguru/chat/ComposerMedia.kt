@@ -198,6 +198,8 @@ fun PhotoTextField(
         placeholder = placeholder,
         keyboardOptions = keyboardOptions,
         lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = minLines, maxHeightInLines = maxLines),
+        // 🎤 音声入力（押しても欄にフォーカスしない＝キーボードを出さない）。
+        trailingIcon = { DictationIcon(state, enabled) },
         shape = shape,
         colors = colors,
     )

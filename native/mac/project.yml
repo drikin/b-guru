@@ -69,7 +69,8 @@ targets:
         SUScheduledCheckInterval: 21600
         # Sandboxed app: the installer runs through Sparkle's launcher XPC service.
         SUEnableInstallerLauncherService: true
-        NSMicrophoneUsageDescription: ボイスルームで話すときだけマイクを使います。録音はしません。
+        NSMicrophoneUsageDescription: ボイスルームで話すときと、🎤 音声入力のときだけマイクを使います。録音はしません。
+        NSSpeechRecognitionUsageDescription: 🎤 音声入力で、話した言葉を文字にします。できる端末では端末の中だけで文字にします。
     entitlements:
       path: BguruChat/BguruChat.entitlements
       properties:
@@ -135,7 +136,8 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
         ITSAppUsesNonExemptEncryption: false
-        NSMicrophoneUsageDescription: ボイスルームで話すときだけマイクを使います。録音はしません。
+        NSMicrophoneUsageDescription: ボイスルームで話すときと、🎤 音声入力のときだけマイクを使います。録音はしません。
+        NSSpeechRecognitionUsageDescription: 🎤 音声入力で、話した言葉を文字にします。できる端末では端末の中だけで文字にします。
         # The camera takes a photo for a post or a chat message (「カメラで撮る」).
         NSCameraUsageDescription: タイムラインやチャットに付ける写真をその場で撮るときにカメラを使います。
         # 🍻 アルバムの「⬇ まとめて保存」（追加だけ。写真アプリの中は読まない）。

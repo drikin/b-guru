@@ -127,7 +127,10 @@ final class ComposerUITextView: UITextView {
         NSLayoutConstraint.activate([
             placeholderLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             placeholderLabel.topAnchor.constraint(equalTo: topAnchor),
+            // 欄が狭いとき（🎤 を足した横など）案内文が欄の外にはみ出さないよう、欄の幅で切る。
+            placeholderLabel.widthAnchor.constraint(lessThanOrEqualTo: frameLayoutGuide.widthAnchor),
         ])
+        placeholderLabel.lineBreakMode = .byTruncatingTail
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
