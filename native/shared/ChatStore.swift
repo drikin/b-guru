@@ -281,6 +281,16 @@ final class ChatStore {
         backgroundClose = nil
         inBackground = background
         if background, !offkai.readsChat { speaker.stop() } // the chat's switch reads only in front
+        #if DEBUG
+        // BGURU_DEMO_AWAY_MESSAGES=N (demo): N messages from others arrive while the app is in the background.
+        if background, debugOffline, let n = Int(ProcessInfo.processInfo.environment["BGURU_DEMO_AWAY_MESSAGES"] ?? "") {
+            let base = (rows.map(\.message.id).max() ?? 0) + 1
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                for k in 0..<n { debugReceive("裏にいる間の新着 \(k + 1) 件目です", id: base + k, author: ["mazzo", "takuto"][k % 2]) }
+            }
+        }
+        #endif
         if background {
             backgroundClose = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(30))

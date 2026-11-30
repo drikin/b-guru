@@ -31,6 +31,21 @@ struct ChatScrolling: ViewModifier {
     /// When the list last went to a notification's message: the unread line / the bottom that
     /// coming on screen (and the app coming back) would also ask for must not take it away.
     @State private var jumpedAt = Date.distantPast
+    /// When the chat last came on screen, and when the member last scrolled by hand. The unread line
+    /// that the reconnect's list finds (up to 15 s after coming back) must not take the list away
+    /// from where they have scrolled to meanwhile.
+    @State private var shownAt = Date()
+    @State private var handScrolledAt = Date.distantPast
+
+    /// Whether coming on screen with unread messages opens the list at the 「ここから未読」 line: only
+    /// when the member was at the newest (the line is then right after what they had read). Reading
+    /// further up when the app went to the background or the page was swiped away, the list stays
+    /// where they were and 「↓ 新着 N」 shows (drikin 2026-11-30「アプリが裏面に回って戻ってくると
+    /// スクロール位置が変なところに行って、前回のスクロール位置がキープされない」— the messages that
+    /// came in meanwhile took the list to their line, away from what was being read).
+    private var opensAtUnread: Bool {
+        (atBottom || leftAtBottom) && handScrolledAt < shownAt
+    }
 
     /// A notification's message (`store.reveal`): there once the chat is on screen and the list
     /// holds it — a tap that launched the app comes before the first messages, a tap from another
@@ -132,6 +147,7 @@ struct ChatScrolling: ViewModifier {
         content
             .keepsBottomOnResize(Self.anchorsSizeChanges && atBottom && onScreen)
             .modifier(BottomTracker(atBottom: $atBottom, place: place, grewAtBottom: followGrowth))
+            .modifier(HandScrollTracker { handScrolledAt = Date() })
             .onChange(of: store.scrollTarget) { _, _ in jumpToTarget() }
             .onChange(of: store.rows.last?.id) { _, _ in
                 if jumpToTarget() { return }
@@ -157,13 +173,14 @@ struct ChatScrolling: ViewModifier {
                 if store.scrollTarget != nil || justJumped { openPending = false; return }
                 if onScreen {
                     openPending = false
-                    scrollToUnread()
+                    if opensAtUnread { scrollToUnread() }
                 } else {
                     openPending = true
                 }
             }
             .onChange(of: onScreen) { _, shown in
                 guard shown else { leftAtBottom = atBottom; return }
+                shownAt = Date()
                 // After the rows caught up (the list unfreezes in the same update) and after a
                 // jump the same update asked for (a notification's message, the unread line).
                 DispatchQueue.main.async {
@@ -171,7 +188,7 @@ struct ChatScrolling: ViewModifier {
                         openPending = false
                     } else if openPending {
                         openPending = false
-                        scrollToUnread()
+                        if opensAtUnread { scrollToUnread() }
                     } else if atBottom || leftAtBottom, store.scrollTarget == nil, store.highlightId == nil,
                               Date().timeIntervalSince(wentToUnreadAt) > 1 {
                         atBottom = true
@@ -305,6 +322,20 @@ private struct BottomTracker: ViewModifier {
                     flips = flips.filter { Date().timeIntervalSince($0) < 2 } + [Date()]
                     if flips.count == 20 { HangWatch.note("chat atBottom flipped 20 times in 2 s") }
                 }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// Calls `scrolled` when the member drags the list (macOS 15 / iOS 18+; not the list's own scrolls).
+private struct HandScrollTracker: ViewModifier {
+    let scrolled: () -> Void
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, iOS 18.0, *) {
+            content.onScrollPhaseChange { _, phase in
+                if phase == .interacting { scrolled() }
             }
         } else {
             content
