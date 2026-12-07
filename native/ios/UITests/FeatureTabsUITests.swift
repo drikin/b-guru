@@ -34,6 +34,16 @@ final class FeatureTabsUITests: XCTestCase {
         sleep(2)
     }
 
+    /// Polls `cond` every 0.3 s until it holds or `seconds` pass.
+    private func waitUntil(_ seconds: TimeInterval, _ cond: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if cond() { return true }
+            usleep(300_000)
+        }
+        return cond()
+    }
+
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     func testShogiTabFromMoreKeepsChatBeside() throws {
@@ -85,10 +95,11 @@ final class FeatureTabsUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 8), "no ☗ card in the demo chat")
         // The card reads as one element: tap its 「盤を開く」 at the right end.
         card.coordinate(withNormalizedOffset: CGVector(dx: card.frame.width > 300 ? 0.9 : 0.5, dy: 0.5)).tap()
-        sleep(3)
-        shot("shogi-from-card")
+        // Wait for the tab to land (the pager settles over a few hundred ms): one read after a fixed sleep failed
+        // once (2026-12-06, 「ほかのタブ」).
         let more = app.buttons["tab-more"].firstMatch
-        XCTAssertTrue(more.label.contains("将棋"), "the ☗ tab is not the one open (\(more.label))")
+        XCTAssertTrue(waitUntil(8) { more.label.contains("将棋") }, "the ☗ tab is not the one open (\(more.label))")
+        shot("shogi-from-card")
     }
 
     /// iPad landscape (a short left column): the game's top row (‹ ロビーへ, ⋯) stays below the switch, not under it
@@ -124,6 +135,10 @@ final class FeatureTabsUITests: XCTestCase {
         more.tap()
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'タブを並べ替え'")).firstMatch.tap()
         let add = app.buttons["将棋 を上に出す"].firstMatch
+        // A run that failed half way left ☗ in the switch (the simulator keeps the setting): start from the first one.
+        if !add.waitForExistence(timeout: 3) {
+            app.buttons["最初の並びに戻す"].firstMatch.tap()
+        }
         XCTAssertTrue(add.waitForExistence(timeout: 3), "no 将棋 in the arrange sheet")
         add.tap()
         shot("arrange")

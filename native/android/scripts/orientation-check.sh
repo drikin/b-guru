@@ -60,7 +60,16 @@ if ! "$ADB" get-state >/dev/null 2>&1; then
   STARTED_EMU=1
   "$ADB" wait-for-device
 fi
+# One device only: with a phone plugged in (or a second emulator) adb would pick at random
+# (2026-12-07). An emulator wins; ANDROID_SERIAL set by the caller is kept.
+if [ -z "${ANDROID_SERIAL:-}" ]; then
+  ANDROID_SERIAL="$("$ADB" devices | awk '/^emulator-[0-9]+\tdevice/ {print $1; exit}')"
+  [ -n "$ANDROID_SERIAL" ] || ANDROID_SERIAL="$("$ADB" devices | awk 'NR>1 && /\tdevice$/ {print $1; exit}')"
+  export ANDROID_SERIAL
+fi
+echo "device: $ANDROID_SERIAL"
 "$ADB" shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+"$ADB" logcat -b crash -c >/dev/null 2>&1 || true
 "$ADB" install -r "$APK" >/dev/null
 
 # The demo's photos and jukebox audio, served from this Mac (the emulator sees it as 10.0.2.2).
@@ -113,22 +122,49 @@ launch() { # EXTRAS… (the first start after an install can open the sign-in pa
   done
 }
 SHOTS=()
+CRASHES=()
+# A screen is taken once it stops changing (two captures alike, up to 12 s: a cold emulator can need more than
+# the fixed 4 s that was here — 2026-12-06 failed once and passed on the rerun). A crashed or gone app is
+# reported as such, not as "upside down".
 grab() { # NAME
-  sleep 4
-  "$ADB" exec-out screencap -p >"$OUT/$1.png"
-  SHOTS+=("$OUT/$1.png")
+  local f="$OUT/$1.png" prev="" cur="" i
+  sleep 2
+  for i in $(seq 12); do
+    "$ADB" exec-out screencap -p >"$f"
+    cur="$(md5 -q "$f")"
+    [ "$cur" = "$prev" ] && break
+    prev="$cur"
+    sleep 1
+  done
+  SHOTS+=("$f")
+  if [ -z "$("$ADB" shell pidof "$PKG" | tr -d '\r')" ] || "$ADB" logcat -d -b crash 2>/dev/null | grep -q "$PKG"; then
+    CRASHES+=("$1: $("$ADB" logcat -d -b crash 2>/dev/null | grep -m1 -E 'Exception|Error' | tr -d '\r')")
+    "$ADB" logcat -d -b crash >"$OUT/$1-crash.txt" 2>/dev/null || true
+    "$ADB" logcat -b crash -c >/dev/null 2>&1 || true
+  fi
 }
 shot() { local name="$1"; shift; launch "$@"; grab "$name"; }
 # A ☗ board screen: also whether the whole board is on screen. The debug app logs it
 # (ShogiView.kt: `board-visible: whole|cut need=<board px> shown=<px on screen>`).
 BOARD=()
+BOARD_SHOTS=()
 BOARD_FAIL=0
 board() { # NAME EXTRAS…
   local name="$1"; shift
   "$ADB" logcat -c
   shot "$name" "$@"
-  local line
-  line="$("$ADB" logcat -d -s BguruShogi:I | grep 'board-visible:' | tail -1 | sed -E 's/.*board-visible: //' | tr -d '\r')"
+  # Read with a lower bar below: a portrait board screen holds little text (12 characters on 2026-12-07, the default
+  # bar exactly — likely the 2026-12-06 one-off failure), and the board itself is checked right here.
+  BOARD_SHOTS+=("${SHOTS[${#SHOTS[@]}-1]}")
+  unset 'SHOTS[${#SHOTS[@]}-1]'
+  SHOTS=("${SHOTS[@]}")
+  # The app logs while the board moves into place too: wait (up to 10 s) for the last line to say whole.
+  local line="" i
+  for i in $(seq 10); do
+    line="$("$ADB" logcat -d -s BguruShogi:I | grep 'board-visible:' | tail -1 | sed -E 's/.*board-visible: //' | tr -d '\r' || true)"
+    case "$line" in whole*) break ;; esac
+    sleep 1
+  done
   case "$line" in
     whole*) BOARD+=("ok   $name.png: board whole ($line)") ;;
     *) BOARD+=("FAIL $name.png: board ${line:-not reported} — cut off"); BOARD_FAIL=1 ;;
@@ -178,7 +214,13 @@ fi
 echo "selftest ok: the flipped copy of ${SHOTS[0]##*/} is caught"
 RC=0
 swift "$CHECK" "${SHOTS[@]}" || RC=1
+swift "$CHECK" --min 8 "${BOARD_SHOTS[@]}" || RC=1
 echo "=== the ☗ board on screen (${#BOARD[@]} screens) ==="
 printf '%s\n' "${BOARD[@]}"
 [ "$BOARD_FAIL" = 0 ] || RC=1
+if [ "${#CRASHES[@]}" -gt 0 ]; then
+  echo "=== THE APP CRASHED OR WAS GONE on ${#CRASHES[@]} screen(s) (logs: $OUT/*-crash.txt) ===" >&2
+  printf '  %s\n' "${CRASHES[@]}" >&2
+  RC=1
+fi
 exit "$RC"

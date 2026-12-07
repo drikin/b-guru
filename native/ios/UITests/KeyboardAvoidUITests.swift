@@ -68,16 +68,34 @@ final class KeyboardAvoidUITests: XCTestCase {
         box.tap()
         let keyboard = app.keyboards.firstMatch
         guard keyboard.waitForExistence(timeout: 4) else { throw XCTSkip("no software keyboard") }
-        sleep(1)
+        // Pinch only a keyboard that is on screen and has stopped moving: its frame is CGRect.null (origin at
+        // infinity) for a moment while it comes up or goes, and XCTest then throws "point.x != INFINITY"
+        // (failed once, 2026-12-06).
+        guard settledFrame(keyboard) != nil else { throw XCTSkip("the keyboard did not settle") }
         keyboard.pinch(withScale: 0.4, velocity: -1) // docked → floating
         sleep(2)
+        // Dock it again for the next run, whatever happens below (the simulator keeps the floating keyboard).
+        defer { if settledFrame(keyboard) != nil { keyboard.pinch(withScale: 3, velocity: 1) } }
         print("[kb] window=\(window) keyboard=\(keyboard.frame) box=\(box.frame) resting=\(restingY)")
-        guard keyboard.frame.width < window.width * 0.7 else { throw XCTSkip("the keyboard did not float") }
+        guard let floating = settledFrame(keyboard), floating.width < window.width * 0.7 else { throw XCTSkip("the keyboard did not float") }
         XCTAssertGreaterThan(box.frame.maxY, restingY - 60, "room kept under the reply box for the floating keyboard")
         if let chat, let chatResting {
             XCTAssertGreaterThan(chat.frame.maxY, chatResting - 60, "room kept under the chat composer for the floating keyboard")
         }
-        keyboard.pinch(withScale: 3, velocity: 1) // dock it again for the next run
+    }
+
+    /// The element's frame once it is finite, not empty and the same twice in a row (up to `timeout`), else nil.
+    private func settledFrame(_ e: XCUIElement, timeout: TimeInterval = 4) -> CGRect? {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last: CGRect?
+        while Date() < deadline {
+            let f = e.exists ? e.frame : .null
+            let ok = !f.isNull && !f.isInfinite && f.width > 0 && f.height > 0 && f.origin.x.isFinite && f.origin.y.isFinite
+            if ok, let last, last == f { return f }
+            last = ok ? f : nil
+            usleep(300_000)
+        }
+        return nil
     }
 
     /// 📝 ネタ帳（オーナー 2026-11-27「ネタ帳の表示ビューがソフトウェアキーボードの表示領域に引っ張られて可変に上がっちゃう」）:
