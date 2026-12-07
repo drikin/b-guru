@@ -17,22 +17,44 @@ cd "$SCRIPT_DIR/../../mac"   # the shared project.yml lives in native/mac
 
 # Upside-down guard (2026-10-19 / 10-21 regressions): screenshots of the offline demo in the simulator, read
 # with Vision. Boots an iPhone simulator when none is running. SKIP_ORIENTATION=1 skips it.
-if [ "${SKIP_ORIENTATION:-0}" != "1" ]; then
-  echo "=== orientation check (simulator, offline demo) ==="
+# shellcheck source=../../scripts/release-guards.sh
+. "$SCRIPT_DIR/../../scripts/release-guards.sh"
+# Unit tests of the shared logic (native/mac/Tests: the same Swift as the iPhone app, run on the Mac, about 25 s).
+if guard_on TESTS ios "$VERSION"; then
+  echo "=== unit tests (shared logic) ==="
+  xcodegen generate >/dev/null
+  mkdir -p build
+  if ! xcodebuild test -project BguruChat.xcodeproj -scheme BguruChatTests -destination 'platform=macOS' \
+      -derivedDataPath build/unit -quiet > build/unit-tests.log 2>&1; then
+    grep -E "error:|failed" build/unit-tests.log | tail -20
+    echo "UNIT TESTS FAILED (see native/mac/build/unit-tests.log). Not uploading. SKIP_TESTS=1 to override (logged)." >&2
+    exit 1
+  fi
+fi
+RUN_ORIENT=0; guard_on ORIENTATION ios "$VERSION" && RUN_ORIENT=1
+RUN_FREEZE=0; guard_on FREEZE ios "$VERSION" && RUN_FREEZE=1
+SIM=""
+if [ "$RUN_ORIENT" = 1 ] || [ "$RUN_FREEZE" = 1 ]; then
   SIM="$(xcrun simctl list devices booted | grep -m1 -oE '[0-9A-F-]{36}' || true)"
   if [ -z "$SIM" ]; then
     SIM="$(xcrun simctl list devices available | grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}' || true)"
     [ -n "$SIM" ] && xcrun simctl boot "$SIM" 2>/dev/null || true
     [ -n "$SIM" ] && xcrun simctl bootstatus "$SIM" -b >/dev/null 2>&1 || true
   fi
-  if [ -z "$SIM" ] || ! "$SCRIPT_DIR/orientation-check.sh" "$SIM"; then
-    echo "ORIENTATION CHECK FAILED (or no simulator). Not uploading. SKIP_ORIENTATION=1 to override." >&2
+  [ -n "$SIM" ] || { echo "NO SIMULATOR for the pre-release checks. Not uploading." >&2; exit 1; }
+fi
+if [ "$RUN_ORIENT" = 1 ]; then
+  echo "=== orientation check (simulator, offline demo) ==="
+  if ! "$SCRIPT_DIR/orientation-check.sh" "$SIM"; then
+    echo "ORIENTATION CHECK FAILED. Not uploading. SKIP_ORIENTATION=1 to override (logged)." >&2
     exit 1
   fi
+fi
+if [ "$RUN_FREEZE" = 1 ]; then
   # Freeze guard (2026-10-21: the Mac froze opening a thread with many replies; same shared screen here).
   echo "=== long-thread check (simulator, offline demo) ==="
   if ! "$SCRIPT_DIR/thread-check.sh" "$SIM"; then
-    echo "LONG-THREAD CHECK FAILED: the app stopped responding with a long thread open. Not uploading. SKIP_ORIENTATION=1 to override." >&2
+    echo "LONG-THREAD CHECK FAILED: the app stopped responding with a long thread open. Not uploading. SKIP_FREEZE=1 to override (logged)." >&2
     exit 1
   fi
 fi

@@ -22,18 +22,41 @@ APP="$DD/Build/Products/Release/B-guru Chat.app"
 DMG="$OUT/BguruChat-$VERSION.dmg"
 mkdir -p "$OUT"
 
+# shellcheck source=../../scripts/release-guards.sh
+. "$ROOT/../scripts/release-guards.sh"
+xcodegen generate >/dev/null
+
+# Unit tests of the shared logic (native/mac/Tests, about 25 s). SKIP_TESTS=1 skips (and is logged).
+if guard_on TESTS mac "$VERSION"; then
+  echo "=== 0/6 unit tests ==="
+  mkdir -p "$ROOT/build"
+  if ! xcodebuild test -project BguruChat.xcodeproj -scheme BguruChatTests -destination 'platform=macOS' \
+      -derivedDataPath "$ROOT/build/unit" -quiet > "$ROOT/build/unit-tests.log" 2>&1; then
+    grep -E "error:|failed" "$ROOT/build/unit-tests.log" | tail -20
+    echo "UNIT TESTS FAILED (see build/unit-tests.log). Not releasing." >&2
+    exit 1
+  fi
+fi
+
+# The checks below run on a Debug build of the offline demo.
+RUN_ORIENT=0; guard_on ORIENTATION mac "$VERSION" && RUN_ORIENT=1
+RUN_FREEZE=0; guard_on FREEZE mac "$VERSION" && RUN_FREEZE=1
+if [ "$RUN_ORIENT" = 1 ] || [ "$RUN_FREEZE" = 1 ]; then
+  xcodebuild -project BguruChat.xcodeproj -scheme BguruChat -configuration Debug -derivedDataPath "$ROOT/build/orient" build -quiet
+fi
+
 # Upside-down guard (2026-10-19 / 10-21 regressions): draw every screen of the offline demo in a Debug build
 # and read it with Vision; a screen that reads better flipped fails the release. SKIP_ORIENTATION=1 skips it.
-if [ "${SKIP_ORIENTATION:-0}" != "1" ]; then
+if [ "$RUN_ORIENT" = 1 ]; then
   echo "=== 0/6 orientation check (Debug, offline demo) ==="
-  xcodegen generate >/dev/null
-  xcodebuild -project BguruChat.xcodeproj -scheme BguruChat -configuration Debug -derivedDataPath "$ROOT/build/orient" build -quiet
   ORIENT_OUT="$HOME/Library/Containers/fm.backspace.bguru.chat/Data/tmp/orientation"
   if ! "$ROOT/build/orient/Build/Products/Debug/B-guru Chat.app/Contents/MacOS/B-guru Chat" \
       -selftest "$ORIENT_OUT" -demo -demoJukebox -orientation; then
     echo "ORIENTATION CHECK FAILED: a screen is drawn upside down (see $ORIENT_OUT). Not releasing." >&2
     exit 1
   fi
+fi
+if [ "$RUN_FREEZE" = 1 ]; then
   # Freeze guard (2026-10-21/22: the panel froze with a thread open): refresh the timeline 10 times with a thread
   # open (list at the top / scrolled down, short / long thread), then open a thread with 300 replies, scroll it to
   # the top and back, close and reopen it; fails if the main thread stops answering for 5 s. Offline demo, nothing sent.

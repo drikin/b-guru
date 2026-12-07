@@ -18,10 +18,22 @@ cd "$(dirname "$0")/.."
 # Upside-down guard (2026-10-21 report of the screen drawn flipped): screenshots of the offline
 # demo in the emulator, read with Vision (scripts/orientation-check.sh starts the emulator when
 # none is running). Anything upside down → no release. SKIP_ORIENTATION=1 skips it (emergencies only).
-if [ "${SKIP_ORIENTATION:-0}" != "1" ]; then
+# shellcheck source=../../scripts/release-guards.sh
+. ../scripts/release-guards.sh
+
+# Unit tests (app/src/test, the same as the CI job android-unit). SKIP_TESTS=1 skips (and is logged).
+if guard_on TESTS android "$VERSION"; then
+  echo "=== unit tests ==="
+  if ! ./gradlew -q :app:testDebugUnitTest; then
+    echo "UNIT TESTS FAILED (app/build/reports/tests/testDebugUnitTest/index.html). Not releasing." >&2
+    exit 1
+  fi
+fi
+
+if guard_on ORIENTATION android "$VERSION"; then
   echo "=== orientation check (emulator, offline demo) ==="
   if ! scripts/orientation-check.sh; then
-    echo "ORIENTATION CHECK FAILED. Not releasing. SKIP_ORIENTATION=1 to override." >&2
+    echo "ORIENTATION CHECK FAILED. Not releasing. SKIP_ORIENTATION=1 to override (logged)." >&2
     exit 1
   fi
 fi

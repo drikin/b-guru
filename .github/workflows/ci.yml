@@ -69,6 +69,11 @@ jobs:
       BEAGLE_AI_TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/beagleai
       DM_TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/dm
       WATCH_TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/watch
+      CLUB_VIS_TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/clubvis
+      EMOJI_TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/emoji
+      MUTED_TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/muted
+      OFFKAI_TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/offkai
+      REACTOR_TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/reactor
     steps:
       - uses: actions/checkout@v4
 
@@ -85,21 +90,14 @@ jobs:
         env:
           PGPASSWORD: ci-only
         run: |
-          for d in shogi minigame timeline beagleai dm watch; do
+          for d in shogi minigame timeline beagleai dm watch clubvis emoji muted offkai reactor; do
             psql -h localhost -U postgres -c "CREATE DATABASE $d"
           done
 
       - name: Run DB tests
-        run: >-
-          npx vitest run --no-file-parallelism
-          src/lib/__tests__/shogi-db.test.ts
-          src/lib/__tests__/shogi-commentary-db.test.ts
-          src/lib/__tests__/minigame-db.test.ts
-          src/lib/__tests__/operations-db.test.ts
-          src/lib/__tests__/beagle-ondevice-db.test.ts
-          src/lib/__tests__/beagle-server-db.test.ts
-          src/lib/__tests__/dm-db.test.ts
-          src/lib/__tests__/watch-db.test.ts
+        # The whole suite, one file at a time: a new *-db test is picked up without editing this list
+        # (until 2026-12-07 only 8 of the 28 DB files ran anywhere). 1 to 2 minutes.
+        run: npx vitest run --no-file-parallelism --exclude '.claude/**'
 
   # Android の単体テスト。タイムラインの例題（src/lib/__tests__/fixtures/timeline/）を
   # アプリの自前計算にも読ませ、Web・サーバとずれたら落とす（docs/timeline-spec.md §9）。

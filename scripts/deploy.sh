@@ -44,6 +44,11 @@ cd "$(dirname "$0")/.."
 # Catch it here, before anything leaves this machine.
 echo "=== 0/5 type check (local) ==="
 npx tsc --noEmit -p . || { echo "type errors: not deploying" >&2; exit 1; }
+# Unit tests too (about 20 s). Until 2026-12-07 nothing ran them before a deploy. The DB tests skip here
+# without a database: scripts/test-db.sh runs them on a throwaway Postgres (CI runs them after the push).
+echo "=== 0b/5 unit tests (local) ==="
+npx vitest run --exclude '.claude/**' > /tmp/bguru-vitest.log 2>&1 || { tail -40 /tmp/bguru-vitest.log; echo "tests failed: not deploying" >&2; exit 1; }
+grep -E "Test Files|Tests " /tmp/bguru-vitest.log
 
 echo "=== 1/5 push ==="
 git push origin main
