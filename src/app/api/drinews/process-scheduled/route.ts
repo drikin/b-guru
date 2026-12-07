@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { processScheduledDrinews } from "@/lib/drinews";
+import { bearerMatches } from "@/lib/request-guards";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -10,7 +11,7 @@ export async function POST(req: NextRequest) {
   // Simple shared-secret guard for cron
   const auth = req.headers.get("authorization") || "";
   const secret = process.env.DRINEWS_SCHEDULE_SECRET || "";
-  if (!secret || auth !== `Bearer ${secret}`) {
+  if (!bearerMatches(auth, secret)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

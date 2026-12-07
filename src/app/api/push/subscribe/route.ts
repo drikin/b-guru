@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionEmail } from "@/lib/session";
 import { savePushSubscription, deletePushSubscription } from "@/lib/push";
+import { isAllowedPushEndpoint } from "@/lib/request-guards";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest) {
   if (!endpoint || !p256dh || !auth) {
     return NextResponse.json({ error: "購読情報が不正です" }, { status: 400 });
   }
-  if (!endpoint.startsWith("https://") && !endpoint.startsWith("http://localhost")) {
+  if (!isAllowedPushEndpoint(endpoint) || p256dh.length > 200 || auth.length > 100) {
     return NextResponse.json({ error: "不正なエンドポイントです" }, { status: 400 });
   }
 

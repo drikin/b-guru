@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { syncNewEpisodes } from "@/lib/sync";
+import { bearerMatches } from "@/lib/request-guards";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -8,7 +9,7 @@ export const runtime = "nodejs";
 export async function POST(req: NextRequest) {
   const auth = req.headers.get("authorization");
   const secret = process.env.SYNC_SECRET;
-  if (!secret || auth !== `Bearer ${secret}`) {
+  if (!bearerMatches(auth, secret)) {
     return NextResponse.json({ error: "権限がありません" }, { status: 403 });
   }
 

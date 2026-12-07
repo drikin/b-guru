@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runBeagleTick } from "@/lib/beagle";
+import { bearerMatches } from "@/lib/request-guards";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -11,7 +12,7 @@ export async function POST(req: NextRequest) {
   const auth = req.headers.get("authorization") || "";
   const secret =
     process.env.BEAGLE_SCHEDULE_SECRET || process.env.DRINEWS_SCHEDULE_SECRET || "";
-  if (!secret || auth !== `Bearer ${secret}`) {
+  if (!bearerMatches(auth, secret)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
