@@ -1,35 +1,16 @@
 package fm.backspace.bguru.chat
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -39,9 +20,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
@@ -49,43 +34,17 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-/** The tabs in order: 📰 💬 ✉️ 📝 📻 📜 (✉️ right after 💬 — 「アプリ版の DM を素直にチャットの右のタブに移動」
- *  drikin 2026-11-08; 📝 ネタ帳 between ✉️ and 📻 — 「アプリはそもそも会員限定なので DM とプレイヤーの間のタブに
- *  ネタ帳を実装する」 2026-11-14; 📜 台本 the rightmost — オーナー「アプリは1番右のタブに追加」 2026-11-14;
- *  ✉️ only with DM on, 📝 only with capabilities.neta.tab, 📻 only with the jukebox on, 📜 only with capabilities.neta.scriptTab).
- *  Unit-tested: MainTabsTest.
- *  CLUBS: the phone's club list, a page left of the timeline that is not in the switch
- *  (リュー 2026-11-09「タイムラインからさらに左側にスワイプすると部活一覧が出るようにしても良いかも」→ オーナー「全アプリに作る」). */
-enum class MainTab { TIMELINE, CHAT, DM, NETA, JUKEBOX, SCRIPT, CLUBS }
-
-object MainTabs {
-    /** Phone pages, in order ([clubs]: the club list first, left of the timeline). */
-    fun pages(dm: Boolean, jukebox: Boolean, clubs: Boolean = false, neta: Boolean = false, script: Boolean = false): List<MainTab> =
-        listOfNotNull(MainTab.CLUBS.takeIf { clubs }, MainTab.TIMELINE, MainTab.CHAT, MainTab.DM.takeIf { dm },
-            MainTab.NETA.takeIf { neta }, MainTab.JUKEBOX.takeIf { jukebox }, MainTab.SCRIPT.takeIf { script })
-
-    /** The switch at the top: every page but the club list (it gets no segment). */
-    fun switchTabs(dm: Boolean, jukebox: Boolean, neta: Boolean = false, script: Boolean = false): List<MainTab> =
-        pages(dm, jukebox, neta = neta, script = script)
-
-    /** Wide screen: the right side's switch (the timeline is always on the left). */
-    fun right(dm: Boolean, jukebox: Boolean, neta: Boolean = false, script: Boolean = false): List<MainTab> =
-        pages(dm, jukebox, neta = neta, script = script).drop(1)
-
-    /** The page of [tab], or -1 when that tab is not there. */
-    fun pageOf(tab: MainTab, dm: Boolean, jukebox: Boolean, clubs: Boolean = false, neta: Boolean = false, script: Boolean = false): Int =
-        pages(dm, jukebox, clubs, neta, script).indexOf(tab)
-}
-
-/** Phone: timeline and chat (and the jukebox, when the server turns it on) as pages —
- *  swipe left/right or use the switch at the top (like the iPhone app). Tablet / wide
- *  window: the timeline beside the chat (or the jukebox). The jukebox's mini player
- *  is not shown under the timeline and the chat (drikin 2026-10-20). */
+/** Phone: the club list, then the switch's tabs, then those under 「⋯」 as pages — swipe left/right or use the
+ *  switch at the top (like the iPhone app). Tablet / wide window (≥ 840 dp): the left pane shows the tab chosen in
+ *  its switch (the timeline, ✉️, 📝, 📻, 📜 or ルーム・☗・🎮・🍻・📺), the right pane is always the chat (like the
+ *  iPad — オーナー 2026-12-06). The jukebox's mini player is not shown under the timeline and the chat (drikin 2026-10-20). */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MainScreen(store: ChatStore, timeline: TimelineStore, jukebox: JukeboxStore?, onSignOut: () -> Unit) {
     val wide = LocalConfiguration.current.screenWidthDp >= 840
     val jb = jukebox?.takeIf { store.capabilities?.jukeboxEnabled == true }
+    val context = LocalContext.current
+    val arrangement = remember(context.applicationContext) { TabArrangement(context) }
 
     // ✉️ DM is a tab right after 💬 (drikin 2026-11-08): the list and the conversations live on that page.
     val dm = store.dm.takeIf { it.enabled }
@@ -93,166 +52,176 @@ fun MainScreen(store: ChatStore, timeline: TimelineStore, jukebox: JukeboxStore?
     val netaPath = store.capabilities?.netaTab
     // 📜 台本 the rightmost (オーナー「アプリは1番右のタブに追加」2026-11-14): only when the server gives this token its entrance.
     val scriptPath = store.capabilities?.scriptTab
-
-    @Composable
-    fun Segments(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, badges: Map<Int, Int> = emptyMap()) {
-        // Marks, not words now: segments sized to them, two or three (drikin 2026-10-20).
-        if (labels.size >= 2) { CompactSegments(labels, selected, onSelect, badges); return }
-        SingleChoiceSegmentedButtonRow(Modifier.width(250.dp)) {
-            labels.forEachIndexed { i, label ->
-                SegmentedButton(selected = selected == i, onClick = { onSelect(i) },
-                    shape = SegmentedButtonDefaults.itemShape(i, labels.size), icon = {},
-                    colors = SegmentedButtonDefaults.colors(activeContainerColor = AccentGreen.copy(alpha = 0.18f), activeContentColor = AccentGreen)) {
-                    Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
+    // What this member has (each feature only when on for them).
+    val on = buildSet {
+        if (dm != null) add(MainTab.DM)
+        if (netaPath != null) add(MainTab.NETA)
+        if (jb != null) add(MainTab.JUKEBOX)
+        if (scriptPath != null) add(MainTab.SCRIPT)
+        if (store.room.enabled) add(MainTab.ROOM)
+        if (store.shogi.enabled) add(MainTab.SHOGI)
+        if (store.minigame.enabled) add(MainTab.GAME)
+        if (store.offkai.enabled) add(MainTab.OFFKAI)
+        if (store.watch.enabled) add(MainTab.WATCH)
     }
+    val tabs = Tabs(store, timeline, jb, dm, netaPath, scriptPath, arrangement, onSignOut)
 
     CompositionLocalProvider(LocalWatch provides store.watch.takeIf { it.enabled }) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
-            if (wide) {
-                var right by remember { mutableStateOf(MainTab.CHAT) } // 💬, ✉️, 📝, 📻 or 📜
-                LaunchedEffect(jb?.showTab) { if (jb?.showTab == true) { right = MainTab.JUKEBOX; jb.showTab = false; jb.revealTick++ } }
-                // ✉️ from a notification / a name in the chat: the DM pane.
-                LaunchedEffect(dm?.showPage) { if (dm?.showPage == true) { right = MainTab.DM; dm.showPage = false } }
-                // 「チャットに引用」: show the chat (it takes the quote into its draft).
-                LaunchedEffect(ChatQuote.pending) { if (ChatQuote.pending != null) right = MainTab.CHAT }
-                // ☗ 将棋 from a notification / the chat card: show the chat (the shogi panel is above it).
-                LaunchedEffect(store.shogi.revealTick) { if (store.shogi.revealTick > 0) right = MainTab.CHAT }
-                // 🍻 オフ会 from a notification: show the chat (the panel is above it).
-                LaunchedEffect(store.offkai.revealTick) { if (store.offkai.revealTick > 0) right = MainTab.CHAT }
-                // 🎧 音声をこの端末で続ける (voice_handoff): show the chat (the feature is on it).
-                LaunchedEffect(store.chatRevealTick) { if (store.chatRevealTick > 0) right = MainTab.CHAT }
-                // 📺 「みんなで見る」 over the chat (chat_overlay): the player is a window of the chat, so show the chat.
-                LaunchedEffect(store.watch.revealTick) { if (store.watch.revealTick > 0 && store.chatOverlay) right = MainTab.CHAT }
-                val rightTabs = MainTabs.right(dm != null, jb != null, neta = netaPath != null, script = scriptPath != null)
-                // A tab that went away (DM / ネタ帳 / the jukebox / 台本 turned off): back to the chat.
-                if (right !in rightTabs) right = MainTab.CHAT
-                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-                // A phone on its side with ☗ / 🎮 open: the board / game takes the timeline's place, beside the chat
-                // (ChatScreen puts it there at the full height; above the chat it would be cut off).
-                val panelBeside = right == MainTab.CHAT && store.panelOpen && SidePanelLayout.beside(maxWidth, maxHeight)
-                Row(Modifier.fillMaxSize()) {
-                    if (!panelBeside) {
-                        Row(Modifier.width(420.dp).fillMaxHeight()) {
-                            TimelineScreen(timeline, store.capabilities, tabSwitch = null, onReconnect = onSignOut)
-                        }
-                        VerticalDivider()
-                    }
-                    val labels = rightTabs.map { tabLabel(it, store) }
-                    val badges = rightTabs.indexOf(MainTab.DM).takeIf { it >= 0 }?.let { mapOf(it to (dm?.badgeTotal ?: 0)) } ?: emptyMap()
-                    val switch: (@Composable () -> Unit)? = if (rightTabs.size < 2) null else {
-                        { Segments(labels, rightTabs.indexOf(right), { right = rightTabs[it] }, badges) }
-                    }
-                    when {
-                        jb != null && right == MainTab.JUKEBOX -> JukeboxScreen(jb, store.capabilities, switch, onOpenThread = { timeline.openThread = it })
-                        dm != null && right == MainTab.DM -> PostLinksInApp(timeline) { DMPage(dm, store.members, visible = true, tabSwitch = switch) }
-                        netaPath != null && right == MainTab.NETA -> NetaTabScreen(store.netaTab, netaPath, switch, visible = true)
-                        scriptPath != null && right == MainTab.SCRIPT -> NetaTabScreen(store.scriptTab, scriptPath, switch, visible = true, title = "台本")
-                        else -> PostLinksInApp(timeline) { ChatScreen(store, onSignOut = onSignOut, tabSwitch = switch) }
-                    }
-                }
-                }
-            } else {
-                Pages(store, timeline, jb, dm, netaPath, scriptPath, onSignOut) { labels, selected, onSelect, badges -> Segments(labels, selected, onSelect, badges) }
-            }
+            if (wide) WidePanes(store, timeline, jb, dm, tabs, MainTabs.available(on, wide = true), onSignOut)
+            else Pages(store, timeline, jb, dm, tabs, MainTabs.available(on, wide = false))
         }
         // No mini player under the timeline and the chat (drikin 2026-10-20): the jukebox
         // tab and the playback notification play and pause.
     }
-    // 📺 floating over every page (a 「みんなで見る」 on the timeline opens it here).
-    // (Over the chat — docs/chat-overlay-spec.md — the player is one of the chat's windows instead.)
-    if (!store.chatOverlay && store.watch.open && store.watch.mode == WatchStore.Mode.FLOATING) WatchFloating(store.watch)
+    // 📺 floating over every page (a 「みんなで見る」 on the timeline opens it here; leaving the 📺 tab with a video
+    // on moves the player here).
+    if (store.watch.open && store.watch.mode == WatchStore.Mode.FLOATING) WatchFloating(store.watch)
+    }
+}
+
+/** What both layouts need to draw a tab's page. */
+private class Tabs(
+    val store: ChatStore,
+    val timeline: TimelineStore,
+    val jb: JukeboxStore?,
+    val dm: DMStore?,
+    val netaPath: String?,
+    val scriptPath: String?,
+    val arrangement: TabArrangement,
+    val onSignOut: () -> Unit,
+) {
+    /** One tab's page (not the chat, not the club list). [visible]: the page is the one on screen. */
+    @Composable
+    fun Page(t: MainTab, switch: (@Composable () -> Unit)?, visible: Boolean) {
+        when (t) {
+            MainTab.TIMELINE -> TimelineScreen(timeline, store.capabilities, tabSwitch = switch, onReconnect = onSignOut, visible = visible)
+            // B-guru post links in DMs open the thread in the app too (like the chat).
+            MainTab.DM -> if (dm != null) PostLinksInApp(timeline) { DMPage(dm, store.members, visible = visible, tabSwitch = switch) }
+            // The WebView is the store's: leaving the page (and the pager dropping it) never reloads the page.
+            MainTab.NETA -> if (netaPath != null) NetaTabScreen(store.netaTab, netaPath, switch, visible = visible)
+            MainTab.JUKEBOX -> if (jb != null) {
+                val v by rememberUpdatedState(visible)
+                JukeboxScreen(jb, store.capabilities, switch, visible = { v }, onOpenThread = { timeline.openThread = it })
+            }
+            // 📜: the same machinery as 📝, its own store (its own WebView, login and 6 h clock).
+            MainTab.SCRIPT -> if (scriptPath != null) NetaTabScreen(store.scriptTab, scriptPath, switch, visible = visible, title = "台本")
+            MainTab.ROOM, MainTab.SHOGI, MainTab.GAME, MainTab.OFFKAI, MainTab.WATCH ->
+                PostLinksInApp(timeline) { FeatureTabScreen(t, store, switch, visible) }
+            MainTab.CHAT, MainTab.CLUBS -> Unit
+        }
+    }
+}
+
+/** Wide: the left pane (its switch has no 💬) and the chat on the right, always. */
+@Composable
+private fun WidePanes(store: ChatStore, timeline: TimelineStore, jb: JukeboxStore?, dm: DMStore?, tabs: Tabs, available: List<MainTab>, onSignOut: () -> Unit) {
+    var left by rememberSaveable { mutableStateOf(MainTab.TIMELINE) }
+    LaunchedEffect(jb?.showTab) { if (jb?.showTab == true) { left = MainTab.JUKEBOX; jb.showTab = false; jb.revealTick++ } }
+    // ✉️ from a notification / a name in the chat: the DM pane.
+    LaunchedEffect(dm?.showPage) { if (dm?.showPage == true) { left = MainTab.DM; dm.showPage = false } }
+    // A post's thread (a notification, a link in the chat): the timeline (it opens the thread).
+    LaunchedEffect(timeline.openThread) { if (timeline.openThread != null) left = MainTab.TIMELINE }
+    // Demo (`--es demo_tab`): that tab on the left.
+    LaunchedEffect(store.demoPage) { store.demoPage?.let { t -> if (t in available) left = t; store.demoPage = null } }
+    // A tab that went away (DM / ネタ帳 / the jukebox / 台本 / a feature turned off): back to the timeline.
+    if (left !in available) left = MainTab.TIMELINE
+    FeatureTabSync(store, shown = left, target = { left }, show = { if (it != MainTab.CHAT && it in available) left = it })
+
+    val split = MainTabs.split(tabs.arrangement.bar, available, wide = true)
+    val switch: (@Composable () -> Unit)? = if (available.size < 2) null else {
+        { TabSwitch(split, left, store, tabs.arrangement, available, wide = true) { left = it } }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // A feature gets the larger part (the board, the map, the game); the timeline and the others 420 dp as before.
+        val feature = left.isFeature
+        val chatWidth = minOf(420.dp, maxWidth * 0.5f)
+        Row(Modifier.fillMaxSize()) {
+            Box(if (feature) Modifier.weight(1f).fillMaxHeight() else Modifier.width(420.dp).fillMaxHeight()) {
+                tabs.Page(left, switch, visible = true)
+            }
+            VerticalDivider()
+            Box(if (feature) Modifier.width(chatWidth).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
+                PostLinksInApp(timeline) { ChatScreen(store, onSignOut = onSignOut, tabSwitch = null) }
+            }
+        }
     }
 }
 
 @Composable
-private fun Pages(
-    store: ChatStore,
-    timeline: TimelineStore,
-    jb: JukeboxStore?,
-    dm: DMStore?,
-    netaPath: String?,
-    scriptPath: String?,
-    onSignOut: () -> Unit,
-    segments: @Composable (List<String>, Int, (Int) -> Unit, Map<Int, Int>) -> Unit,
-) {
-    // 🏷️ 📰 💬 (✉️) (📝) (📻) (📜): the club list is page 0, so every page is looked up by its tab, never by a number
+private fun Pages(store: ChatStore, timeline: TimelineStore, jb: JukeboxStore?, dm: DMStore?, tabs: Tabs, available: List<MainTab>) {
+    // 🏷️ then the switch's tabs then 「⋯」's: every page is looked up by its tab, never by a number
     // (the app still starts on 💬; the switch has no segment for the club list).
-    val tabs = MainTabs.pages(dm != null, jb != null, clubs = true, neta = netaPath != null, script = scriptPath != null)
-    val switchTabs = MainTabs.switchTabs(dm != null, jb != null, neta = netaPath != null, script = scriptPath != null)
-    val clubsPage = tabs.indexOf(MainTab.CLUBS)
-    val timelinePage = tabs.indexOf(MainTab.TIMELINE)
-    val chatPage = tabs.indexOf(MainTab.CHAT)
-    val dmPage = tabs.indexOf(MainTab.DM)
-    val netaPage = tabs.indexOf(MainTab.NETA)
-    val jbPage = tabs.indexOf(MainTab.JUKEBOX)
-    val scriptPage = tabs.indexOf(MainTab.SCRIPT)
-    val pager = rememberPagerState(initialPage = chatPage) { tabs.size }
+    val split = MainTabs.split(tabs.arrangement.bar, available, wide = false)
+    val pages = MainTabs.pages(split)
+    val pagesNow by rememberUpdatedState(pages)
+    val pager = rememberPagerState(initialPage = pages.indexOf(MainTab.CHAT)) { pagesNow.size }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    fun go(t: MainTab) { val i = pagesNow.indexOf(t); if (i >= 0) scope.launch { pager.animateScrollToPage(i) } }
+    // The tab on screen once the pager has settled (kept by tab, so a change in the pages — a feature turned on or
+    // off, 「タブを並べ替え」 — keeps it, or falls back to the chat when it went away).
+    var settledTab by rememberSaveable { mutableStateOf(MainTab.CHAT) }
+    LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { i -> pagesNow.getOrNull(i)?.let { settledTab = it } } }
+    LaunchedEffect(pages) {
+        if (settledTab !in pages) settledTab = MainTab.CHAT
+        val want = pages.indexOf(settledTab)
+        if (want >= 0 && pager.currentPage != want) pager.scrollToPage(want)
+    }
+    val clubsPage = pages.indexOf(MainTab.CLUBS)
+    val timelinePage = pages.indexOf(MainTab.TIMELINE)
+    val chatPage = pages.indexOf(MainTab.CHAT)
+    val dmPage = pages.indexOf(MainTab.DM)
     // Switching pages hides the keyboard.
     LaunchedEffect(pager.currentPage) { focus.clearFocus() }
-    // Back on the club list: to the timeline.
-    androidx.activity.compose.BackHandler(enabled = pager.currentPage == clubsPage) { scope.launch { pager.animateScrollToPage(timelinePage) } }
+    // Back on the club list: to the timeline. Back on a feature's page: to the chat (the feature closes as it is left).
+    androidx.activity.compose.BackHandler(enabled = pager.currentPage == clubsPage) { go(MainTab.TIMELINE) }
+    androidx.activity.compose.BackHandler(enabled = pages.getOrNull(pager.currentPage)?.isFeature == true) { go(MainTab.CHAT) }
+    // ルーム・☗・🎮・🍻・📺: their tab follows their open state, and back (FeatureTabs.kt). A notification for one moves
+    // the pager once, straight to its tab.
+    FeatureTabSync(store, shown = settledTab, target = { pagesNow.getOrNull(pager.targetPage) ?: settledTab }, show = { go(it) })
     // A "reply to your post" notification: show the timeline (it opens the thread).
     // (Launched in `scope`: the timeline clears openThread at once, which would cancel a
     // scroll running inside this effect.)
-    LaunchedEffect(timeline.openThread) { if (timeline.openThread != null) scope.launch { pager.animateScrollToPage(timelinePage) } }
+    LaunchedEffect(timeline.openThread) { if (timeline.openThread != null) go(MainTab.TIMELINE) }
     // 「チャットに引用」 from a post's menu: show the chat (it takes the quote, then clears it).
-    LaunchedEffect(ChatQuote.pending) { if (ChatQuote.pending != null) scope.launch { pager.animateScrollToPage(chatPage) } }
+    LaunchedEffect(ChatQuote.pending) { if (ChatQuote.pending != null) go(MainTab.CHAT) }
     // Demo (`--es demo_tab`): start on that page.
-    LaunchedEffect(store.demoPage, tabs) {
-        store.demoPage?.let { t -> tabs.indexOf(t).takeIf { it >= 0 }?.let { pager.scrollToPage(it) }; store.demoPage = null }
+    LaunchedEffect(store.demoPage, pages) {
+        store.demoPage?.let { t -> pages.indexOf(t).takeIf { it >= 0 }?.let { settledTab = t; pager.scrollToPage(it) }; store.demoPage = null }
     }
     // ✉️ from a notification / a name in the chat / the demo: the DM page (the conversation opens there).
-    LaunchedEffect(dm?.showPage, dmPage) { if (dm?.showPage == true && dmPage >= 0) { dm.showPage = false; scope.launch { pager.animateScrollToPage(dmPage) } } }
-    // ☗ 将棋 from a notification: show the chat (the shogi panel opens above it).
-    LaunchedEffect(store.shogi.revealTick) { if (store.shogi.revealTick > 0) scope.launch { pager.animateScrollToPage(chatPage) } }
-    // 🍻 オフ会 from a notification: show the chat (the panel opens above it).
-    LaunchedEffect(store.offkai.revealTick) { if (store.offkai.revealTick > 0) scope.launch { pager.animateScrollToPage(chatPage) } }
-    // 🎧 音声をこの端末で続ける (voice_handoff): the chat page (the feature is on it).
-    LaunchedEffect(store.chatRevealTick) { if (store.chatRevealTick > 0) scope.launch { pager.animateScrollToPage(chatPage) } }
-    // 📺 「みんなで見る」 on the timeline over the chat (chat_overlay): the chat page, where the player is expanded
-    // (the old form floats it over every page instead).
-    LaunchedEffect(store.watch.revealTick) { if (store.watch.revealTick > 0 && store.chatOverlay) scope.launch { pager.animateScrollToPage(chatPage) } }
+    LaunchedEffect(dm?.showPage, dmPage) { if (dm?.showPage == true && dmPage >= 0) { dm.showPage = false; go(MainTab.DM) } }
+    // A chat notification / 🎧 音声をこの端末で続ける to the plain voice room: the chat page.
+    LaunchedEffect(store.chatRevealTick) { if (store.chatRevealTick > 0) go(MainTab.CHAT) }
     // The playback notification / the mini player: show the jukebox.
-    LaunchedEffect(jb?.showTab, jbPage) { if (jb?.showTab == true && jbPage >= 0) { pager.animateScrollToPage(jbPage); jb.showTab = false; jb.revealTick++ } }
-
-    // 📰 タイムライン ・ 💬 チャット ・ ✉️ DM ・ 📝 ネタ帳 ・ 📻 プレイヤー ・ 📜 台本 — the same order and marks in every app
-    // (drikin 2026-10-20, ✉️ 2026-11-08, 📝 2026-11-14, 📜 1 番右 2026-11-14).
-    // The switch counts its own segments (no club list): its indexes are mapped to pages and back.
-    val labels = switchTabs.map { tabLabel(it, store) }
-    val dmSegment = switchTabs.indexOf(MainTab.DM)
-    val badges = if (dmSegment >= 0) mapOf(dmSegment to (dm?.badgeTotal ?: 0)) else emptyMap()
-    val switch: @Composable () -> Unit = {
-        segments(labels, switchTabs.indexOf(tabs.getOrNull(pager.currentPage)),
-            { i -> scope.launch { pager.animateScrollToPage(tabs.indexOf(switchTabs[i])) } }, badges)
+    LaunchedEffect(jb?.showTab, pages) {
+        val i = pages.indexOf(MainTab.JUKEBOX)
+        if (jb?.showTab == true && i >= 0) { pager.animateScrollToPage(i); jb.showTab = false; jb.revealTick++ }
     }
-    // The chat page is at least partly on screen (swiping to or from it counts): its room and
-    // ☗ clock run only then — they are drawn live as the page slides in.
-    val chatOnScreen by remember(pager) { derivedStateOf { abs(pager.currentPage + pager.currentPageOffsetFraction - chatPage) < 1f } }
+
+    // 📰 タイムライン ・ 💬 チャット ・ ✉️ DM ・ 📝 ネタ帳 ・ 📻 プレイヤー ・ 📜 台本 (and 「⋯」) — the same order and marks
+    // in every app (drikin 2026-10-20, ✉️ 2026-11-08, 📝 2026-11-14, 📜 1 番右 2026-11-14, ⋯ 2026-12-06).
+    val switch: @Composable () -> Unit = {
+        TabSwitch(split, pages.getOrNull(pager.currentPage) ?: MainTab.CHAT, store, tabs.arrangement, available, wide = false) { go(it) }
+    }
+    // The chat page is at least partly on screen (swiping to or from it counts): its ☗ cards' clocks run only then.
+    val chatOnScreen by remember(pager, chatPage) { derivedStateOf { abs(pager.currentPage + pager.currentPageOffsetFraction - chatPage) < 1f } }
     // The neighbours stay composed from the start: deferring them saved ~30 ms of the first
     // frame but added one 150–220 ms frame right after launch (measured 2026-10-20).
     // Inside a thread or a DM conversation a sideways swipe never switches tabs (like the iPhone;
     // back is the system's edge gesture) — drikin 2026-11-21.
     val deep = (pager.currentPage == timelinePage && timeline.threadShown) ||
         (pager.currentPage == dmPage && dm?.isDeep == true)
+    // (No page keys: a keyed pager hit a Compose crash once, 「LayoutNode not found in RectList」, while animating.)
     HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, userScrollEnabled = !deep) { page ->
-        when (page) {
-            clubsPage -> ClubListPage(timeline, visible = pager.currentPage == clubsPage, onPicked = { scope.launch { pager.animateScrollToPage(timelinePage) } })
-            timelinePage -> TimelineScreen(timeline, store.capabilities, tabSwitch = switch, onReconnect = onSignOut, visible = pager.currentPage == timelinePage)
-            chatPage -> PostLinksInApp(timeline) { ChatScreen(store, onSignOut = onSignOut, tabSwitch = switch, visible = pager.currentPage == chatPage, onScreen = chatOnScreen) }
-            // B-guru post links in DMs open the thread in the app too (like the chat).
-            dmPage -> if (dm != null) PostLinksInApp(timeline) { DMPage(dm, store.members, visible = pager.currentPage == dmPage, tabSwitch = switch) }
-            // The WebView is the store's: leaving the page (and the pager dropping it) never reloads the page.
-            netaPage -> if (netaPath != null) NetaTabScreen(store.netaTab, netaPath, switch, visible = pager.currentPage == netaPage)
-            jbPage -> if (jb != null) JukeboxScreen(jb, store.capabilities, switch, visible = { pager.currentPage == jbPage },
-                onOpenThread = { timeline.openThread = it })
-            // 📜: the same machinery as 📝, its own store (its own WebView, login and 6 h clock).
-            scriptPage -> if (scriptPath != null) NetaTabScreen(store.scriptTab, scriptPath, switch, visible = pager.currentPage == scriptPage, title = "台本")
+        val t = pagesNow.getOrNull(page) ?: return@HorizontalPager
+        val visible = pager.currentPage == page
+        when (t) {
+            MainTab.CLUBS -> ClubListPage(timeline, visible = visible, onPicked = { go(MainTab.TIMELINE) })
+            MainTab.CHAT -> PostLinksInApp(timeline) { ChatScreen(store, onSignOut = tabs.onSignOut, tabSwitch = switch, visible = visible, onScreen = chatOnScreen) }
+            else -> tabs.Page(t, switch, visible)
         }
     }
 }
@@ -271,58 +240,4 @@ private fun PostLinksInApp(timeline: TimelineStore, content: @Composable () -> U
         }
     }
     CompositionLocalProvider(LocalUriHandler provides handler, content = content)
-}
-
-/** The mark of a tab in the switch (💬• = unread in the chat; ✉️'s count is a badge beside it). */
-private fun tabLabel(tab: MainTab, store: ChatStore): String = when (tab) {
-    MainTab.TIMELINE -> "📰"
-    MainTab.CHAT -> if (store.unreadCount > 0) "💬•" else "💬"
-    MainTab.DM -> "✉️"
-    MainTab.NETA -> "📝"
-    MainTab.JUKEBOX -> "📻"
-    MainTab.SCRIPT -> "📜"
-    MainTab.CLUBS -> "🏷️" // not in the switch
-}
-
-/** The tabs in the top bar: segments sized to their marks, drawn like the two-tab SegmentedButton row.
- *  [badges]: a red count beside that tab's mark (✉️: 1 対 1 and groups together). */
-@Composable
-private fun CompactSegments(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, badges: Map<Int, Int> = emptyMap()) {
-    val scheme = MaterialTheme.colorScheme
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(50)
-    Row(
-        Modifier.height(40.dp).clip(shape).border(1.dp, scheme.outline, shape),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-    ) {
-        labels.forEachIndexed { i, label ->
-            val count = badges[i] ?: 0
-            if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(scheme.outline))
-            Row(
-                Modifier.fillMaxHeight()
-                    .background(if (i == selected) AccentGreen.copy(alpha = 0.18f) else androidx.compose.ui.graphics.Color.Transparent) // the app's green, not Material's default
-                    .selectable(selected = i == selected, role = androidx.compose.ui.semantics.Role.Tab) { onSelect(i) }
-                    .then(when (label) {
-                        "✉️" -> Modifier.semantics { contentDescription = if (count > 0) "DM（未読 $count）" else "DM" }
-                        "📝" -> Modifier.semantics { contentDescription = "ネタ帳" }
-                        else -> Modifier
-                    })
-                    .padding(horizontal = 9.dp),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            ) {
-                Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium,
-                    color = if (i == selected) AccentGreen else scheme.onSurface)
-                if (count > 0) {
-                    Box(
-                        Modifier.padding(start = 3.dp).height(16.dp).widthIn(min = 16.dp)
-                            .background(androidx.compose.ui.graphics.Color(0xFFDC2626), androidx.compose.foundation.shape.RoundedCornerShape(50))
-                            .padding(horizontal = 4.dp),
-                        contentAlignment = androidx.compose.ui.Alignment.Center,
-                    ) {
-                        // lineHeight: the inherited 24 sp would push the digit out of the 16 dp pill.
-                        Text(if (count > 99) "99+" else "$count", color = androidx.compose.ui.graphics.Color.White, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1)
-                    }
-                }
-            }
-        }
-    }
 }

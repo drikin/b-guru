@@ -95,14 +95,17 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
         Dictation.audioBusy = { voice.inRoom || offkai.phase != OffkaiStore.Phase.IDLE }
     }
     private val voiceApp = app.applicationContext
-    /** Bumped by a voice_handoff tap and a chat notification ([reveal]): the phone pager / the wide layout shows the chat. */
+    /** Bumped by a chat notification ([reveal]) and a voice_handoff tap to the plain voice room: the phone pager shows the chat. */
     var chatRevealTick by mutableIntStateOf(0); private set
+    /** Bumped by a voice_handoff tap to the club room: its tab comes up (FeatureTabSync). */
+    var roomTabTick by mutableIntStateOf(0); private set
     /** The windows over the chat (docs/chat-overlay-spec.md; only used while [chatOverlay]). */
     val overlay = OverlayState(OverlayPositions.Prefs(app))
-    /** Demo only (`--ez demo_overlay true`): the overlay form whatever the capabilities say. */
+    /** Demo only (`--ez demo_overlay true`): was the overlay form; now only 📺's demo title (see [chatOverlay]). */
     var demoOverlay by mutableStateOf(false)
-    /** The new form: switches in the second row, the features over the chat. False: the old row, exactly as before. */
-    val chatOverlay: Boolean get() = demoOverlay || capabilities?.chatOverlayEnabled == true
+    /** チャットの上に重ねる形 is gone on Android: ルーム・☗・🎮・🍻・📺 are tabs of their own (FeatureTabs.kt, オーナー
+     *  2026-12-06), whatever capabilities.features.chatOverlay says. Its code (ChatOverlay*.kt) stays, unused. */
+    val chatOverlay: Boolean get() = false
 
     /** True while the chat is on screen: drives read marking. */
     var isVisible = false
@@ -663,38 +666,32 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
         }
     }
 
-    /** ☗ 将棋 at that game (chat card, notification): out of the room view first. */
+    /** ☗ 将棋 at that game (chat card, notification): the ☗ tab (its open state brings the tab up — FeatureTabSync).
+     *  The club room's voice goes on (オーナー 2026-12-06「話したまま」); ☗ / 🎮 / 🍻 are one tab at a time. */
     fun openShogi(id: Long) {
-        // Over the chat: switched on and expanded; the others stay (the room's voice too).
-        if (chatOverlay) { overlay.show(ActivityId.SHOGI, expand = true); shogi.openGame(id); return }
-        room.toText()
         minigame.open = false
         offkai.open = false
         shogi.openGame(id)
     }
 
-    /** 🍻 オフ会 (notification tap): the chat on the 🍻 tab, out of the room view and ☗ / 🎮. */
+    /** 🍻 オフ会 (notification tap): the 🍻 tab (its open state brings it up), ☗ / 🎮 closed. */
     fun openOffkai() {
-        if (chatOverlay) { if (offkai.enabled) overlay.show(ActivityId.OFFKAI, expand = true); offkai.reveal(); return }
-        room.toText()
         shogi.open = false
         minigame.open = false
         offkai.reveal()
     }
 
-    /** ☗ (the lobby, or the game on), 🎮 or 🍻 from outside (the demo): over the chat switched on and expanded;
-     *  in the old row the one tab, the others closed (they never open together there). */
+    /** ☗ (the lobby, or the game on), 🎮 or 🍻 from outside (the demo): that tab, the others closed. */
     fun openPanel(id: ActivityId) {
         when (id) {
             ActivityId.SHOGI -> {
                 val live = shogi.liveGame
-                if (live != null) openShogi(live.id) else if (chatOverlay) { overlay.show(id, expand = true); shogi.open = true }
-                else { room.toText(); minigame.open = false; offkai.open = false; shogi.open = true }
+                if (live != null) openShogi(live.id) else { minigame.open = false; offkai.open = false; shogi.open = true }
             }
-            ActivityId.GAME -> if (chatOverlay) { overlay.show(id, expand = true); minigame.open = true }
-                else { room.toText(); shogi.open = false; offkai.open = false; minigame.open = true }
+            ActivityId.GAME -> { shogi.open = false; offkai.open = false; minigame.open = true }
             ActivityId.OFFKAI -> openOffkai()
-            else -> if (chatOverlay) overlay.show(id, expand = true)
+            ActivityId.ROOM -> roomTabTick++
+            else -> Unit
         }
     }
 
@@ -712,14 +709,14 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
      */
     fun continueVoiceHere(target: VoiceHandoff.Target, mic: Boolean, askMic: ((Boolean) -> Unit) -> Unit) {
         handoffAskMic = askMic
-        chatRevealTick++
+        // No move to the chat first: 🍻 / the club room bring their own tab up (one pager move — the iPhone froze on two).
         if (capabilities == null) { pendingHandoff = target to mic; return }
         handoffJob?.cancel()
         handoffJob = scope.launch {
             when (target) {
                 VoiceHandoff.Target.OFFKAI -> handoffOffkai()
                 // With the club room on, the voice room is the room's voice (the plain bar is not shown).
-                VoiceHandoff.Target.VOICE -> if (room.enabled) handoffRoom(mic) else handoffVoice(mic)
+                VoiceHandoff.Target.VOICE -> if (room.enabled) handoffRoom(mic) else { chatRevealTick++; handoffVoice(mic) } // the voice bar is on the chat
                 VoiceHandoff.Target.ROOM -> if (room.enabled) handoffRoom(mic)
             }
         }
@@ -751,9 +748,8 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
     }
 
     private suspend fun handoffRoom(mic: Boolean) {
-        // Over the chat: 🏠 switched on and expanded. The old row: the room view takes the chat's place.
-        if (chatOverlay) overlay.show(ActivityId.ROOM, expand = true)
-        else { shogi.open = false; minigame.open = false; offkai.open = false }
+        // The club room's tab (FeatureTabSync); whatever tab was open closes as it is left.
+        roomTabTick++
         if (!room.listening) room.changeListening(true)
         val wasIn = room.roomView
         room.enter()
