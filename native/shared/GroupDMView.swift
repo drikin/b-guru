@@ -242,7 +242,14 @@ struct GDMThreadView: View {
             // ✏️ Save (the chat's: the composer clears at once, the bubble changes optimistically).
             editingId = nil
             draft = ""
-            Task { _ = await groups.edit(id, body: text) }
+            // Not saved (offline, refused): the text goes back into the box, still editing it — nothing typed is lost
+            // (2026-12-07). Only when the box is still free.
+            Task {
+                if await !groups.edit(id, body: text), draft.isEmpty, editingId == nil {
+                    editingId = id
+                    draft = text
+                }
+            }
             return
         }
         groups.send(text, photos: canAttach ? photos.takePhotos() : nil)

@@ -451,7 +451,33 @@ final class ChatComposerModel {
     /// Bumped when something asks the composer to take the focus (reply, edit, quote).
     private(set) var focusRequest = 0
 
+    /// A short line above the message box (an edit that could not be saved). Clears itself.
+    private(set) var notice: String?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
+
     init(draft: String = "") { self.draft = draft }
+
+    /// An edit the server refused or never got (offline…): the text goes back into the box, still editing that
+    /// message, so nothing typed is lost (2026-12-07 review: the box was cleared first and the row silently
+    /// reverted). Only when the box is still free — the member may have started something else meanwhile.
+    func editFailed(id: Int, text: String) {
+        if draft.isEmpty, editingId == nil {
+            editingId = id
+            draft = text
+            requestFocus()
+        }
+        show(notice: "編集を保存できませんでした。もう一度送ってください")
+    }
+
+    func show(notice text: String) {
+        notice = text
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled else { return }
+            self?.notice = nil
+        }
+    }
 
     func requestFocus() {
         focused = true
@@ -503,6 +529,12 @@ struct ReplyTargetBar: View {
     let composer: ChatComposerModel
 
     var body: some View {
+        if let n = composer.notice {
+            Text(n).font(.app(.caption)).foregroundStyle(.red)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 2)
+                .accessibilityIdentifier("composer-notice")
+        }
         if let t = composer.replyTarget, composer.editingId == nil {
             HStack(spacing: 8) {
                 RoundedRectangle(cornerRadius: 1.5).fill(Color.accentGreen).frame(width: 3)

@@ -337,7 +337,7 @@ private struct ChatComposerBar: View {
         if let id = composer.editingId {
             composer.editingId = nil
             clearComposer(sent: text)
-            Task { _ = await store.edit(id, body: text) }
+            Task { if await !store.edit(id, body: text) { composer.editFailed(id: id, text: text) } }
         } else {
             clearComposer(sent: text)
             let composer = composer

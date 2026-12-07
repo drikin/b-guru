@@ -479,7 +479,7 @@ private struct ChatComposerBar: View {
         if let id = composer.editingId {
             composer.editingId = nil
             composer.draft = ""
-            Task { _ = await store.edit(id, body: text) }
+            Task { if await !store.edit(id, body: text) { composer.editFailed(id: id, text: text) } }
         } else {
             composer.draft = "" // the bubble is already on screen; clear at once
             let composer = composer
