@@ -39,6 +39,20 @@ export function looksLikeEmail(s: string): boolean {
 export async function ensureUserId(email: string): Promise<string> {
   const em = email.trim().toLowerCase();
   if (!em.includes("@")) throw new Error("ensureUserId requires an email");
+  // email → user_id は一度決まれば変わらない（users の行を消す・付け替える所はない）。
+  // アプリの API は 1 回ごとにここを通るので、決まった組は覚えておく（1 プロセス、上限つき）。
+  const known = userIdCache.get(em);
+  if (known) return known;
+  const id = await lookupOrCreateUserId(em);
+  if (userIdCache.size >= USER_ID_CACHE_MAX) userIdCache.clear();
+  userIdCache.set(em, id);
+  return id;
+}
+
+const USER_ID_CACHE_MAX = 20_000;
+const userIdCache: Map<string, string> = ((globalThis as any).__userIdCache ??= new Map<string, string>());
+
+async function lookupOrCreateUserId(em: string): Promise<string> {
   const existing = await pool.query(
     `SELECT user_id FROM users WHERE email = $1`,
     [em]

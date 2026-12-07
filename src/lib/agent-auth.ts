@@ -453,6 +453,10 @@ export async function recordAudit(
   }
 }
 
+/** 失敗の記録がまったくない IP を、DB に聞かずに通す時間。 */
+const PREAUTH_OK_MEMORY_MS = 60_000;
+const preAuthOk: Map<string, number> = ((globalThis as any).__agentPreAuthOk ??= new Map<string, number>());
+
 /** 認証前レート制限: IP 単位で失敗した検証を 150 回/1時間まで。 */
 const PREAUTH_LIMIT = 150;
 const PREAUTH_WINDOW = "1 hour";
@@ -464,13 +468,21 @@ const PREAUTH_WINDOW = "1 hour";
  */
 export async function checkPreAuthLimit(ip: string | null): Promise<boolean> {
   if (!ip) return true; // IP が取れない場合は制限できない（監査ログで追跡）
+  // 失敗のない IP は毎回 DB に聞かない（アプリは 1 画面で何十回も呼ぶ）。失敗を数えたら忘れる。
+  const okAt = preAuthOk.get(ip);
+  if (okAt && Date.now() - okAt < PREAUTH_OK_MEMORY_MS) return true;
   try {
     const res = await pool.query(
       `SELECT count FROM rate_limits
         WHERE key = $1 AND window_start >= now() - ($2::text)::interval`,
       [`preauth:${ip}`, PREAUTH_WINDOW]
     );
-    return Number(res.rows[0]?.count ?? 0) < PREAUTH_LIMIT;
+    const ok = Number(res.rows[0]?.count ?? 0) < PREAUTH_LIMIT;
+    if (ok && res.rows.length === 0) {
+      if (preAuthOk.size >= 5000) preAuthOk.clear();
+      preAuthOk.set(ip, Date.now());
+    }
+    return ok;
   } catch {
     return true; // 制限機構自体の故障でユーザーを締め出さない
   }
@@ -479,6 +491,7 @@ export async function checkPreAuthLimit(ip: string | null): Promise<boolean> {
 /** 失敗した検証を IP 単位で数える（checkRateLimit と同じ key 単位の固定窓）。 */
 export async function recordPreAuthFailure(ip: string | null | undefined): Promise<void> {
   if (!ip) return;
+  preAuthOk.delete(ip);
   try {
     await pool.query(
       `INSERT INTO rate_limits (key, window_start, count)
@@ -548,7 +561,8 @@ export async function withAgent(
       }
     }
     const out = await handler(ctx);
-    if (!opts.ownRateLimit) await recordAudit(ctx.tokenId, endpoint, out.status, ip);
+    // 監査の記録は答えを待たせない（失敗しても握る作り）。
+    if (!opts.ownRateLimit) void recordAudit(ctx.tokenId, endpoint, out.status, ip);
     return out;
   } catch (e) {
     const status = e instanceof AgentAuthError ? e.status : 500;
