@@ -8,7 +8,15 @@
  *   - テスト（vitest）や SHOGI_BEAGLE_INLINE=1 では worker を使わず、同じ探索をその場で動かす。 */
 import { Worker } from "node:worker_threads";
 import { Position } from "tsshogi";
-import { beagleQuickMove, beagleSearch, type BeagleSearchOptions, type BeagleSearchResult } from "./shogi-engine";
+import {
+  analyze,
+  beagleQuickMove,
+  beagleSearch,
+  type AnalyzeOptions,
+  type AnalyzeResult,
+  type BeagleSearchOptions,
+  type BeagleSearchResult,
+} from "./shogi-engine";
 import { legalMovesOf } from "./shogi-rules";
 import { BEAGLE_WORKER_SRC } from "./shogi-beagle-worker.generated";
 
@@ -38,7 +46,7 @@ export type BeagleThought = {
   source: "worker" | "inline" | "fallback" | "rules";
 };
 
-type Pending = { worker: Worker; resolve: (r: BeagleSearchResult) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
+type Pending = { worker: Worker; resolve: (r: never) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
 type WorkerState = { worker: Worker | null; seq: number; pending: Map<number, Pending>; broken: boolean };
 const g0 = globalThis as unknown as { __bguruBeagleWorker?: WorkerState };
 const ws: WorkerState = (g0.__bguruBeagleWorker ??= { worker: null, seq: 0, pending: new Map(), broken: false });
@@ -61,7 +69,7 @@ function getWorker(): Worker {
   if (ws.worker) return ws.worker;
   const w = new Worker(BEAGLE_WORKER_SRC, { eval: true, resourceLimits: { maxOldGenerationSizeMb: 64 } });
   w.unref();
-  w.on("message", (msg: { id: number; ok: boolean; result?: BeagleSearchResult; error?: string }) => {
+  w.on("message", (msg: { id: number; ok: boolean; result?: never; error?: string }) => {
     const p = ws.pending.get(msg.id);
     if (!p) return;
     ws.pending.delete(msg.id);
@@ -88,7 +96,16 @@ export function searchInWorker(
   timeoutMs: number,
   terminateOnTimeout = true
 ): Promise<BeagleSearchResult> {
-  return new Promise((resolve, reject) => {
+  return requestWorker<BeagleSearchResult>({ sfen, opts }, timeoutMs, terminateOnTimeout);
+}
+
+/** 別スレッドで分析する（コーチ用。shogi-engine の analyze）。時間切れでも worker は捨てない。 */
+export function analyzeInWorker(sfen: string, opts: AnalyzeOptions, timeoutMs: number): Promise<AnalyzeResult> {
+  return requestWorker<AnalyzeResult>({ kind: "analyze", sfen, opts }, timeoutMs, false);
+}
+
+function requestWorker<T>(body: { kind?: "analyze"; sfen: string; opts: BeagleSearchOptions | AnalyzeOptions }, timeoutMs: number, terminateOnTimeout: boolean): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
     let w: Worker;
     try {
       w = getWorker();
@@ -107,8 +124,8 @@ export function searchInWorker(
       reject(new Error("worker timeout"));
     }, timeoutMs);
     timer.unref?.();
-    ws.pending.set(id, { worker: w, resolve, reject, timer });
-    w.postMessage({ id, sfen, opts });
+    ws.pending.set(id, { worker: w, resolve: resolve as (r: never) => void, reject, timer });
+    w.postMessage({ id, ...body });
   });
 }
 
@@ -120,13 +137,14 @@ function rulesLegal(sfen: string): { usis: string[]; captures: string[] } {
   return { usis: ms.map((m) => m.usi), captures: ms.filter((m) => !!pos.board.at(m.to)).map((m) => m.usi) };
 }
 
-/** 1 手を考える。budgetMs = 探索の上限。合法手がなければ usi は null。 */
+/** 1 手を考える。budgetMs = 探索の上限。合法手がなければ usi は null。
+ *  level（1〜10）を省けば全力（時間いっぱい読む）。コーチは腕前に合わせて level を渡す。 */
 export async function beagleThink(
   sfen: string,
   budgetMs: number,
-  opts: { inline?: boolean; /** テスト用: 返事を待つ時間 */ workerTimeoutMs?: number } = {}
+  opts: { inline?: boolean; /** テスト用: 返事を待つ時間 */ workerTimeoutMs?: number; level?: number } = {}
 ): Promise<BeagleThought> {
-  const searchOpts: BeagleSearchOptions = { timeMs: budgetMs, maxDepth: 3 };
+  const searchOpts: BeagleSearchOptions = opts.level != null ? { timeMs: budgetMs, level: opts.level } : { timeMs: budgetMs };
   let result: BeagleSearchResult | null = null;
   let source: BeagleThought["source"] = "worker";
   if (opts.inline ?? inlineMode()) {
@@ -152,7 +170,7 @@ export async function beagleThink(
   return { usi: pick, result, source: "rules" };
 }
 
-/** 局面の評価だけ（ビーグルの実況用。lib/shogi-commentary.ts）。乱数なし・深さ 3・時間の上限つき。
+/** 局面の評価だけ（ビーグルの実況用。lib/shogi-commentary.ts）。乱数なし・深さ 6 まで（同じ局面は同じ評価になりやすい）・時間の上限つき。
  *  探索は対局と同じ worker（1 つ）に頼む: 実況はビーグルが考えていない間にだけ呼ぶ（呼び出し側で待つ）ので、
  *  ビーグルの手番の依頼が来ても待たせるのは最大でこの時間の上限だけ（ビーグルの返事の余裕 1.5 秒の内）。
  *  worker がだめなら null（実況はひな形の文に評価なしで出す）。 */
@@ -161,13 +179,29 @@ export async function beagleEvaluate(
   timeMs: number,
   o: { /** テスト用: 返事を待つ時間 */ workerTimeoutMs?: number } = {}
 ): Promise<BeagleSearchResult | null> {
-  const opts: BeagleSearchOptions = { timeMs, maxDepth: 3, noise: 0 };
+  const opts: BeagleSearchOptions = { timeMs, maxDepth: 6, noise: 0 };
   if (inlineMode()) return beagleSearch(sfen, opts);
   try {
     // 時間切れでも worker は捨てない（ビーグルの依頼が同じ worker に並んでいることがある）。
     return await searchInWorker(sfen, opts, o.workerTimeoutMs ?? timeMs + 1500, false);
   } catch (e) {
     console.error("[shogi commentary] worker:", (e as Error)?.message);
+    return null;
+  }
+}
+
+/** 局面の分析（コーチ用）: 上位の手と評価と読み筋（shogi-engine の analyze）。worker で動かし、
+ *  返事が来なければ null（worker は捨てない。ビーグルの依頼と同じ worker に並ぶので、ビーグルが考えていない間に呼ぶ）。 */
+export async function beagleAnalyze(
+  sfen: string,
+  opts: AnalyzeOptions,
+  o: { /** テスト用: 返事を待つ時間 */ workerTimeoutMs?: number; inline?: boolean } = {}
+): Promise<AnalyzeResult | null> {
+  if (o.inline ?? inlineMode()) return analyze(sfen, opts);
+  try {
+    return await analyzeInWorker(sfen, opts, o.workerTimeoutMs ?? opts.timeMs + 1500);
+  } catch (e) {
+    console.error("[shogi analyze] worker:", (e as Error)?.message);
     return null;
   }
 }
