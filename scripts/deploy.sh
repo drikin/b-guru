@@ -50,6 +50,22 @@ echo "=== 0b/5 unit tests (local) ==="
 npx vitest run --exclude '.claude/**' > /tmp/bguru-vitest.log 2>&1 || { tail -40 /tmp/bguru-vitest.log; echo "tests failed: not deploying" >&2; exit 1; }
 grep -E "Test Files|Tests " /tmp/bguru-vitest.log
 
+# A restart during a blitz shogi game takes the down time out of the players' clocks (the DB is the source of
+# truth, so the game survives, but the seconds are gone). Wait for it to end (up to 15 min), read-only query.
+# DEPLOY_DURING_SHOGI=1 skips the wait.
+echo "=== 0c/5 wait for blitz shogi games to end ==="
+if [ "${DEPLOY_DURING_SHOGI:-0}" != 1 ]; then
+  for i in $(seq 1 30); do
+    N=$(ssh "$VPS" "cd $APP_DIR && DB=\$(grep '^DATABASE_URL' .env.production | cut -d= -f2- | tr -d '\"') && \
+      psql \"\$DB\" -XAtq -c \"SELECT count(*) FROM shogi_games WHERE status = 'active' AND mode = 'blitz'\"" 2>/dev/null || echo "?")
+    if [ "$N" = 0 ]; then echo "no blitz game in progress"; break; fi
+    if [ "$N" = "?" ]; then echo "could not check shogi games (continuing)"; break; fi
+    [ "$i" = 30 ] && { echo "a blitz shogi game is still going after 15 min: not deploying (DEPLOY_DURING_SHOGI=1 to override)" >&2; exit 1; }
+    echo "blitz shogi game in progress ($N): waiting 30 s ($i/30)"
+    sleep 30
+  done
+fi
+
 echo "=== 1/5 push ==="
 git push origin main
 
