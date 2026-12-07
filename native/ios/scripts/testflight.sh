@@ -33,8 +33,13 @@ if guard_on TESTS ios "$VERSION"; then
 fi
 RUN_ORIENT=0; guard_on ORIENTATION ios "$VERSION" && RUN_ORIENT=1
 RUN_FREEZE=0; guard_on FREEZE ios "$VERSION" && RUN_FREEZE=1
-SIM=""
-if [ "$RUN_ORIENT" = 1 ] || [ "$RUN_FREEZE" = 1 ]; then
+# BGURU_SIM=<UDID> pins the simulator (other sessions on this Mac may have their own booted: the first booted is not ours).
+SIM="${BGURU_SIM:-}"
+if [ -n "$SIM" ]; then
+  xcrun simctl boot "$SIM" 2>/dev/null || true
+  xcrun simctl bootstatus "$SIM" -b >/dev/null 2>&1 || true
+fi
+if [ -z "$SIM" ] && { [ "$RUN_ORIENT" = 1 ] || [ "$RUN_FREEZE" = 1 ]; }; then
   SIM="$(xcrun simctl list devices booted | grep -m1 -oE '[0-9A-F-]{36}' || true)"
   if [ -z "$SIM" ]; then
     SIM="$(xcrun simctl list devices available | grep -m1 'iPhone' | grep -oE '[0-9A-F-]{36}' || true)"

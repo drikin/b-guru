@@ -6,11 +6,12 @@
 #   native/ios/scripts/uitests.sh auto [SIMULATOR_UDID]   all when the last full pass is over 24 h old, else fast
 #
 # testflight.sh runs `auto` (owner 2026-12-07: the quick set every release, all of it once a day). A full pass
-# writes its time to ~/Library/Logs/B-guru/ios-uitests-full-pass. Exit 0 = passed. Default simulator: the first booted.
+# writes its time to ~/Library/Logs/B-guru/ios-uitests-full-pass. Exit 0 = passed. Default simulator: BGURU_SIM, else the first booted.
 set -euo pipefail
 MODE="${1:-fast}"
 cd "$(dirname "$0")/../../mac"
-UDID="${2:-$(xcrun simctl list devices booted | grep -m1 -oE '[0-9A-F-]{36}' || true)}"
+UDID="${2:-${BGURU_SIM:-}}"
+UDID="${UDID:-$(xcrun simctl list devices booted | grep -m1 -oE '[0-9A-F-]{36}' || true)}"
 [ -n "$UDID" ] || { echo "no booted simulator" >&2; exit 2; }
 STAMP="$HOME/Library/Logs/B-guru/ios-uitests-full-pass"
 if [ "$MODE" = auto ]; then
