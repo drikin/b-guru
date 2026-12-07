@@ -52,7 +52,9 @@ extension ChatStore {
     /// and into its sound. 🍻: speaking if the server says I am the speaker, else listening; the voice room
     /// and the club room: the mic as the other device had it (the app is in front now, so it may start).
     func continueVoiceHere(target: String, mic: Bool) {
-        showChat?()
+        // iPhone / iPad: ルーム・🍻 are tabs of their own; their tab comes up below (🍻 by its own show()) — a move
+        // to 💬 first would move the pager twice in one update (Push.swift, 0x8BADF00D).
+        if showTab == nil { showChat?() }
         Task {
             // A tap that launched the app: what is on for this member comes with the capabilities.
             for _ in 0..<50 where capabilities == nil { try? await Task.sleep(for: .milliseconds(200)) }
@@ -62,7 +64,9 @@ extension ChatStore {
                 await offkai.continueHere()
             // "voice" from a device without the club room: here the room is the voice room (as on Android).
             case .room where room.enabled, .voice where room.enabled:
-                if overlay.enabled && overlay.anyAvailable {
+                if let showTab {
+                    showTab(.room)
+                } else if overlay.enabled && overlay.anyAvailable {
                     overlay.show(.room, expand: true)
                 } else {
                     // What the テキスト｜ルーム row does (one thing above the chat).
@@ -72,6 +76,7 @@ extension ChatStore {
                 }
                 await room.continueHere(mic: mic)
             case .voice, .room:
+                showTab?(.chat) // the voice bar is above the chat
                 guard voice.enabled else { return }
                 if voice.phase == .idle { await voice.join() }
                 if mic { await voice.setMic(true) }

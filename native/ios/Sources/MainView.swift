@@ -79,9 +79,14 @@ struct MainView: View {
             .task(id: jukeboxOn) { if jukeboxOn { await store.jukebox.load(path: store.capabilities?.jukeboxPath ?? "/api/agent/jukebox") } }
             .environment(\.screenVisibility, visibility)
             .background(PagerWatcher(pager: pager, visibility: visibility, store: store, timeline: timeline, jukeboxOn: jukeboxOn, paged: hSize != .regular))
+            .background(FeatureTabSync(store: store, pager: pager, paged: hSize != .regular))
             .onAppear {
                 let pager = pager
                 store.showChat = { pager.tab = .chat }
+                let paged = hSize != .regular
+                store.showTab = { t in
+                    if paged { pager.tab = t } else if t != .chat { pager.leftTab = t }
+                }
                 Keyboard.startTracking()
                 #if DEBUG
                 // BGURU_DEMO_TAB=timeline|jukebox|neta|script: start on that page (the orientation check).
@@ -90,6 +95,9 @@ struct MainView: View {
                 case "jukebox": pager.tab = .jukebox; pager.settledTab = .jukebox
                 case "neta": pager.tab = .neta; pager.settledTab = .neta
                 case "script": pager.tab = .script; pager.settledTab = .script
+                case let name?:
+                    // room / shogi / game / offkai / watch: that tab (iPad: in the left column).
+                    if let t = MainTab(rawValue: name) { pager.tab = t; pager.settledTab = t; pager.leftTab = t }
                 default: break
                 }
                 #endif
@@ -102,6 +110,34 @@ struct MainView: View {
     private var netaPath: String? { store.capabilities?.netaTabPath }
     /// 📜 台本のタブの入口（nil = タブなし）。
     private var scriptPath: String? { store.capabilities?.scriptTabPath }
+
+    /// iPhone: the pages after the club list, in the switch's order then 「⋯」's.
+    private var phonePages: [MainTab] {
+        let split = TabArrangement.shared.split(TabArrangement.available(store: store, jukeboxOn: jukeboxOn, pad: false), pad: false)
+        return split.bar + split.more
+    }
+
+    @ViewBuilder private func page(_ t: MainTab, picker: PagePicker) -> some View {
+        switch t {
+        case .timeline:
+            TimelineScreen(timeline: timeline, capabilities: store.capabilities, tabPicker: picker, onReconnect: onSignOut)
+        case .chat:
+            ChatScreen(store: store, onSignOut: onSignOut, tabPicker: picker)
+        case .dm:
+            // ✉️ DM: the list, a conversation pushed over it (オーナー 2026-11-08「アプリ版のDMを素直にチャットの右のタブに移動」).
+            DMTabScreen(dm: store.dm, tabPicker: AnyView(picker))
+        case .neta:
+            if let netaPath { NetaScreen(path: netaPath, tabPicker: picker) }
+        case .jukebox:
+            JukeboxScreen(jukebox: store.jukebox, path: jukeboxPath, tabPicker: picker)
+        case .script:
+            if let scriptPath { NetaScreen(path: scriptPath, title: "台本", web: .script, tabPicker: picker) }
+        case .room, .shogi, .game, .offkai, .watch:
+            FeatureTabScreen(tab: t, store: store, tabPicker: picker)
+        case .clubs:
+            EmptyView()
+        }
+    }
 
     @ViewBuilder private var layout: some View {
         if hSize == .regular {
@@ -142,35 +178,11 @@ struct MainView: View {
                             ClubListPage(timeline: timeline, pager: pager)
                                 .frame(width: g.size.width, height: g.size.height)
                                 .id(MainTab.clubs)
-                            TimelineScreen(timeline: timeline, capabilities: store.capabilities, tabPicker: picker, onReconnect: onSignOut)
-                                .frame(width: g.size.width, height: g.size.height)
-                                .id(MainTab.timeline)
-                            ChatScreen(store: store, onSignOut: onSignOut, tabPicker: picker)
-                                .frame(width: g.size.width, height: g.size.height)
-                                .id(MainTab.chat)
-                            // ✉️ DM: a page of its own right after 💬 (the list, a conversation pushed over it).
-                            // オーナー 2026-11-08「アプリ版のDMを素直にチャットの右のタブに移動」
-                            if store.dm.enabled {
-                                DMTabScreen(dm: store.dm, tabPicker: AnyView(picker))
-                                        .frame(width: g.size.width, height: g.size.height)
-                                    .id(MainTab.dm)
-                            }
-                            // 📝 ネタ帳: ✉️ と 📻 の間（オーナー 2026-11-14「DM とプレイヤーの間のタブにネタ帳」）。
-                            if let netaPath {
-                                NetaScreen(path: netaPath, tabPicker: picker)
+                            // The switch's tabs, then those under 「⋯」 (MainTabs.swift): a swipe goes through all of them.
+                            ForEach(phonePages, id: \.self) { t in
+                                page(t, picker: picker)
                                     .frame(width: g.size.width, height: g.size.height)
-                                    .id(MainTab.neta)
-                            }
-                            if jukeboxOn {
-                                JukeboxScreen(jukebox: store.jukebox, path: jukeboxPath, tabPicker: picker)
-                                        .frame(width: g.size.width, height: g.size.height)
-                                    .id(MainTab.jukebox)
-                            }
-                            // 📜 台本: いちばん右（オーナー 2026-11-14「アプリは 1 番右のタブに追加」）。
-                            if let scriptPath {
-                                NetaScreen(path: scriptPath, title: "台本", web: .script, tabPicker: picker)
-                                    .frame(width: g.size.width, height: g.size.height)
-                                    .id(MainTab.script)
+                                    .id(t)
                             }
                         }
                         .scrollTargetLayout()
@@ -205,16 +217,23 @@ private struct LeftColumn: View {
 
     var body: some View {
         let picker = PagePicker(store: store, pager: pager, jukeboxOn: jukeboxOn, leftColumn: true)
-        if pager.leftTab == .jukebox && jukeboxOn {
+        switch pager.leftTab {
+        case .jukebox where jukeboxOn:
             JukeboxScreen(jukebox: store.jukebox, path: store.capabilities?.jukeboxPath ?? "/api/agent/jukebox", tabPicker: picker)
-        } else if pager.leftTab == .dm && store.dm.enabled {
+        case .dm where store.dm.enabled:
             DMTabScreen(dm: store.dm, tabPicker: AnyView(picker))
-        } else if pager.leftTab == .neta, let path = store.capabilities?.netaTabPath {
-            NetaScreen(path: path, tabPicker: picker)
-        } else if pager.leftTab == .script, let path = store.capabilities?.scriptTabPath {
-            NetaScreen(path: path, title: "台本", web: .script, tabPicker: picker)
-        } else {
-            TimelineScreen(timeline: timeline, capabilities: store.capabilities, tabPicker: jukeboxOn || store.dm.enabled || store.capabilities?.netaTabPath != nil || store.capabilities?.scriptTabPath != nil ? picker : nil, onReconnect: onSignOut)
+        case .neta where store.capabilities?.netaTabPath != nil:
+            NetaScreen(path: store.capabilities?.netaTabPath ?? "", tabPicker: picker)
+        case .script where store.capabilities?.scriptTabPath != nil:
+            NetaScreen(path: store.capabilities?.scriptTabPath ?? "", title: "台本", web: .script, tabPicker: picker)
+        case .room where store.room.enabled, .shogi where store.shogi.enabled, .game where store.minigame.enabled,
+             .offkai where store.offkai.enabled, .watch where store.watch.enabled:
+            // ルーム・☗・🎮・🍻・📺 on the left, the chat on the right (オーナー 2026-12-06).
+            FeatureTabScreen(tab: pager.leftTab, store: store, tabPicker: picker)
+        default:
+            TimelineScreen(timeline: timeline, capabilities: store.capabilities,
+                           tabPicker: TabArrangement.available(store: store, jukeboxOn: jukeboxOn, pad: true).count > 1 ? picker : nil,
+                           onReconnect: onSignOut)
         }
     }
 }
@@ -239,12 +258,12 @@ private struct PagerWatcher: View {
         if paged {
             let page = pager.settledTab
             visibility.set(timeline: page == .timeline && active, chat: page == .chat && active,
-                           jukebox: page == .jukebox && active, room: page == .chat && active)
+                           jukebox: page == .jukebox && active, room: page.isFeature && active)
             dmShown = page == .dm && active
         } else {
             let left = pager.leftTab
             visibility.set(timeline: left == .timeline && active, chat: active,
-                           jukebox: left == .jukebox && active, room: active)
+                           jukebox: left == .jukebox && active, room: left.isFeature && active)
             dmShown = left == .dm && active
         }
         // ✉️ read marks (and 「表示中なら知らせない」) only while the DM page is what is on screen.
@@ -279,6 +298,11 @@ private struct PagerWatcher: View {
             }
             .onChange(of: store.dm.enabled) { _, on in
                 if !on { if pager.tab == .dm { pager.tab = .chat }; if pager.leftTab == .dm { pager.leftTab = .timeline } }
+            }
+            // ルーム・☗・🎮・🍻・📺 switched off while its tab is open: back to 💬 / 📰 (a page that is gone shows nothing).
+            .onChange(of: [store.room.enabled, store.shogi.enabled, store.minigame.enabled, store.offkai.enabled, store.watch.enabled]) { _, _ in
+                if pager.tab.isFeature, !pager.tab.featureEnabled(store) { pager.tab = .chat }
+                if pager.leftTab.isFeature, !pager.leftTab.featureEnabled(store) { pager.leftTab = .timeline }
             }
             // A name in the chat, a notification, …: DMStore.open → the ✉️ page shows it (also one made
             // before this view was up: a notification that launched the app).
@@ -319,66 +343,6 @@ private struct PagerWatcher: View {
 /// Its own view: it reads the page and the unread counts, so only it redraws when they change.
 /// Unread is a mark over a segment (a dot on 💬, the count on ✉️), not in the label: a label that
 /// changed width re-laid out the navigation bar of every page.
-struct PagePicker: View, @MainActor Equatable {
-    let store: ChatStore
-    let pager: PagerState
-    let jukeboxOn: Bool
-    /// iPad: the left column's 📰 / ✉️ / 📻 switch.
-    var leftColumn = false
-
-    static func == (a: Self, b: Self) -> Bool {
-        a.store === b.store && a.pager === b.pager && a.jukeboxOn == b.jukeboxOn && a.leftColumn == b.leftColumn
-    }
-
-    /// One segment's width (the marks are one emoji each).
-    private static let segment: CGFloat = 52
-
-    var body: some View {
-        let dmOn = store.dm.enabled
-        let netaOn = store.capabilities?.netaTabPath != nil
-        let scriptOn = store.capabilities?.scriptTabPath != nil
-        if leftColumn {
-            let tabs: [MainTab] = [.timeline] + (dmOn ? [.dm] : []) + (netaOn ? [.neta] : []) + (jukeboxOn ? [.jukebox] : []) + (scriptOn ? [.script] : [])
-            let width = Self.segment * CGFloat(tabs.count) + 10
-            Picker("表示", selection: Binding(get: { pager.leftTab }, set: { v in withAnimation(.easeOut(duration: 0.2)) { pager.leftTab = v } })) {
-                ForEach(tabs, id: \.self) { Text(Self.mark($0)).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .frame(width: width)
-            .overlay(alignment: .topLeading) {
-                if let i = tabs.firstIndex(of: .dm) { DMCountBadge(dm: store.dm, x: width / CGFloat(tabs.count) * CGFloat(i + 1) - 14) }
-            }
-            .id(tabs) // a new control for a different number of segments, not an update
-        } else {
-            let tabs: [MainTab] = [.timeline, .chat] + (dmOn ? [.dm] : []) + (netaOn ? [.neta] : []) + (jukeboxOn ? [.jukebox] : []) + (scriptOn ? [.script] : [])
-            let width = Self.segment * CGFloat(tabs.count)
-            let step = width / CGFloat(tabs.count)
-            Picker("表示", selection: Binding(get: { pager.tab }, set: { v in withAnimation(.easeOut(duration: 0.2)) { pager.tab = v } })) {
-                ForEach(tabs, id: \.self) { Text(Self.mark($0)).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .frame(width: width)
-            .overlay(alignment: .topLeading) { UnreadDot(store: store, x: step * 2 - 12) }
-            .overlay(alignment: .topLeading) {
-                if dmOn { DMCountBadge(dm: store.dm, x: step * 3 - 14) }
-            }
-            .id(tabs) // a new control for a different number of segments, not an update
-        }
-    }
-
-    private static func mark(_ t: MainTab) -> String {
-        switch t {
-        case .timeline: return "📰"
-        case .chat: return "💬"
-        case .dm: return "✉️"
-        case .neta: return "📝"
-        case .jukebox: return "📻"
-        case .script: return "📜"
-        case .clubs: return "🏷"
-        }
-    }
-}
-
 /// iPhone: the club list's page (left of the timeline).
 private struct ClubListPage: View {
     let timeline: TimelineStore
@@ -400,42 +364,6 @@ private struct ClubListPage: View {
                 }
             }
         }
-    }
-}
-
-/// The unread mark on the 💬 segment (reads the count itself).
-private struct UnreadDot: View {
-    let store: ChatStore
-    let x: CGFloat
-    var body: some View {
-        Circle()
-            .fill(Color.accentGreen)
-            .frame(width: 7, height: 7)
-            .offset(x: x, y: 5)
-            .opacity(store.unreadCount > 0 ? 1 : 0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(store.unreadCount == 0)
-            .accessibilityLabel("チャットに未読あり")
-    }
-}
-
-/// ✉️'s unread count (1:1 and groups together) over its segment — what the old ✉️ button showed.
-private struct DMCountBadge: View {
-    let dm: DMStore
-    let x: CGFloat
-    var body: some View {
-        let n = dm.totalUnread
-        Text(n > 99 ? "99+" : "\(n)")
-            .font(.system(size: 11, weight: .bold)).monospacedDigit()
-            .foregroundStyle(.white)
-            .padding(.horizontal, 4).padding(.vertical, 1)
-            .background(Capsule().fill(Color.red))
-            .fixedSize()
-            .offset(x: x, y: -6)
-            .opacity(n > 0 ? 1 : 0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(n == 0)
-            .accessibilityLabel("DM、未読 \(n) 件")
     }
 }
 

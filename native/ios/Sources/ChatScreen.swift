@@ -17,116 +17,18 @@ struct ChatScreen: View {
     /// re-run this view and every row.
     @State private var composer = ChatComposerModel()
     @State private var viewing: ImageViewerItem?
-    /// 部室の地図を「広げる」（RoomView の ⤢）: 地図の高さを使える高さのほとんどに。
-    @AppStorage(RoomZoom.expandedKey) private var roomExpanded = false
-
-    /// テキスト｜ルーム｜☗｜🎮｜🍻 and 📺 beside it.
-    private func modeRow(compact: Bool) -> some View {
-        HStack(spacing: 8) {
-            if store.room.enabled || store.shogi.enabled || store.minigame.enabled || store.offkai.enabled {
-                RoomModePicker(room: store.room, shogi: store.shogi, minigame: store.minigame, offkai: store.offkai, compact: compact)
-            }
-            if store.watch.enabled { WatchToggleButton(watch: store.watch) }
-        }
-    }
-
-    /// チャットの上に重ねる形 is on for this member and something can sit over the chat.
-    private var overlayOn: Bool { store.overlay.enabled && store.overlay.anyAvailable }
-
-    /// A chip: the keyboard goes down and that one comes back, expanded.
-    private func chipTapped(_ id: ActivityID) {
-        composer.focused = false
-        store.overlay.expand(id)
-    }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if overlayOn {
-                    // チャットの上に重ねる形 (docs/chat-overlay-spec.md): the row is switches only; the features sit
-                    // over the messages (ChatOverlayLayer below), the chat keeps its full height.
-                    OverlaySwitchRow(overlay: store.overlay, onChip: chipTapped)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 8)
-                    Divider()
-                    if !store.room.enabled { VoiceBar(voice: store.voice) }
-                } else if store.room.enabled || store.shogi.enabled || store.minigame.enabled || store.watch.enabled || store.offkai.enabled {
-                    // The club room: テキスト｜ルーム (the ルーム tab shows who is in the voice) replaces the voice bar.
-                    // ☗ 将棋 is a third choice (テキスト｜☗ 将棋 without the room). Centred under the
-                    // timeline｜chat switch. 📺 sits beside it (the player stays open whatever the chat shows).
-                    // Never wider than the screen: the full labels, else the short ones (💬 / 🏠), else it scrolls
-                    // sideways (a fixed-size row wider than the iPhone pushed the whole chat wider — 2026-10-25).
-                    ViewThatFits(in: .horizontal) {
-                        modeRow(compact: false)
-                        modeRow(compact: true)
-                        ScrollView(.horizontal, showsIndicators: false) { modeRow(compact: true) }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 12).padding(.vertical, store.shogi.open || store.minigame.open || store.offkai.open ? 3 : 6)
-                    if store.watch.open && store.watch.mode == .docked {
-                        // 📺 above the chat (the same player moves to the floating window and back).
-                        WatchDockView(watch: store.watch)
-                        Divider()
-                    }
-                    if store.offkai.enabled && store.offkai.open {
-                        // 🍻 above the chat: the event (or the archive), about half the column, the chat below.
-                        OffkaiArea(store: store, composer: composer)
-                        Divider()
-                    } else if store.minigame.enabled && store.minigame.open {
-                        // 🎮 above the chat: the game's own height (≤ ~45 %), the chat below.
-                        MinigameScreen(minigame: store.minigame)
-                            .frame(maxWidth: 760)
-                            .frame(maxWidth: .infinity)
-                        Divider()
-                    } else if store.shogi.enabled && store.shogi.open {
-                        ShogiArea(store: store, composer: composer)
-                        Divider()
-                    } else if store.room.enabled && store.room.mode == .room {
-                        RoomView(room: store.room)
-                            .padding(.horizontal, 8)
-                            .containerRelativeFrame(.vertical) { h, _ in h * RoomZoom.heightFraction(expanded: roomExpanded) }
-                    }
-                    if !store.room.enabled { VoiceBar(voice: store.voice) }
-                } else {
-                    VoiceBar(voice: store.voice)
-                }
+                // ルーム・☗・🎮・🍻・📺 are tabs of their own now (MainTabs.swift; オーナー 2026-12-06), so the chat is
+                // the messages and the composer only — on the iPad beside whichever of them is open on the left.
+                if !store.room.enabled { VoiceBar(voice: store.voice) }
                 ChatMessageList(store: store, composer: composer, viewing: $viewing)
                     .environment(\.shogi, store.shogi.enabled ? store.shogi : nil)
-                    .overlay {
-                        if overlayOn { ChatOverlayLayer(store: store, onChip: chipTapped) }
-                    }
                 Divider()
                 ChatComposerBar(store: store, composer: composer)
             }
-            // The column's height, for how big ☗ 将棋's board may get (half of it).
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                store.shogi.setAreaHeight($0)
-                store.minigame.setAreaHeight($0)
-                store.watch.setAreaHeight($0)
-                store.offkai.setAreaHeight($0)
-            }
-            // ☗ / 🎮 opening moves a docked 📺 to the floating window (MainView draws it over every page;
-            // two above the chat would leave no room for the chat).
-            .onChange(of: store.shogi.open || store.minigame.open || store.offkai.open) { _, busy in
-                guard !store.overlay.enabled else { return } // the overlay places 📺 itself
-                if busy && store.watch.open && store.watch.mode == .docked { store.watch.setMode(.floating) }
-            }
-            // The overlay: typing shrinks every window to a chip (the keyboard takes half the screen); they come
-            // back when the focus goes or the message is sent (the box empties), and shrink again on the next letter.
-            .onChange(of: composer.focused, initial: true) { _, focused in store.overlay.typing = focused }
-            .onChange(of: composer.draft.isEmpty) { wasEmpty, isEmpty in
-                guard composer.focused else { return }
-                if isEmpty && !wasEmpty { store.overlay.typing = false } else if !isEmpty { store.overlay.typing = true }
-            }
-            #if DEBUG
-            // BGURU_DEMO_OVERLAY_TYPING=1: the composer takes the focus (the screenshot of the typing state).
-            .task {
-                guard ProcessInfo.processInfo.environment["BGURU_DEMO_OVERLAY_TYPING"] != nil else { return }
-                try? await Task.sleep(for: .seconds(1.2))
-                composer.draft = "そのレンズ何ですか？"
-                composer.focused = true
-            }
-            #endif
             .imageViewer($viewing)
             .navigationTitle("B-guru チャット")
             .navigationBarTitleDisplayMode(.inline)
@@ -479,36 +381,4 @@ private struct ChatComposerBar: View {
     }
 }
 
-/// ☗ 将棋 above the chat. While typing (the keyboard takes half the screen) the board folds to
-/// one line, so the message box and the latest messages stay in view.
-private struct ShogiArea: View {
-    let store: ChatStore
-    let composer: ChatComposerModel
-
-    var body: some View {
-        if composer.focused {
-            ShogiFoldedBar(shogi: store.shogi) { composer.focused = false }
-        } else {
-            ShogiScreen(shogi: store.shogi)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity)
-        }
-    }
-}
-
-/// 🍻 above the chat; folded to one line while typing (the keyboard leaves little room).
-private struct OffkaiArea: View {
-    let store: ChatStore
-    let composer: ChatComposerModel
-
-    var body: some View {
-        if composer.focused {
-            OffkaiFoldedBar(offkai: store.offkai) { composer.focused = false }
-        } else {
-            OffkaiScreen(offkai: store.offkai)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity)
-        }
-    }
-}
 

@@ -6,6 +6,7 @@ import PhotosUI
 // Tapping a photo opens it large (左右で前後); my own photo can be deleted (long press / the viewer's 🗑).
 
 struct OffkaiScreen: View {
+    @Environment(\.featureFillsPage) private var fillsPage
     let offkai: OffkaiStore
     @State private var viewing: OffkaiViewerItem?
 
@@ -27,6 +28,7 @@ struct OffkaiScreen: View {
     /// About half the chat column (the chat keeps the rest), at least enough for the buttons and a row of photos.
     private var height: CGFloat {
         let area = offkai.areaHeight > 0 ? offkai.areaHeight : 700
+        if fillsPage { return max(240, area) } // a tab of its own: the whole page
         return max(240, min(area * 0.5, 480))
     }
 }

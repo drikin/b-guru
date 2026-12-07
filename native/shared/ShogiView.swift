@@ -10,6 +10,7 @@ extension EnvironmentValues {
 }
 
 struct ShogiScreen: View {
+    @Environment(\.featureFillsPage) private var fillsPage
     let shogi: ShogiStore
 
     var body: some View {
@@ -39,7 +40,7 @@ struct ShogiScreen: View {
                     ShogiLobby(shogi: shogi)
                     ScrollView { ShogiLobby(shogi: shogi) }
                 }
-                .frame(maxHeight: shogi.areaHeight > 0 ? shogi.areaHeight * (shogi.expanded ? RoomZoom.expandedHeight : 0.5) : 360, alignment: .top)
+                .frame(maxHeight: shogi.areaHeight > 0 ? shogi.areaHeight * (fillsPage ? 1 : shogi.expanded ? RoomZoom.expandedHeight : 0.5) : 360, alignment: .top)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -143,6 +144,7 @@ private struct ShogiOfferView: View {
 // MARK: - A game
 
 struct ShogiGameView: View {
+    @Environment(\.featureFillsPage) private var fillsPage
     let shogi: ShogiStore
     let game: ShogiGame
     @Environment(\.colorScheme) private var scheme
@@ -275,7 +277,7 @@ struct ShogiGameView: View {
         guard shogi.areaHeight > 0 else { return nil }
         // A short column (an iPhone, the Mac panel's default size): 52 %, the squares a little squashed
         // instead, so the chat under it shows a few messages (drikin「特にスマホでチャットが見えるように」).
-        let share: CGFloat = shogi.expanded ? RoomZoom.expandedHeight : shogi.areaHeight < 760 ? 0.52 : 0.6
+        let share: CGFloat = fillsPage ? 0.82 : shogi.expanded ? RoomZoom.expandedHeight : shogi.areaHeight < 760 ? 0.52 : 0.6
         return max(220, shogi.areaHeight * share - 26 - (g.isEnded ? 50 : 0))
     }
 

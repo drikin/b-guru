@@ -47,7 +47,7 @@ final class RoomStore {
     private var rejoinGate = RateGate(interval: 10)
     private var voiceRejoinGate = RateGate(interval: 30)
     /// 部室に入る（入り直す）途中。
-    private var entering = false
+    private(set) var entering = false
     // ステージの自動マイク（StageMic）: 自動で入れた / 本人が切った（または入れられなかった）/ 切り替え中 / 1 秒待ち。
     private var stageAuto = false
     private var stageSuppressed = false

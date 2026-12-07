@@ -3,13 +3,17 @@ import Observation
 import SwiftUI
 
 /// Chat or timeline (iPhone pages, the Mac panel switch).
-enum MainTab: Hashable {
+enum MainTab: String, Hashable, CaseIterable {
     /// In the switch's order: 📰 💬 ✉️ 📝 📻 (✉️ DM a tab of its own right after the chat, 2026-11-08;
     /// 📝 ネタ帳 between ✉️ and 📻, 2026-11-14 「アプリはそもそも会員限定なので DM とプレイヤーの間のタブにネタ帳」;
     /// 📜 台本 the rightmost, 2026-11-14 「アプリは 1 番右のタブに追加」).
     case timeline, chat, dm, neta, jukebox, script
     /// iPhone: the club list, a page left of the timeline (not in the switch; 2026-11-09).
     case clubs
+    /// iPhone / iPad: what was inside the chat (テキスト｜ルーム｜☗｜🎮｜🍻 and 📺), tabs of their own beside the
+    /// timeline — on the iPad beside the chat (オーナー 2026-12-06「タイムラインとか Podcast Player の並びにこれらの
+    /// 機能を全部実装してしまった方が、特に画面の広い iPad などでは 2 ペインになって…便利」). By default under 「⋯」.
+    case room, shogi, game, offkai, watch
 }
 
 /// The timeline (root posts, newest activity first) for the native apps.

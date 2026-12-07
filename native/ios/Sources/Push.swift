@@ -160,8 +160,8 @@ final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
                     // The chat with that feature, and into its sound (VoiceHandoff.swift).
                     store.continueVoiceHere(target: handoff, mic: handoffMic)
                 } else if offkai, let store = PushCenter.shared.session?.store {
-                    // 🍻 オフ会が始まった: the chat page with the 🍻 tab (聞く is one tap from there).
-                    store.showChat?()
+                    // 🍻 オフ会が始まった: the 🍻 tab (聞く is one tap from there). Its show() brings the tab up
+                    // (FeatureTabSync); showChat first moved the pager twice in one update (see ✉️ below).
                     store.offkai.show()
                 } else if let dmPeer, let store = PushCenter.shared.session?.store {
                     // ✉️ 簡易 DM: that conversation on the ✉️ page (its name comes with the thread). Only `dm.open`
@@ -234,8 +234,7 @@ final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
             if let messageId { session?.store?.toggleReaction(messageId, emoji: "❤️") }
         default:
             if let shogiGameId, let store = session?.store {
-                // ☗ 将棋 (an offer / my move): the chat page with the game on the board.
-                store.showChat?()
+                // ☗ 将棋 (an offer / my move): the ☗ tab with the game on the board (openGame brings it up).
                 store.shogi.openGame(shogiGameId)
             } else if let messageId {
                 session?.store?.reveal(messageId)

@@ -16,11 +16,13 @@ struct MinigameScreen: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.screenVisibility) private var visibility
     @State private var height: CGFloat = 0
+    @Environment(\.featureFillsPage) private var fillsPage
 
     /// The game's height limit: half the chat column (150–520), so the chat keeps the other half. The game
     /// fills the width up to this (drikin 2026-10-24: it was drawn at whole multiples only and came out small).
     private var maxHeight: Int {
         let area = minigame.areaHeight > 0 ? minigame.areaHeight : 600
+        if fillsPage { return Int(max(150, area - 8)) } // a tab of its own: the whole page
         // ⤢ 広げたとき: チャット欄の 85%（上限 520 も外す）
         if minigame.expanded { return Int(max(150, area * RoomZoom.expandedHeight)) }
         return Int(min(520, max(150, area * 0.5)))

@@ -470,6 +470,7 @@ struct WatchPlayerHost: NSViewRepresentable {
 /// Docked: above the chat, the picture (16:9) with the page's bar, URL box and list below — at most about
 /// half the chat column, so the chat stays in view.
 struct WatchDockView: View {
+    @Environment(\.featureFillsPage) private var fillsPage
     let watch: WatchStore
     @State private var width: CGFloat = 400
 
@@ -485,6 +486,7 @@ struct WatchDockView: View {
     /// at most ~55 % of the chat column (the chat keeps the rest).
     private var height: CGFloat {
         let area = watch.areaHeight > 0 ? watch.areaHeight : 700
+        if fillsPage { return max(220, area) } // a tab of its own: the picture and the whole list
         let wanted = width * 9 / 16 + 46 + 150
         return max(220, min(wanted, area * 0.55))
     }
