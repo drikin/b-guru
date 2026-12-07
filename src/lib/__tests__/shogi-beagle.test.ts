@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, afterAll } from "vitest";
 import { INITIAL_SFEN, legalUsi } from "../shogi-rules";
-import { beagleThink, searchInWorker, thinkBudgetMs, thinkDelayMs, _stopBeagleWorker } from "../shogi-beagle-think";
+import { beagleAnalyze, beagleThink, searchInWorker, thinkBudgetMs, thinkDelayMs, _stopBeagleWorker } from "../shogi-beagle-think";
 import { shouldResign } from "../shogi-beagle";
 import { BEAGLE_WORKER_SOURCE_HASH } from "../shogi-beagle-worker.generated";
 import { sourceHash } from "../../../scripts/build-shogi-beagle-worker.mjs";
@@ -68,6 +68,21 @@ describe("worker", () => {
       const t = await beagleThink(INITIAL_SFEN, 300);
       expect(t.source).toBe("worker");
       expect(legalUsi(INITIAL_SFEN)).toContain(t.usi);
+    } finally {
+      delete process.env.SHOGI_BEAGLE_WORKER;
+    }
+  });
+
+  it("worker で分析（コーチ用 analyze）: 上位の手と読み筋、level つきの手も合法", async () => {
+    const a = await beagleAnalyze(MID, { timeMs: 400, multiPv: 3 }, { inline: false });
+    expect(a).not.toBeNull();
+    expect(a!.lines).toHaveLength(3);
+    for (const l of a!.lines) expect(legalUsi(MID)).toContain(l.usi);
+    process.env.SHOGI_BEAGLE_WORKER = "1";
+    try {
+      const t = await beagleThink(MID, 300, { level: 3 });
+      expect(t.source).toBe("worker");
+      expect(legalUsi(MID)).toContain(t.usi);
     } finally {
       delete process.env.SHOGI_BEAGLE_WORKER;
     }

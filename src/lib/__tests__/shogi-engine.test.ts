@@ -126,7 +126,8 @@ describe("探索", () => {
 
   it("毎回同じ手にはならない（初手）", () => {
     const seen = new Set<string>();
-    for (let i = 0; i < 12; i++) seen.add(beagleSearch(INITIAL_SFEN, { timeMs: 300, maxDepth: 2 }).usi!);
+    // 浅い読みでは点の差が乱れ（歩の 0.18 枚）より大きい手があるので、全力（時間いっぱい）で見る
+    for (let i = 0; i < 12; i++) seen.add(beagleSearch(INITIAL_SFEN, { timeMs: 200 }).usi!);
     expect(seen.size).toBeGreaterThan(1);
   });
 });
