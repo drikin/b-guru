@@ -11,6 +11,15 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
     private let store: ChatStore
     private let timeline: TimelineStore
     let pin = PinState()
+    /// The panel is on screen (opened, not dismissed). The chat counts as seen — read marking, no notification
+    /// for a new message — only while it is open AND the chat is on it: not with the timeline, ✉️ or a feature's
+    /// tab in front (owner 2026-12-07: opening the panel on another tab used to mark the whole chat read and
+    /// clear the iPhone's notifications).
+    private(set) var isOpen = false
+    func syncChatVisible() {
+        let v = isOpen && pin.chatShown
+        if store.isVisible != v { store.isVisible = v }
+    }
     /// Bumped on every present/dismiss. A fade-out only hides the panel if no
     /// present() happened meanwhile — otherwise clicking the menu bar icon
     /// (which first takes focus away and starts a fade-out) would reopen the
@@ -75,6 +84,7 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
             placing -= 1
         }
         pin.onTabChange = { tab in PanelMemory.saveTab(tab) }
+        pin.onShownChange = { [weak self] in self?.syncChatVisible() }
     }
 
     #if DEBUG
@@ -325,7 +335,8 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
                 animator().alphaValue = 1
             }
         }
-        store.isVisible = true
+        isOpen = true
+        syncChatVisible()
         if pin.width != frame.width { pin.width = frame.width }
         pin.windowVisible = true
         HangWatch.note("panel open (\(pin.tab), \(pin.pinned ? "pinned" : "peek"), \(Int(frame.width))×\(Int(frame.height)))")
@@ -389,7 +400,8 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
                 self.isDismissing = false
                 self.orderOut(nil)
                 self.alphaValue = 1
-                self.store.isVisible = false
+                self.isOpen = false
+                self.syncChatVisible()
                 self.pin.windowVisible = false
             }
         })
@@ -596,11 +608,13 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        store.isVisible = true
+        isOpen = true
+        syncChatVisible()
     }
 
     func windowWillClose(_ notification: Notification) {
-        store.isVisible = false
+        isOpen = false
+        syncChatVisible()
         pin.windowVisible = false
     }
 }
@@ -609,8 +623,10 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
 @Observable
 final class PinState {
     var pinned = false {
-        didSet { onChange?(pinned) }
+        didSet { onChange?(pinned); onShownChange?() }
     }
+    /// Told whenever what is on the panel may have changed (tab, pin, width): the panel re-reads `chatShown`.
+    @ObservationIgnored var onShownChange: (() -> Void)?
     /// Incremented each time the panel opens; the chat view moves the caret
     /// into the message box when it changes.
     var focusRequest = 0
@@ -623,6 +639,7 @@ final class PinState {
             // panel's width forgets a feature left behind (its tab closed it).
             if tab == .timeline || tab.isFeature { leftTab = tab } else if !split, leftTab != .timeline { leftTab = .timeline }
             onTabChange?(tab)
+            onShownChange?()
         }
     }
     /// Side by side: what the left shows — the timeline, or a feature's tab (ルーム・☗・🎮・🍻・📺, オーナー
@@ -639,7 +656,9 @@ final class PinState {
     /// Asks the panel to be at least this tall (set by the panel).
     @ObservationIgnored var wantsHeight: ((CGFloat) -> Void)?
     /// The panel's width (set by the panel as it changes).
-    var width: CGFloat = 0
+    var width: CGFloat = 0 {
+        didSet { if (oldValue >= Self.splitWidth) != (width >= Self.splitWidth) { onShownChange?() } }
+    }
     /// From this width a pinned panel shows the timeline and the chat side by side (drikin
     /// 2026-10-24「ピン止めしてウインドウサイズ開いたらタイムラインとチャットの 2 画面表示」).
     static let splitWidth: CGFloat = 780

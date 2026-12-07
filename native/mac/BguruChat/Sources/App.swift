@@ -981,7 +981,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         b.enabled = settings.menuBarBark
         b.blockedReason = { [weak self] in
             guard let self else { return "終了中" }
-            if self.store?.isVisible == true { return "チャットを見ている" }
+            if self.panel?.isOpen == true { return "パネルを開いている" }
             var quiet = self.settings.isQuietNow()
             #if DEBUG
             if CommandLine.arguments.contains("-tickerTest") { quiet = false } // 開発のみ：夜中でも試せるように
@@ -1117,7 +1117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return
         }
         let text = Assistant.shared.tickerText(n, namesOnly: settings.menuBarTickerNamesOnly)
-        if store?.isVisible == true {
+        if panel?.isOpen == true {
             AssistantBanner.shared.current = n
             AssistantBanner.shared.text = text
             barker?.bark(.assistant)
@@ -1213,7 +1213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func setupAIPicks() {
         aiPicks.blockedReason = { [weak self] in
             guard let self else { return "終了中" }
-            if self.store?.isVisible == true { return "チャットを見ている" }
+            if self.panel?.isOpen == true { return "パネルを開いている" }
             return self.settings.isQuietNow() ? "静かな時間" : nil
         }
         aiPicks.onPick = { [weak self] text, postId in self?.ticker?.enqueue(suggestion: text, postId: postId) }
@@ -1274,7 +1274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         t.canShow = { [weak self] in
             guard let self else { return false }
-            if self.store?.isVisible == true { return false } // チャットを見ている
+            if self.panel?.isOpen == true { return false } // パネルを開いている
             var quiet = self.settings.isQuietNow()               // 静かな時間（0:00〜7:00）
             #if DEBUG
             if CommandLine.arguments.contains("-tickerTest") { quiet = false } // 開発のみ：夜中でも試せるように
@@ -1480,7 +1480,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// ☗ 将棋: an offer to me, or my move in a slow game — like a mention (always; no sound in
     /// the quiet hours). Not while that game is on screen.
     private func notifyShogi(_ g: ShogiGame, offer: Bool) {
-        if let store, store.isVisible, panel?.pin.chatShown == true, store.shogi.open, store.shogi.selectedId == g.id { return }
+        // That game on screen: the ☗ tab (its own tab since 2026-12-06, not inside the chat any more).
+        if let store, panel?.isOpen == true, panel?.pin.leftShown == .shogi, store.shogi.open, store.shogi.selectedId == g.id { return }
         let content = UNMutableNotificationContent()
         content.title = "☗ 将棋"
         if offer {
@@ -1531,7 +1532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func timelinePostCreated() {
         // Also without the notice option while the timeline can be seen: it updates by itself
         // (drikin 2026-10-24「タイムラインの自動更新を有効にする」), not only every minute.
-        let seen = store?.isVisible == true && panel?.pin.timelineShown == true && panel?.pin.windowVisible == true
+        let seen = panel?.isOpen == true && panel?.pin.timelineShown == true && panel?.pin.windowVisible == true
         guard settings.notifyTimeline || seen, let timeline else { return }
         postCheckTask?.cancel()
         postCheckTask = Task { @MainActor [weak self] in
@@ -1541,7 +1542,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             await timeline.refresh()
             self.newestPostSeen = max(before, timeline.posts.map(\.id).max() ?? 0)
             guard before > 0, self.settings.notifyTimeline, !self.settings.isQuietNow() else { return }
-            if self.store?.isVisible == true, self.panel?.pin.timelineShown == true { return }
+            if self.panel?.isOpen == true, self.panel?.pin.timelineShown == true { return }
             let fresh = timeline.posts.filter { $0.id > before && $0.isAuthor != true && $0.unread == true }
             for p in fresh.sorted(by: { $0.id < $1.id }).prefix(3) { self.notifyPost(p) }
         }
