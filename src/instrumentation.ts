@@ -28,6 +28,9 @@ export async function register() {
       // 自分で上げたアイコンの版の一覧（/api/avatar/<md5>?v=）をメモリに。
       const { ensureCustomAvatars } = await import("@/lib/custom-avatar");
       ensureCustomAvatars();
+      // 品質向上（2026-12-07）: メモリ・配信の数・DB の接続を 1 分に 1 行。
+      const { ensureOpsMetrics } = await import("@/lib/ops-metrics");
+      ensureOpsMetrics();
     } catch (e) {
       console.error("[bsm] initSchema failed:", e);
     }

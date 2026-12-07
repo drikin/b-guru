@@ -4,20 +4,19 @@ import { Pool } from "pg";
 const connectionString =
   process.env.DATABASE_URL || "postgres://postgres:@127.0.0.1:5432/bsm";
 
-// Single shared pool
-const globalForPool = globalThis as unknown as { __pgPool?: Pool };
+// Single shared pool — in production too. instrumentation.ts and the route bundles load this module
+// separately (see live.ts), so a module-level pool meant two pools of 10 (2026-12-07 review). ops-metrics.ts
+// logs how many were ever made (should stay 1).
+const globalForPool = globalThis as unknown as { __pgPool?: Pool; __pgPoolsMade?: number };
 
-export const pool =
-  globalForPool.__pgPool ??
-  new Pool({
+export const pool: Pool = (globalForPool.__pgPool ??= (() => {
+  globalForPool.__pgPoolsMade = (globalForPool.__pgPoolsMade ?? 0) + 1;
+  return new Pool({
     connectionString,
     max: 10,
     idleTimeoutMillis: 30000,
   });
-
-if (process.env.NODE_ENV !== "production") {
-  globalForPool.__pgPool = pool;
-}
+})());
 
 /** Init schema (idempotent). Call once at startup. */
 export async function initSchema() {
