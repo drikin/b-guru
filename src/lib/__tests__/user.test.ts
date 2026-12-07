@@ -74,4 +74,11 @@ describe("resolveEmailSegment", () => {
     await expect(resolveEmailSegment("%")).resolves.toBeNull();
     expect(query).not.toHaveBeenCalled();
   });
+
+  it("resolves an email segment only for the viewer themself or an admin", async () => {
+    await expect(resolveEmailSegment("someone@example.com", "other@example.com")).resolves.toBeNull();
+    await expect(resolveEmailSegment("Me@Example.com", "me@example.com")).resolves.toBe("me@example.com");
+    await expect(resolveEmailSegment("someone@example.com", "drikin@gmail.com")).resolves.toBe("someone@example.com");
+    expect(query).not.toHaveBeenCalled();
+  });
 });

@@ -15,7 +15,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const me = await getSessionEmail();
   if (!me) return NextResponse.json({ error: "ログインが必要です" }, { status: 401, headers: NO_CACHE });
 
-  const email = await resolveEmailSegment((await params).id);
+  const email = await resolveEmailSegment((await params).id, me);
   if (!email)
     return NextResponse.json({ error: "ユーザーが見つかりません" }, { status: 404, headers: NO_CACHE });
 

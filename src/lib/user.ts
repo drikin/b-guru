@@ -15,6 +15,7 @@
  * distinct emails in posts / user_profiles / sessions (see backfill SQL).
  */
 import { pool } from "./db";
+import { isAdmin } from "./admin";
 
 const ALPHABET =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -123,7 +124,11 @@ export async function emailToUserIds(
  * how the two drifted apart.
  */
 export async function resolveEmailSegment(
-  segment: string
+  segment: string,
+  /** The signed-in viewer. When given, an email segment resolves only for the viewer
+   *  themself or an admin: otherwise any member could look up whether an address
+   *  belongs to a member, and its name and user_id (security review 2026-12-07). */
+  viewer?: string
 ): Promise<string | null> {
   let dec: string;
   try {
@@ -133,6 +138,10 @@ export async function resolveEmailSegment(
     return null;
   }
   if (!dec) return null;
-  if (looksLikeEmail(dec)) return dec.toLowerCase(); // legacy email URL
+  if (looksLikeEmail(dec)) {
+    const email = dec.toLowerCase(); // legacy email URL
+    if (viewer !== undefined && viewer.trim().toLowerCase() !== email && !isAdmin(viewer)) return null;
+    return email;
+  }
   return userIdToEmail(dec); // opaque public user_id (canonical)
 }

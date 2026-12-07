@@ -36,6 +36,15 @@ export async function GET(req: NextRequest) {
   ensureChatSweeper();
   ensureTrendSweeper();
   const email = await getSessionEmail();
+  // Members only (security review 2026-12-07): this stream carries chat messages, reactions with names,
+  // polls and link cards, and /api/chat itself is members-only. The web opens it only while signed in;
+  // a non-200 answer ends an EventSource without retries.
+  if (!email) {
+    return new Response(JSON.stringify({ error: "ログインが必要です" }), {
+      status: 401,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    });
+  }
   const roomOn = roomEnabledFor(email);
   // ☗ 将棋: signed-in members with the feature (SHOGI_ENABLED). Offers to me come over the
   // personal bus (the same `event: shogi` shape, action "offer").

@@ -216,20 +216,9 @@ export async function fetchUrlPreview(rawUrl: string): Promise<UrlPreview> {
     // Try to enrich with og:title/description by fetching the watch page,
     // but never block on it.
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6000);
-      const r = await fetch(url, {
-        redirect: "follow",
-        signal: controller.signal,
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
-          "Accept-Language": "ja,en;q=0.8",
-        },
-      });
-      clearTimeout(timer);
-      if (r.ok && (r.headers.get("content-type") || "").includes("text/html")) {
-        const html = decodeHtmlBytes(Buffer.from(await r.arrayBuffer()), r.headers.get("content-type"));
+      const r = await guardedGet(url, { "Accept-Language": "ja,en;q=0.8" }, 6000);
+      if (r.ok && r.contentType.includes("text/html")) {
+        const html = decodeHtmlBytes(r.body, r.contentType);
         const m = parseMeta(url, html);
         return {
           url,
@@ -269,29 +258,34 @@ export async function fetchUrlPreview(rawUrl: string): Promise<UrlPreview> {
       return { url };
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-
-    const res = await fetch(url, {
-      redirect: "follow",
-      signal: controller.signal,
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
-        Accept: "text/html",
-      },
-    });
-    clearTimeout(timer);
-
+    const res = await guardedGet(url, { Accept: "text/html" }, 8000);
     if (!res.ok) return { url };
-    const ct = res.headers.get("content-type") || "";
+    const ct = res.contentType;
     if (!ct.includes("text/html")) return { url };
 
-    const html = decodeHtmlBytes(Buffer.from(await res.arrayBuffer()), ct);
+    const html = decodeHtmlBytes(res.body, ct);
     return parseMeta(url, html);
   } catch {
     return { url };
   }
+}
+
+/** GET for link cards: every hop's address is checked (no loopback / private / the VPS itself) and the
+ *  body is capped — a member's post must not make the server fetch from inside (security review
+ *  2026-12-07). The ネタ帳 URL info already went through this; imported lazily (it imports this file). */
+async function guardedGet(
+  url: string,
+  headers: Record<string, string>,
+  timeoutMs: number
+): Promise<{ ok: boolean; contentType: string; body: Buffer }> {
+  const { safeGet } = await import("./neta-urlinfo");
+  const r = await safeGet(url, headers, Date.now() + timeoutMs);
+  const ct = r.headers["content-type"];
+  return {
+    ok: r.status >= 200 && r.status < 300,
+    contentType: (Array.isArray(ct) ? ct[0] : ct) || "",
+    body: r.body,
+  };
 }
 
 function parseMeta(url: string, html: string): UrlPreview {

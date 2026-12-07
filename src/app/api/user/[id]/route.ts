@@ -30,7 +30,7 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
   const me = await getSessionEmail();
   if (!me) return NextResponse.json({ error: "ログインが必要です" }, { status: 401, headers: NO_CACHE });
 
-  const email = await resolveEmailSegment((await params).id);
+  const email = await resolveEmailSegment((await params).id, me);
   if (!email)
     return NextResponse.json({ error: "ユーザーが見つかりません" }, { status: 404, headers: NO_CACHE });
 
@@ -45,7 +45,7 @@ export async function PUT(req: NextRequest, { params }: Ctx) {
   const me = await getSessionEmail();
   if (!me) return NextResponse.json({ error: "ログインが必要です" }, { status: 401, headers: NO_CACHE });
 
-  const email = await resolveEmailSegment((await params).id);
+  const email = await resolveEmailSegment((await params).id, me);
   if (!email) return NextResponse.json({ error: "ユーザーが見つかりません" }, { status: 404, headers: NO_CACHE });
   if (me.toLowerCase() !== email && !isAdmin(me))
     return NextResponse.json({ error: "このプロフィールは編集できません" }, { status: 403, headers: NO_CACHE });

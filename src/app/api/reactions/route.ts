@@ -76,6 +76,8 @@ export async function POST(req: NextRequest) {
 // Batched so the feed can fetch every visible post's reactions in one request.
 export async function GET(req: NextRequest) {
   const email = await getSessionEmail();
+  // Members only: who reacted is shown by name (security review 2026-12-07; the agent API already needs a key).
+  if (!email) return NextResponse.json({ error: "ログインが必要です" }, { status: 401 });
   const targetType = parseTarget(req.nextUrl.searchParams.get("targetType"));
   if (!targetType) {
     return NextResponse.json({ error: "不正な対象種別" }, { status: 400 });

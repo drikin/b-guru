@@ -31,6 +31,29 @@ const MAX_CACHE_BYTES = 500 * 1024 * 1024; // 500MB hard cap (disk is at 82%)
 const MAX_BYTES = 8 * 1024 * 1024; // refuse images over 8MB
 const MAX_REDIRECTS = 3;
 const FETCH_TIMEOUT_MS = 12000;
+// An image opened on its own (an SVG above all) must not run script on our origin: SVGs pass
+// through unshrunk, and /api/img?u=<someone's svg> is a link anyone can send (security review 2026-12-07).
+const IMG_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox";
+
+/** The body, but no more than `max` bytes: null when larger (a missing Content-Length must not
+ *  make us buffer whatever the other host sends). */
+async function readCapped(res: Response, max: number): Promise<Buffer | null> {
+  if (!res.body) return Buffer.alloc(0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
 
 // Upstream concurrency cap.
 //
@@ -178,6 +201,7 @@ export async function GET(req: NextRequest) {
         headers: {
           "Content-Type": ct,
           "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": IMG_CSP,
           "Cache-Control": "public, max-age=1209600, immutable",
           "X-Img-Cache": "HIT",
         },
@@ -244,8 +268,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "too large" }, { status: 413 });
     }
 
-    const raw = Buffer.from(await res.arrayBuffer());
-    if (raw.byteLength > MAX_BYTES) {
+    const raw = await readCapped(res, MAX_BYTES);
+    if (!raw) {
       return NextResponse.json({ error: "too large" }, { status: 413 });
     }
     // Shrink before caching: og:images are often 2-4 MB PNGs for a ~500 px card.
@@ -292,6 +316,7 @@ export async function GET(req: NextRequest) {
       headers: {
         "Content-Type": outCt,
         "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": IMG_CSP,
         "Cache-Control": "public, max-age=1209600, immutable",
         "X-Img-Cache": "MISS",
       },

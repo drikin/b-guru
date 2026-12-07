@@ -92,6 +92,17 @@ describe("/api/img route", () => {
     expect(src).toContain('ct.startsWith("image/")');
     expect(src).toContain("MAX_BYTES");
   });
+
+  it("sandboxes every answer so an SVG opened on its own runs no script (2026-12-07)", () => {
+    expect(src).toMatch(/IMG_CSP = "default-src 'none';[^"]*sandbox"/);
+    // Both the cache hit and the fresh answer carry it.
+    expect(src.match(/"Content-Security-Policy": IMG_CSP/g)?.length).toBe(2);
+  });
+
+  it("stops reading past the cap even without a Content-Length", () => {
+    expect(src).toContain("readCapped(res, MAX_BYTES)");
+    expect(src).not.toContain("await res.arrayBuffer()");
+  });
 });
 
 describe("no API route leaks a raw gravatar.com URL to the client", () => {
