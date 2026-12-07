@@ -139,7 +139,9 @@ export function pickerCandidates(
   query: string,
   selected: { value: string; label: string }[] = []
 ) {
-  const q = query.trim().toLowerCase();
+  // 大文字小文字・空白（全角も）・全角半角を無視（サーバの検索と同じ。「柳家三」で「柳家 三之助」）
+  const q = query.normalize("NFKC").toLowerCase().replace(/[\s\u3000]/g, "");
+  const key = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[\s\u3000]/g, "");
   const pool = q
     ? [...peers.map((p) => ({ id: p.user_id, name: p.name ?? "" })), ...members.map((x) => ({ id: x.userId, name: x.name }))]
     : peers.map((p) => ({ id: p.user_id, name: p.name ?? "" }));
@@ -148,7 +150,7 @@ export function pickerCandidates(
   for (const m of pool) {
     if (out.length >= PICKER_LIMIT) break;
     if (!m.id || seen.has(m.id) || exclude.has(m.id) || m.name === "ビーグル") continue;
-    if (q && !(m.name || "").toLowerCase().includes(q)) continue;
+    if (q && !key(m.name || "").includes(q)) continue;
     seen.add(m.id);
     out.push({ value: m.id, label: m.name || "会員" });
   }

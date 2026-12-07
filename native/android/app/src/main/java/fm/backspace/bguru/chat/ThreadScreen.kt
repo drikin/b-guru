@@ -128,8 +128,7 @@ fun ThreadScreen(
             }
         }
     }
-    val matches = Mention.activeQuery(draft.text)?.let { q -> Mention.candidates(timeline.members, q.second, replies.reversed().mapNotNull { it.authorName }.distinct()) } ?: emptyList()
-    LaunchedEffect(Unit) { timeline.loadMembers() }
+    val matches = Mention.activeQuery(draft.text)?.let { q -> Mention.candidates(MemberSearch.members(q.second), q.second, replies.reversed().mapNotNull { it.authorName }.distinct()) } ?: emptyList()
 
     val pasteImages = rememberPostPasteImages(draft)
     Column(Modifier.fillMaxSize().imePadding()) {

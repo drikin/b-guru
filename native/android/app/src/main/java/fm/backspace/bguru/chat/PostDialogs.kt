@@ -849,7 +849,7 @@ fun PostEditorDialog(timeline: TimelineStore, caps: Capabilities?, editing: Post
     val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch { draft.attachAudio(context, uri) }
     }
-    LaunchedEffect(Unit) { timeline.loadClubs(); timeline.loadMembers() }
+    LaunchedEffect(Unit) { timeline.loadClubs() }
     fun submit() {
         if (!draft.canSend && isNew) return
         scope.launch {
@@ -857,7 +857,7 @@ fun PostEditorDialog(timeline: TimelineStore, caps: Capabilities?, editing: Post
             r?.let(onDone)
         }
     }
-    val matches = Mention.activeQuery(draft.text)?.let { q -> Mention.candidates(timeline.members, q.second, emptyList()) } ?: emptyList()
+    val matches = Mention.activeQuery(draft.text)?.let { q -> Mention.candidates(MemberSearch.members(q.second), q.second, emptyList()) } ?: emptyList()
     Dialog(onDismissRequest = { if (!draft.sending && (draft.isEmpty || !isNew)) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // Edge to edge: the sheet covers the bars too (the app bar keeps clear of the status bar),
         // with the bars' icons dark on the light sheet and light on the dark one.

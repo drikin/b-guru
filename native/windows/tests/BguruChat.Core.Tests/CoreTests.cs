@@ -35,7 +35,14 @@ internal sealed class FakeApi : IChatApi
     }
     public Task<UploadResult> UploadAsync(IReadOnlyList<byte[]> jpegs, CancellationToken ct = default) =>
         Task.FromResult(new UploadResult { Urls = jpegs.Select((_, i) => $"/api/media/chat-{i}.jpg").ToList() });
-    public Task<List<Member>> MembersAsync(CancellationToken ct = default) => Task.FromResult(new List<Member>());
+    public List<string> MemberQueries { get; } = [];
+    public Task<List<Member>> SearchMembersAsync(string q, int limit = 20, CancellationToken ct = default)
+    {
+        MemberQueries.Add(q);
+        return Task.FromResult(new[] { "柳家 三之助", "takuto", "NORIO TAKAHASHI" }
+            .Where(n => MemberSearch.Key(n).Contains(MemberSearch.Key(q), StringComparison.Ordinal))
+            .Select(n => new Member { UserId = "u_" + n, Name = n }).Take(limit).ToList());
+    }
     public Task<List<CustomEmoji>> EmojisAsync(CancellationToken ct = default) => Task.FromResult(new List<CustomEmoji>());
     public Task<SummaryResult> SummaryAsync(CancellationToken ct = default) => Task.FromResult(new SummaryResult { OnlineCount = 3 });
 }
@@ -103,7 +110,7 @@ public class MentionTests
         var members = new[] { "こばやし", "コバン", "たけし", "Ａこば" }.Select(n => new Member { UserId = n, Name = n }).ToList();
         var c = Mention.Candidates(members, "こば", recent: ["Ａこば"]);
         Assert.Equal(["こばやし", "Ａこば"], c.Select(m => m.Name).ToList()); // 前方一致が先
-        Assert.Equal("ａ", Mention.Norm("Ａ　"));
+        Assert.Equal("a", Mention.Norm("Ａ　")); // 全角半角も同じ（サーバの検索と同じ・2026-12-07）
     }
 }
 
@@ -308,5 +315,53 @@ public class ChatStoreTests
         Assert.False(caps.Chat.CanEditOwn);
         Assert.True(caps.Chat.Images is false); // 無いものは出さない
         Assert.True(caps.Has("chat", "image_upload"));
+    }
+}
+
+/// <summary>会員の検索（2026-12-07「全員の一覧を最初から出さない（補完は可）」）。</summary>
+public class MemberSearchTests
+{
+    [Fact]
+    public void KeyIgnoresCaseSpaceAndWidth()
+    {
+        Assert.Equal("柳家三之助", MemberSearch.Key("柳家　三之助"));
+        Assert.Equal("taro", MemberSearch.Key(" Ｔａｒｏ "));
+        Assert.Equal("カタカナ", MemberSearch.Key("ｶﾀｶﾅ"));
+    }
+
+    [Fact]
+    public async Task AsksOnceThenRemembersAndNarrowsWhileWaiting()
+    {
+        var api = new FakeApi();
+        var t = new DateTime(2026, 12, 7, 0, 0, 0);
+        var s = new MemberSearch(api, () => t);
+        Assert.Empty(s.Current("")); // 「@」だけ: 見つかった人だけ（まだ誰も）
+        Assert.True(await s.FetchAsync("ta"));
+        Assert.False(await s.FetchAsync(" TA ")); // 同じ形は聞き直さない
+        Assert.Equal(["ta"], api.MemberQueries);
+        Assert.Equal(["NORIO TAKAHASHI", "takuto"], s.Current("ta").Select(m => m.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["takuto"], s.Current("taku").Select(m => m.Name)); // 答えを待つ間は短い名前の答えを絞る
+        Assert.Equal(2, s.Known.Count);
+        t = t.AddSeconds(61);
+        Assert.True(s.NeedsFetch("ta")); // 60 秒で古くなる
+    }
+
+    [Fact]
+    public void KeepsAtMostFiftyQueries()
+    {
+        var s = new MemberSearch(new FakeApi());
+        for (var i = 0; i < MemberSearch.MaxEntries + 5; i++) s.Put($"q{i}", []);
+        Assert.Equal(MemberSearch.MaxEntries, s.Count);
+        Assert.True(s.NeedsFetch("q0"));
+    }
+
+    [Fact]
+    public async Task MentionPoolIsAnswersAndSpeakersNeverEveryone()
+    {
+        var store = new ChatStore(new FakeApi(), new NoEvents());
+        Assert.Empty(store.MentionPool(""));
+        Assert.Empty(store.MentionPool("柳家三"));
+        await store.Members.FetchAsync("柳家三");
+        Assert.Equal(["柳家 三之助"], store.MentionPool("柳家三").Select(m => m.Name));
     }
 }

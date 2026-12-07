@@ -38,6 +38,7 @@ public sealed class ChatStore
         this.api = api;
         this.events = events;
         this.now = now ?? (() => DateTime.Now);
+        Members = new MemberSearch(api);
     }
 
     public List<ChatRow> Rows { get; private set; } = [];
@@ -49,7 +50,8 @@ public sealed class ChatStore
     public long? ReadCursor { get; private set; }
     public string? MyUserId { get; private set; }
     public Capabilities? Capabilities { get; private set; }
-    public List<Member> Members { get; private set; } = [];
+    /// <summary>@ 補完の会員（名前で聞く・全員の一覧は持たない）。</summary>
+    public MemberSearch Members { get; }
     public List<CustomEmoji> Emojis { get; private set; } = [];
     public Connection Connection { get; private set; } = Connection.Connecting;
     public bool HasLoaded { get; private set; }
@@ -137,7 +139,6 @@ public sealed class ChatStore
 
     private async Task LoadExtrasAsync(CancellationToken ct)
     {
-        try { Members = await api.MembersAsync(ct); } catch (Exception e) when (e is not OperationCanceledException) { }
         try { Emojis = await api.EmojisAsync(ct); } catch (Exception e) when (e is not OperationCanceledException) { }
         Changed?.Invoke();
     }
@@ -454,6 +455,16 @@ public sealed class ChatStore
     /// <summary>最近話した人（メンションの候補の順番に使う、新しい順）。</summary>
     public List<string> RecentSpeakers() =>
         Rows.AsEnumerable().Reverse().Select(r => r.Message.AuthorName).OfType<string>().Distinct().Take(30).ToList();
+
+    /// <summary>最近話した人（会員として。新しい順・自分以外）。</summary>
+    public List<Member> RecentSpeakerMembers() =>
+        Rows.AsEnumerable().Reverse()
+            .Where(r => !r.Message.IsAuthor && !string.IsNullOrEmpty(r.Message.AuthorId) && !string.IsNullOrEmpty(r.Message.AuthorName))
+            .Select(r => new Member { UserId = r.Message.AuthorId!, Name = r.Message.AuthorName!, Avatar = r.Message.Avatar })
+            .DistinctBy(m => m.UserId).Take(30).ToList();
+
+    /// <summary>@ 補完で並べる会員: 打った名前のサーバの答え（Members）と最近話した人。「@」だけのときは話した人と見つかった人。</summary>
+    public List<Member> MentionPool(string query) => MemberSearch.Merged(Members.Current(query), RecentSpeakerMembers());
 
     // MARK: - 既読
 

@@ -114,7 +114,7 @@ private class Tabs(
         when (t) {
             MainTab.TIMELINE -> TimelineScreen(timeline, store.capabilities, tabSwitch = switch, onReconnect = onSignOut, visible = visible)
             // B-guru post links in DMs open the thread in the app too (like the chat).
-            MainTab.DM -> if (dm != null) PostLinksInApp(timeline) { DMPage(dm, store.members, visible = visible, tabSwitch = switch) }
+            MainTab.DM -> if (dm != null) PostLinksInApp(timeline) { DMPage(dm, store.recentAuthorMembers, visible = visible, tabSwitch = switch) }
             // The WebView is the store's: leaving the page (and the pager dropping it) never reloads the page.
             MainTab.NETA -> if (netaPath != null) NetaTabScreen(store.netaTab, netaPath, switch, visible = visible)
             MainTab.JUKEBOX -> if (jb != null) {

@@ -975,7 +975,7 @@ console.log("\n6g'. Member-facing APIs carry no email addresses");
 // The page only fetches (so the session cookie applies); scanning happens in
 // Node with the shared, unit-tested findEmailLeaks().
 const leakBodies = await page.evaluate(`(async () => {
-  const eps = ['/api/presence', '/api/members', '/api/clubs/leaders',
+  const eps = ['/api/presence', '/api/members?q=a', '/api/clubs/leaders',
                '/api/posts?limit=20', '/api/chat', '/api/notifications', '/api/drinews'];
   const out = [];
   for (const ep of eps) {

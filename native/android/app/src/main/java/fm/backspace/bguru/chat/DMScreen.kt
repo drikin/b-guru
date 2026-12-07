@@ -196,7 +196,10 @@ private fun DMInbox(dm: DMStore, tabSwitch: (@Composable () -> Unit)?, members: 
 private fun NewDMDialog(dm: DMStore, members: List<MentionMember>, onDismiss: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val peers = remember(dm.conversations) { dm.conversations.map { it.peer } }
-    val shown = remember(members, peers, query, dm.groups.myUserId) { DMLogic.newDMCandidates(members, peers, dm.groups.myUserId, query) }
+    // The server's few for the typed name (MemberSearch — never the whole list), the chat's speakers, those met.
+    val found = MemberSearch.members(query)
+    val pool = remember(found, members) { MemberSearchLogic.merged(found, members) }
+    val shown = remember(pool, peers, query, dm.groups.myUserId) { DMLogic.newDMCandidates(pool, peers, dm.groups.myUserId, query) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     androidx.compose.material3.AlertDialog(
@@ -217,7 +220,7 @@ private fun NewDMDialog(dm: DMStore, members: List<MentionMember>, onDismiss: ()
                             Text(
                                 when {
                                     query.isBlank() -> "名前を入れて探してください"
-                                    members.isEmpty() -> "読み込み中…"
+                                    MemberSearch.isSearching(query) -> "読み込み中…"
                                     else -> "見つかりません"
                                 },
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp),

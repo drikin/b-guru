@@ -42,6 +42,7 @@ import { handleComposerKeyDown } from "@/lib/composer-keys";
 import { DmDropOverlay, DmImageGrid, DmPhotoButton, DmPhotoTray, useDmPhotoDrop, useDmPhotoPicker } from "./DmPhotos";
 import { dmPreviewText } from "@/lib/dm-photos-client";
 import { mentionToken } from "@/lib/chat-mention";
+import { memberSelfId, useMemberSearch } from "@/lib/member-search-client";
 import { DmActions, DmBody, DmEditBox, EditedMark, useDmChatKit } from "./DmChatKit";
 
 const MAX_BODY = 1000;
@@ -51,41 +52,12 @@ export function useGdm(): GdmSnapshot {
   return useSyncExternalStore(subscribeGdm, getGdmSnapshot, getGdmServerSnapshot);
 }
 
-/** 会員の一覧（@ 補完と同じ /api/members）。 */
-type Member = { userId: string; name: string; avatar: string | null };
-let membersCache: Promise<Member[]> | null = null;
-/** 自分の user_id（/api/members の me。新規 DM の候補から外す）。 */
-let myUserId: string | null = null;
-function loadMembers(): Promise<Member[]> {
-  membersCache ??= fetch("/api/members", { cache: "no-store" })
-    .then((r) => (r.ok ? r.json() : { members: [] }))
-    .then((j) => {
-      if (typeof j?.me === "string") myUserId = j.me;
-      return ((j?.members as Member[]) ?? []).filter((m) => m?.userId);
-    })
-    .catch(() => {
-      membersCache = null;
-      return [];
-    });
-  return membersCache;
-}
-
-function useMembers(open: boolean): Member[] {
-  const [list, setList] = useState<Member[]>([]);
-  useEffect(() => {
-    if (!open) return;
-    let alive = true;
-    void loadMembers().then((m) => alive && setList(m));
-    return () => {
-      alive = false;
-    };
-  }, [open]);
-  return list;
-}
+// 会員は名前で探す（@ 補完と同じ /api/members?q=。全員の一覧は持たない・2026-12-07）。
+// 何も入れないうちは今までの DM の相手だけ（pickerCandidates）。
 
 function MemberPicker({ open, exclude, value, onChange }: { open: boolean; exclude: Set<string>; value: string[]; onChange: (v: string[]) => void }) {
-  const members = useMembers(open);
   const [search, setSearch] = useState("");
+  const { members, loading } = useMemberSearch(open && search.trim() ? search : null);
   const [labels, setLabels] = useState<Record<string, string>>({});
   const selected = value.map((v) => ({ value: v, label: labels[v] ?? "会員" }));
   const data = pickerCandidates(members, getDmSnapshot().conversations.map((c) => c.peer), exclude, search, selected);
@@ -107,7 +79,7 @@ function MemberPicker({ open, exclude, value, onChange }: { open: boolean; exclu
       onSearchChange={setSearch}
       filter={({ options }) => options.filter((o) => !("value" in o) || !value.includes(o.value))}
       clearable
-      nothingFoundMessage={search.trim() ? (members.length ? "見つかりません" : "読み込み中…") : "名前を入れて探してください"}
+      nothingFoundMessage={search.trim() ? (loading ? "読み込み中…" : "見つかりません") : "名前を入れて探してください"}
       comboboxProps={{ withinPortal: true }}
       data-cx="gdm-member-picker"
     />
@@ -188,9 +160,10 @@ export function GroupRow({ g }: { g: GroupSummary }) {
 /** ＋ 新規 DM（2026-11-08 オーナー「新規 DM を作るメニュー、ユーザー名補完で」）。名前を入れると候補が出る
  *  （何も入れないうちは今までの DM の相手だけ。会員の一覧を最初から全部は見せない）。選ぶとその人との DM を開く。 */
 export function NewDmModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
-  const members = useMembers(opened);
   const [search, setSearch] = useState("");
+  const { members, loading } = useMemberSearch(opened && search.trim() ? search : null);
   const peers = getDmSnapshot().conversations.map((c) => c.peer);
+  const myUserId = memberSelfId();
   const exclude = new Set(myUserId ? [myUserId] : []);
   const data = pickerCandidates(members, peers, exclude, search);
   const close = () => {
@@ -216,7 +189,7 @@ export function NewDmModal({ opened, onClose }: { opened: boolean; onClose: () =
           searchable
           searchValue={search}
           onSearchChange={setSearch}
-          nothingFoundMessage={search.trim() ? (members.length ? "見つかりません" : "読み込み中…") : "名前を入れて探してください"}
+          nothingFoundMessage={search.trim() ? (loading ? "読み込み中…" : "見つかりません") : "名前を入れて探してください"}
           comboboxProps={{ withinPortal: true, zIndex: 1100 }}
           data-autofocus
           data-cx="dm-new-picker"

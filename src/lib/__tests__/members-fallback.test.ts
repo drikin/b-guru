@@ -67,7 +67,8 @@ describe("mentionMembers", () => {
     vi.doMock("@/lib/session", () => ({ getSessionEmail: async () => "me@x" }));
     listMembers.mockRejectedValueOnce(new Error("ghost down"));
     const { GET } = await import("@/app/api/members/route");
-    const res = await GET();
+    const { NextRequest } = await import("next/server");
+    const res = await GET(new NextRequest(new Request("http://x/api/members?q=a")));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ members: [], me: "uid_me" });
   });

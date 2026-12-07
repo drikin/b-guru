@@ -5,7 +5,8 @@ package fm.backspace.bguru.chat
 object Mention {
     fun token(name: String) = if (name.any(Char::isWhitespace)) "@[$name] " else "@$name "
 
-    private fun norm(s: String) = s.lowercase().filterNot { it.isWhitespace() || it == '　' }
+    /** The server's search key (case, spaces and full/half width ignored). */
+    private fun norm(s: String) = MemberSearchLogic.key(s)
 
     /** The "@query" being typed at the end of `text` (null when not mentioning). */
     fun activeQuery(text: String): Pair<Int, String>? {

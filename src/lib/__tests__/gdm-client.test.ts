@@ -74,4 +74,10 @@ describe("pickerCandidates（会員の総数を出さない）", () => {
     expect(pickerCandidates(members, peers, new Set(), "ビーグル")).toEqual([]);
     expect(pickerCandidates(members, peers, new Set(), "会員1", [{ value: "u2", label: "会員2" }])[0]).toEqual({ value: "u2", label: "会員2" });
   });
+  it("空白・全角半角・大文字小文字は無視（サーバの検索と同じ。「柳家三」で「柳家 三之助」）", async () => {
+    const { pickerCandidates } = await import("../gdm-client");
+    const list = [{ userId: "y", name: "柳家 三之助" }, { userId: "t", name: "Ｔａｒｏ" }];
+    expect(pickerCandidates(list, [], new Set(), "柳家三").map((x) => x.value)).toEqual(["y"]);
+    expect(pickerCandidates(list, [], new Set(), "TARO").map((x) => x.value)).toEqual(["t"]);
+  });
 });

@@ -354,7 +354,7 @@ object GDMLogic {
 
     /** Who can be picked: not me, not ビーグル, not already in the group; [query] narrows by name. */
     fun pickable(members: List<MentionMember>, exclude: Set<String>, query: String): List<MentionMember> {
-        fun norm(s: String) = s.lowercase().filterNot { it.isWhitespace() || it == '　' }
+        fun norm(s: String) = MemberSearchLogic.key(s)
         val q = norm(query)
         return members.filter { it.userId.isNotBlank() && it.userId !in exclude && it.name != BEAGLE_NAME && (q.isEmpty() || norm(it.name).contains(q)) }
             .distinctBy { it.userId }

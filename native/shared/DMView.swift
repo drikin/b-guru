@@ -605,7 +605,7 @@ struct DMNewChatView: View {
 
     var body: some View {
         let groups = dm.groups
-        let list = GDMLogic.newDMList(groups.directory, id: \.userId, name: \.name, me: groups.myUserId(),
+        let list = GDMLogic.newDMList(groups.directory(for: query), id: \.userId, name: \.name, me: groups.myUserId(),
                                       peerIds: groups.peerIds, query: query)
         VStack(spacing: 0) {
             HStack {
@@ -630,7 +630,7 @@ struct DMNewChatView: View {
                 LazyVStack(spacing: 0) {
                     if list.isEmpty {
                         Text(query.trimmingCharacters(in: .whitespaces).isEmpty ? "名前を入れて探してください"
-                             : groups.directory.isEmpty ? "読み込み中…" : "見つかりません")
+                             : groups.isSearching(query) ? "読み込み中…" : "見つかりません")
                             .font(.app(.caption)).foregroundStyle(.secondary).padding()
                     } else if query.trimmingCharacters(in: .whitespaces).isEmpty {
                         Text("DM したことのある人").font(.app(.caption)).foregroundStyle(.secondary)

@@ -124,6 +124,7 @@ import {
   replyFold,
 } from "@/lib/timeline-display";
 import { createDeferredRefresh } from "@/lib/deferred-refresh";
+import { memberKey, noteMentions, rememberMyself, useKnownMembers, useMemberSearch } from "@/lib/member-search-client";
 import { useStableHandler } from "@/lib/use-stable-handler";
 
 /** Who is online (GET /api/presence and the SSE presence event's `members`). */
@@ -312,6 +313,13 @@ interface MentionMember { userId: string; name: string; avatar: string | null }
 // highlightMentions / linkifyUserLinks live in lib/timeline-display.ts: the native apps get
 // the same decisions from the API (include=display → mentions / user_links), docs/timeline-spec.md.
 
+/** highlightMentions に、本文の @名前 を「会員か聞く」リストに入れることを足したもの。会員の一覧は
+ *  全員分は持たない（2026-12-07）ので、分かった人（members）から描き、分かったら描き直す。 */
+function highlightKnownMentions(text: string, members: readonly MentionMember[]): string {
+  noteMentions(text);
+  return highlightMentions(text, members);
+}
+
 /** Render a chat message body with @mention tokens highlighted. Tokens that
  *  match a member get a subtle blue tint; the current user's own name (if
  *  mentioned) is emphasised in the brand blue + bold. Plain text is untouched. */
@@ -376,6 +384,7 @@ function renderChatBody(
       )
     );
   }
+  noteMentions(body); // 会員かまだ分からない @名前 は聞いておく（分かったら描き直す）
   const nameSet = new Set(members.map((m) => normWs(m.name)));
   const myNameSet = new Set(
     members.filter((m) => !!myUserId && m.userId === myUserId).map((m) => normWs(m.name))
@@ -701,11 +710,15 @@ function MentionTextarea({
         },
       }
     : {};
-  const [members, setMembers] = useState<MentionMember[]>([]);
   const [query, setQuery] = useState<string | null>(null);
   const [suggestIndex, setSuggestIndex] = useState(0);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
-  const membersLoaded = useRef(false);
+  // 会員は全員の一覧を持たず、打った名前でサーバに聞く（lib/member-search-client.ts・2026-12-07）。
+  // 「@」だけのうちは、本文に出てきて会員だと分かった人から出す（全員は出さない）。
+  const mentionQuery = query === null ? null : query.replace(/^\[/, "");
+  const searched = useMemberSearch(mentionQuery);
+  const knownMembers = useKnownMembers();
+  const members: MentionMember[] = mentionQuery && memberKey(mentionQuery) ? searched.members : knownMembers;
 
   // When a caller pre-fills a mention (e.g. clicking an online member in the
   // chat widget), open the suggestion dropdown for that person and focus the
@@ -725,15 +738,6 @@ function MentionTextarea({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialMention]);
-
-  useEffect(() => {
-    if (membersLoaded.current) return;
-    membersLoaded.current = true;
-    fetch("/api/members")
-      .then(r => r.json())
-      .then(d => { if (d.members) setMembers(d.members); })
-      .catch(() => {});
-  }, []);
 
   // Detect the active @mention token. `before` is the text up to the caret;
   // `detect` extracts the last `@...` token that reaches the end of the text.
@@ -766,11 +770,11 @@ function MentionTextarea({
   // member name before comparing. A Japanese/2-byte name registered with a
   // space (e.g. 「柳家 三之助」) therefore matches whether the user types
   // `@柳家`, `@柳家三之助`, or `@柳家三`.
-  const norm = (s: string) => s.toLowerCase().replace(/[\s\u3000]/g, "");
+  // （サーバも同じ決まりで探す — lib/members.ts matchMembers。ここは答えを待つ間に前の答えを絞るため。）
   const filtered =
-    query !== null
+    mentionQuery !== null
       ? members
-          .filter((m) => norm(m.name).includes(norm(query.replace(/^\[/, ""))))
+          .filter((m) => memberKey(m.name).includes(memberKey(mentionQuery)))
           .slice(0, 6)
       : [];
 
@@ -2143,7 +2147,7 @@ function PostCard({
             dangerouslySetInnerHTML={{
               __html: highlightSearchTerm(
                 mdToHtml(
-                  highlightMentions(
+                  highlightKnownMentions(
                     linkifyUserLinks(
                       expanded ? post.text : foldedText(post.text, foldAt)
                     ),
@@ -4256,7 +4260,7 @@ function ComposerPaper({
     }
     const t = setTimeout(() => {
       setPreviewHtml(
-        mdToHtml(highlightMentions(linkifyUserLinks(text), mentionMembersRef.current ?? []))
+        mdToHtml(highlightKnownMentions(linkifyUserLinks(text), mentionMembersRef.current ?? []))
       );
     }, 250);
     return () => clearTimeout(t);
@@ -5427,15 +5431,13 @@ export default function Home() {
   const [notifUnread, setNotifUnread] = useState(0);
 
   const displayName = auth?.name || auth?.email?.split("@")[0] || "";
-  // @mention members list (for highlight in post display)
-  const [mentionMembers, setMentionMembers] = useState<MentionMember[]>([]);
+  // @メンションの見た目に使う「会員だと分かった人」。全員の一覧は取らない（2026-12-07 オーナー決定
+  // 「全員の一覧を最初から出さない（補完は可）」）: 本文に出てきた @名前 を描くときに覚え（noteMentions）、
+  // まとめて ?names= で聞いた答えと、補完で探した人と、自分（?ids=）。lib/member-search-client.ts
+  const mentionMembers: MentionMember[] = useKnownMembers();
   useEffect(() => {
-    if (!auth) return;
-    fetch("/api/members")
-      .then(r => r.json())
-      .then(d => { if (d.members) setMentionMembers(d.members); })
-      .catch(() => {});
-  }, [auth]);
+    if (auth?.userId) void rememberMyself(auth.userId);
+  }, [auth?.userId]);
   const avatarSrc = auth?.avatar || undefined;
 
   const checkAuth = useCallback(() => {
@@ -6723,6 +6725,8 @@ export default function Home() {
   const [clubTrendUnset, setClubTrendUnset] = useState<"up" | "flat" | "down">("flat");
   // 部長選択メニューのメンバー検索クエリ（admin が部長を選ぶとき用）
   const [leaderQ, setLeaderQ] = useState("");
+  // 部長の選択も名前で探す（全員の一覧は出さない・2026-12-07）。
+  const leaderSearch = useMemberSearch(leaderQ.trim() ? leaderQ : null, { limit: 50 });
   // 部長一覧（club → { club, userId, name, avatar, headerImage, bio }）。右SBの部長カード表示・admin 編集用。
   // userId は不透明な公開ID。email はサーバー内部にのみ残る（漏洩防止）。
   const [clubLeaders, setClubLeaders] = useState<
@@ -11707,16 +11711,12 @@ export default function Home() {
                           </Box>
                           <Box style={{ maxHeight: "min(50vh, 360px)", overflowY: "auto", overscrollBehavior: "contain" }}>
                             {(() => {
-                              const q = leaderQ.trim().toLowerCase();
-                              const list = q
-                                ? mentionMembers.filter(
-                                    (m) => (m.name || "").toLowerCase().includes(q)
-                                  )
-                                : mentionMembers;
+                              const q = memberKey(leaderQ);
+                              const list = q ? leaderSearch.members.filter((m) => memberKey(m.name).includes(q)) : [];
                               if (list.length === 0) {
                                 return (
                                   <Text size="sm" c="dimmed" px="xs" py="sm">
-                                    見つかりません
+                                    {!q ? "名前を入れて探してください" : leaderSearch.loading ? "読み込み中…" : "見つかりません"}
                                   </Text>
                                 );
                               }

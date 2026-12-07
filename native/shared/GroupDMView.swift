@@ -393,7 +393,7 @@ struct GDMMemberPicker: View {
     @State private var query = ""
 
     var body: some View {
-        let list = GDMLogic.pickerList(groups.directory, id: \.userId, name: \.name, excluding: excluding,
+        let list = GDMLogic.pickerList(groups.directory(for: query), id: \.userId, name: \.name, excluding: excluding,
                                        peerIds: groups.peerIds, selected: selected, query: query)
         VStack(spacing: 0) {
             TextField("名前を入れて探す", text: $query)
@@ -403,7 +403,7 @@ struct GDMMemberPicker: View {
                 .accessibilityLabel("メンバーを名前で探す")
             if list.isEmpty {
                 Text(query.trimmingCharacters(in: .whitespaces).isEmpty ? "名前を入れて探してください"
-                     : groups.directory.isEmpty ? "読み込み中…" : "見つかりません")
+                     : groups.isSearching(query) ? "読み込み中…" : "見つかりません")
                     .font(.app(.caption)).foregroundStyle(.secondary).padding()
             }
             LazyVStack(spacing: 0) {

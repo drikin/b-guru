@@ -8,6 +8,7 @@
  * only their I/O dependencies mocked, so re-adding an email field fails here.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
 
 const sessionEmail = vi.fn();
 vi.mock("@/lib/session", () => ({ getSessionEmail: () => sessionEmail() }));
@@ -43,7 +44,10 @@ vi.mock("@/lib/admin", () => ({ isAdmin: (e: string) => e === "drikin@gmail.com"
 // 部活キーは DB（clubs.active）で検証する（admin が後から追加した部活も通す）。
 vi.mock("@/lib/club-store", () => ({ isActiveClubKey: async (k: string) => k === "motorsport" }));
 
-import { GET as membersGET } from "../../app/api/members/route";
+import { GET as membersRouteGET } from "../../app/api/members/route";
+
+// q なし（全員・古いタブのため今は残す）で、どの会員の項目にもメールが無いことを見る。
+const membersGET = () => membersRouteGET(new NextRequest(new Request("http://x/api/members")));
 import { PATCH as leadersPATCH } from "../../app/api/clubs/leaders/route";
 
 function allKeys(v: unknown, out = new Set<string>()): Set<string> {

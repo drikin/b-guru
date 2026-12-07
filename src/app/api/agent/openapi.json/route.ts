@@ -377,6 +377,16 @@ const spec = {
         responses: { "200": { description: "OK" } },
       },
     },
+    "/api/agent/members": {
+      get: {
+        summary:
+          "会員を名前で探す（@ 補完用）。?q=<名前の一部>&limit=<1..50, 既定 20>（大文字小文字・空白・全角半角を無視して名前に含まれる人、先頭一致が先。q が空なら 0 件）、?ids=<user_id,…>（100 件まで）、?names=<名前を改行区切り>（100 件まで・完全一致）。全員の一覧は返さない（q も ids も names も無いと 400）",
+        responses: {
+          "200": { description: "{apiVersion, members: [{user_id, name, avatar}]}" },
+          "400": { description: "q が必要です / 件数が多すぎる" },
+        },
+      },
+    },
     "/api/agent/clubs": {
       get: {
         summary: "部活カタログ",

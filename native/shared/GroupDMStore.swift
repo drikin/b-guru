@@ -154,8 +154,21 @@ final class GroupDMStore {
             }
         }
     }
-    /// Members to pick from (the chat's @mention list, GET /api/agent/members).
-    private(set) var directory: [MentionMember] = []
+    /// My 1:1 partners and the chat's recent speakers (loadDirectory).
+    private var nearby: [MentionMember] = []
+    /// Members to pick from without asking: `nearby` and everyone met in a search (the server never
+    /// sends the whole list — 2026-12-07). Those picked are always here (they came from one of these).
+    var directory: [MentionMember] { MemberSearchLogic.merged(nearby, MemberSearch.shared.knownList) }
+
+    /// The choices while `query` is typed: the server's few for that name (MemberSearch, asked as
+    /// the user types) and `directory`. GDMLogic.pickerList filters and limits them.
+    func directory(for query: String) -> [MentionMember] {
+        if demo { return directory }
+        return MemberSearchLogic.merged(MemberSearch.shared.members(for: query, api: api), directory)
+    }
+
+    /// The answer for `query` has not come yet (the picker says 読み込み中…).
+    func isSearching(_ query: String) -> Bool { !demo && MemberSearch.shared.isSearching(query) }
     /// My 1:1 DM partners: the only people the picker shows before a name is typed.
     private(set) var peerIds: Set<String> = []
 
@@ -165,7 +178,7 @@ final class GroupDMStore {
     @ObservationIgnored var onIncoming: ((GDMMessage, GDMGroup) -> Void)?
     /// The open group is gone for me (I left, was removed, it was deleted): DMStore goes back to the list.
     @ObservationIgnored var onOpenRemoved: (() -> Void)?
-    /// The chat's member list, when it has one (saves a request).
+    /// The chat's recent speakers (offered before a name is found).
     @ObservationIgnored var chatMembers: () -> [MentionMember] = { [] }
     /// The people I have 1:1 DMs with (mixed into the choices, no repeats — as on the web).
     @ObservationIgnored var dmPeers: () -> [MentionMember] = { [] }
@@ -438,20 +451,11 @@ final class GroupDMStore {
 
     // MARK: Making and changing groups
 
-    /// The members to pick from: the chat's list (or read once here), and my 1:1 DM partners, without repeats.
-    /// ビーグル (the list's first, a system member) is left out by `GDMLogic.candidates`.
+    /// The members to pick from without a search: the chat's recent speakers and my 1:1 DM partners, without
+    /// repeats (anyone else is found by name — `directory(for:)`). ビーグル is left out by `GDMLogic.candidates`.
     func loadDirectory() async {
-        var list = chatMembers()
-        if list.isEmpty, !demo {
-            if directory.isEmpty, let m = try? await api.members() { list = m } else { list = directory }
-        }
-        var seen = Set(list.map(\.userId))
         peerIds = Set(dmPeers().map(\.userId))
-        for p in dmPeers() where !seen.contains(p.userId) {
-            list.append(p)
-            seen.insert(p.userId)
-        }
-        directory = list
+        nearby = MemberSearchLogic.merged(chatMembers(), dmPeers())
     }
 
     /// POST /gdm. The new group (nil and `error` set when the server said no — its words as they are).
