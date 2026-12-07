@@ -888,7 +888,7 @@ export async function initSchema() {
     -- ☗ 将棋コーチ（lib/shogi-coach/、docs/shogi-coach-plan.md）。会員ごとの段階（1〜10）と覚えた説明の回数。
     CREATE TABLE IF NOT EXISTS shogi_coach_profiles (
       uid TEXT PRIMARY KEY,
-      level INT NOT NULL DEFAULT 2,
+      level INT NOT NULL DEFAULT 3,
       acpl_ema INT,
       games INT NOT NULL DEFAULT 0,
       seen JSONB NOT NULL DEFAULT '{}'::jsonb,

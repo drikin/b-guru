@@ -5,7 +5,8 @@ import type { Side } from "../shogi-rules";
 import { judgeMove, type CoachInput, type CoachNote } from "./judge";
 import { acplOf, updateSkill } from "./skill";
 
-export const DEFAULT_LEVEL = 2;
+/** はじめての人の段階（ビーグルは段階 3 の強さ。勝てば最大 2 段ずつ上がる）。 */
+export const DEFAULT_LEVEL = 3;
 
 export type CoachProfile = { uid: string; level: number; acplEma: number | null; games: number; seen: Record<string, number> };
 

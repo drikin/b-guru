@@ -14,14 +14,17 @@ export type SkillUpdate = { level: number; acplEma: number };
  * 1 局終えたあとの段階。
  *   - ACPL は指数平滑（前 0.7・今回 0.3）。損の大きい 1 局で急に下がらない。
  *   - 勝ったら +1、大差で負けたら（投了・詰まされた かつ ACPL が段階の目安より大きい）-1 の寄せ。
- *   - 段階の変化は 1 局で ±1 まで。
+ *   - 段階の変化は 1 局で、勝てば +2 まで、それ以外は ±1 まで。
  */
 export function updateSkill(prev: { level: number; acplEma: number | null; games: number }, game: { acpl: number | null; won: boolean; moves: number }): SkillUpdate {
   if (game.acpl == null || game.moves < 10) return { level: prev.level, acplEma: prev.acplEma ?? 0 };
   const ema = prev.acplEma == null || prev.games === 0 ? game.acpl : prev.acplEma * 0.7 + game.acpl * 0.3;
   let target = levelFromAcpl(ema);
   if (game.won) target = Math.max(target, prev.level + 1);
-  const level = Math.max(1, Math.min(10, prev.level + Math.sign(target - prev.level)));
+  // 勝ったら最大 2 段（強い人が早く手応えのある相手に届く）。それ以外は 1 段ずつ。
+  const maxUp = game.won ? 2 : 1;
+  const step = Math.max(-1, Math.min(maxUp, target - prev.level));
+  const level = Math.max(1, Math.min(10, prev.level + step));
   return { level, acplEma: Math.round(ema) };
 }
 

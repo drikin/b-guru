@@ -11,6 +11,7 @@ import { remainingAt } from "./shogi-clock";
 import { sideToMove } from "./shogi-rules";
 import { MATE_BOUND } from "./shogi-engine";
 import { beagleThink, thinkBudgetMs, thinkDelayMs, type BeagleThought } from "./shogi-beagle-think";
+import { loadProfile } from "./shogi-coach/store";
 
 type BeagleMemory = {
   thinking: Set<number>;
@@ -68,7 +69,10 @@ async function runTurn(id: number): Promise<void> {
   }
   const budget = thinkBudgetMs({ mode: r.mode, mainLeftMs, byoyomiLeftMs });
   const delay = mem.delayMs ?? thinkDelayMs(budget);
-  const [thought] = await Promise.all([beagleThink(r.sfen, budget), sleep(delay)]);
+  // 強さは相手の段階に合わせる（☗ コーチ、docs/shogi-coach-plan.md）。読めなければ段階 6（今までの強さに近い）。
+  const humanUid = side === "black" ? r.white_uid : r.black_uid;
+  const level = humanUid ? await loadProfile(humanUid).then((p) => p.level).catch(() => 6) : 6;
+  const [thought] = await Promise.all([beagleThink(r.sfen, budget, { level }), sleep(delay)]);
 
   if (shouldResign(thought, r.ply)) {
     await resignGame(actor, id).catch(ignoreRace);

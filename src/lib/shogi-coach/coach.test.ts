@@ -148,7 +148,8 @@ describe("腕前", () => {
     expect(levelFromAcpl(300)).toBe(4);
     expect(levelFromAcpl(40)).toBe(10);
   });
-  it("1 局で ±1 まで、勝てば上がる", () => {
+  it("1 局で ±1 まで、勝てば +2 まで上がる", () => {
+    expect(updateSkill({ level: 3, acplEma: 100, games: 3 }, { acpl: 60, won: true, moves: 60 }).level).toBe(5);
     expect(updateSkill({ level: 1, acplEma: null, games: 0 }, { acpl: 40, won: false, moves: 60 }).level).toBe(2);
     expect(updateSkill({ level: 5, acplEma: 200, games: 5 }, { acpl: 900, won: false, moves: 60 }).level).toBe(4);
     expect(updateSkill({ level: 5, acplEma: 200, games: 5 }, { acpl: 210, won: true, moves: 60 }).level).toBe(6);
