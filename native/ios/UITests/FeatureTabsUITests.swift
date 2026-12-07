@@ -5,6 +5,7 @@ import XCTest
 final class FeatureTabsUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait // an earlier test may have left it sideways
     }
 
     /// `defaultTabs`: start from the first arrangement whatever an earlier run saved (the argument domain wins).
@@ -88,6 +89,32 @@ final class FeatureTabsUITests: XCTestCase {
         shot("shogi-from-card")
         let more = app.buttons["tab-more"].firstMatch
         XCTAssertTrue(more.label.contains("将棋"), "the ☗ tab is not the one open (\(more.label))")
+    }
+
+    /// iPad landscape (a short left column): the game's top row (‹ ロビーへ, ⋯) stays below the switch, not under it
+    /// (0.3.16 on the owner's iPad: 「上の方のメニューが切れてる」, 2026-12-07). The same for 🎮's ⤢.
+    func testFeatureTopRowBelowTheSwitchInLandscape() throws {
+        guard isPad else { throw XCTSkip("the iPad's left column") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = launch()
+        sleep(2)
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS '盤を開く'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8), "no ☗ card in the demo chat")
+        card.coordinate(withNormalizedOffset: CGVector(dx: card.frame.width > 300 ? 0.9 : 0.5, dy: 0.5)).tap()
+        sleep(3)
+        shot("landscape-shogi")
+        let more = app.buttons["tab-more"].firstMatch
+        let lobby = app.buttons["ロビーへ"].firstMatch
+        XCTAssertTrue(lobby.waitForExistence(timeout: 5), "no game on the ☗ tab")
+        XCTAssertGreaterThanOrEqual(lobby.frame.minY, more.frame.maxY, "☗'s top row is under the switch (\(lobby.frame) / \(more.frame))")
+        XCTAssertTrue(lobby.isHittable, "☗'s ‹ cannot be tapped")
+        openFromMore(app, "ゲーム")
+        shot("landscape-game")
+        // The game reads as one element (its ⤢ inside it).
+        let game = app.descendants(matching: .any)["ゲーム（散財ダッシュ）"].firstMatch
+        XCTAssertTrue(game.waitForExistence(timeout: 8), "no game on the 🎮 tab")
+        XCTAssertGreaterThanOrEqual(game.frame.minY, more.frame.maxY, "🎮's top is under the switch (\(game.frame))")
     }
 
     func testArrangeMovesShogiIntoTheSwitch() throws {

@@ -194,34 +194,19 @@ final class ChatStore {
             if let overlay, overlay.enabled { overlay.storeWillOpen(.shogi); return }
             minigame?.close()
             offkai?.close()
-            #if os(macOS)
-            guard let room, room.mode == .room else { return }
-            Task { await room.toText() }
-            #else
-            _ = room // iPhone / iPad: tabs of their own, the club room's voice goes on (オーナー 2026-12-06「話したまま」)
-            #endif
+            _ = room // tabs of their own: the club room's voice goes on (オーナー 2026-12-06「話したまま」)
         }
         minigame.willOpen = { [weak room, weak shogi, weak offkai, weak overlay] in
             if let overlay, overlay.enabled { overlay.storeWillOpen(.game); return }
             shogi?.close()
             offkai?.close()
-            #if os(macOS)
-            guard let room, room.mode == .room else { return }
-            Task { await room.toText() }
-            #else
-            _ = room // iPhone / iPad: tabs of their own, the club room's voice goes on (オーナー 2026-12-06「話したまま」)
-            #endif
+            _ = room // tabs of their own: the club room's voice goes on (オーナー 2026-12-06「話したまま」)
         }
         offkai.willOpen = { [weak room, weak shogi, weak minigame, weak overlay] in
             if let overlay, overlay.enabled { overlay.storeWillOpen(.offkai); return }
             shogi?.close()
             minigame?.close()
-            #if os(macOS)
-            guard let room, room.mode == .room else { return }
-            Task { await room.toText() }
-            #else
-            _ = room // iPhone / iPad: tabs of their own, the club room's voice goes on (オーナー 2026-12-06「話したまま」)
-            #endif
+            _ = room // tabs of their own: the club room's voice goes on (オーナー 2026-12-06「話したまま」)
         }
         let jukebox = JukeboxStore(api: api)
         self.jukebox = jukebox
@@ -338,12 +323,8 @@ final class ChatStore {
             capabilities = try await api.capabilities()
             // Before the features: an open they make while configuring (a push tapped at launch) is then
             // already an overlay open (switched on and expanded).
-            #if os(macOS)
-            overlay.enabled = capabilities?.chatOverlayEnabled ?? false
-            #else
-            // iPhone / iPad: the features are tabs of their own; チャットの上に重ねる形 is gone there (オーナー 2026-12-06).
+            // The features are tabs of their own; チャットの上に重ねる形 is gone (オーナー 2026-12-06).
             overlay.enabled = false
-            #endif
             voice.configure(with: capabilities)
             room.configure(enabled: capabilities?.roomEnabled ?? false)
             shogi.configure(capabilities?.features?.shogi, enabled: capabilities?.shogiEnabled ?? false)

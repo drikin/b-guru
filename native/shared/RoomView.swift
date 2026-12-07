@@ -211,6 +211,8 @@ struct RoomView: View {
     /// 利用者の倍率（RoomZoom）と「広げる」。どちらも端末に覚える。
     @AppStorage(RoomZoom.scaleKey) private var zoomScale = 1.0
     @AppStorage(RoomZoom.expandedKey) private var expanded = false
+    /// A tab of its own (2026-12-06): the map already has the page, so no 「地図を広げる」.
+    @Environment(\.featureFillsPage) private var fillsPage
     /// ピンチの途中の倍率（終わったら zoomScale に入れる）。
     @State private var pinch: CGFloat = 1
     @State private var mapSize: CGSize = .zero
@@ -369,11 +371,13 @@ struct RoomView: View {
                        disabled: RoomZoom.minScale(view: size, map: map) >= 1) {
                 setScale(RoomZoom.toggledWhole(s, view: size, map: map))
             }
-            zoomButton(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                       label: expanded ? "地図を元の高さに戻す" : "地図を広げる",
-                       help: expanded ? "地図を元の高さに戻す" : "地図を広げる（チャット欄を小さく）") {
-                withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
-                focused = true
+            if !fillsPage {
+                zoomButton(expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                           label: expanded ? "地図を元の高さに戻す" : "地図を広げる",
+                           help: expanded ? "地図を元の高さに戻す" : "地図を広げる（チャット欄を小さく）") {
+                    withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
+                    focused = true
+                }
             }
         }
     }

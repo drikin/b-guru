@@ -156,11 +156,8 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
             }
             // 📰 → 💬 → 📻 (the tabs' order), one step per swipe (drikin 2026-10-19: with three
             // tabs the swipe only went between the first two).
-            var order: [MainTab] = [.timeline, .chat]
-            if store.dm.enabled { order.append(.dm) }
-            if store.capabilities?.netaTabPath != nil { order.append(.neta) }
-            if store.capabilities?.jukeboxEnabled ?? false { order.append(.jukebox) }
-            if store.capabilities?.scriptTabPath != nil { order.append(.script) }
+            // The tabs in the switch, in its order (those under 「⋯」 are not swiped to).
+            let order = TabArrangement.shared.split(PanelTabSwitch.available(store), limit: TabArrangement.macMax).bar
             if let i = order.firstIndex(of: pin.tab) {
                 let next = max(0, min(order.count - 1, i + step))
                 if next != i { withAnimation(.easeOut(duration: 0.18)) { pin.tab = order[next] } }
@@ -619,8 +616,18 @@ final class PinState {
     var focusRequest = 0
     /// Chat or timeline (the switch at the top, ⌘1 / ⌘2, or a two-finger swipe).
     var tab: MainTab = .chat {
-        didSet { if tab != oldValue { HangWatch.note("tab \(tab)"); onTabChange?(tab) } }
+        didSet {
+            guard tab != oldValue else { return }
+            HangWatch.note("tab \(tab)")
+            // Side by side the left keeps what it showed while the chat (or ✉️, 📻, …) is picked; one
+            // panel's width forgets a feature left behind (its tab closed it).
+            if tab == .timeline || tab.isFeature { leftTab = tab } else if !split, leftTab != .timeline { leftTab = .timeline }
+            onTabChange?(tab)
+        }
     }
+    /// Side by side: what the left shows — the timeline, or a feature's tab (ルーム・☗・🎮・🍻・📺, オーナー
+    /// 2026-12-06「タイムラインとか Podcast Player の並びに」). The chat is always the right.
+    var leftTab: MainTab = .timeline
     /// Told every tab change (the panel remembers it for the next launch).
     @ObservationIgnored var onTabChange: ((MainTab) -> Void)?
     /// The panel can be seen (open, on this desktop, not covered): animations and
@@ -638,11 +645,16 @@ final class PinState {
     static let splitWidth: CGFloat = 780
     /// The timeline (left) and the chat (right) side by side; 📻 still takes the whole panel.
     var split: Bool { pinned && width >= Self.splitWidth }
-    /// The chat / the timeline is on the panel (its own tab, or both side by side).
-    var chatShown: Bool { tab == .chat || (split && tab == .timeline) }
-    var timelineShown: Bool { tab == .timeline || (split && tab == .chat) }
-    /// The timeline and the chat side by side now (📻, ✉️ and 📝 take the whole panel).
-    var sideBySide: Bool { split && tab != .jukebox && tab != .dm && tab != .neta && tab != .script }
+    /// The timeline (or a feature) and the chat side by side now (📻, ✉️, 📝 and 📜 take the whole panel).
+    var sideBySide: Bool { split && (tab == .chat || tab == .timeline || tab.isFeature) }
+    /// The chat is on the panel (its own tab, or the right side by side).
+    var chatShown: Bool { tab == .chat || sideBySide }
+    /// What is on the left side by side, or the tab when it is the timeline or a feature (else nil).
+    var leftShown: MainTab? {
+        if sideBySide { return leftTab }
+        return tab == .timeline || tab.isFeature ? tab : nil
+    }
+    var timelineShown: Bool { leftShown == .timeline }
 }
 
 /// Two-finger horizontal swipe on the trackpad → switch chat ⇄ timeline, like
@@ -687,7 +699,8 @@ final class PanelHostingView<Content: View>: NSHostingView<Content> {
 ///   panel is dragged on that display: until then it opens under the menu bar icon, as before.
 ///   Brought back inside the display's visible area when opened (a lower resolution, the Dock).
 ///   A pinned panel keeps its own frame (`NSWindow Frame BguruChatPinned`), also fitted back on screen.
-/// - `panelTab` timeline | chat | dm | neta | jukebox | script, and `panelChatScreen` text | room | shogi | minigame.
+/// - `panelTab` timeline | chat | dm | neta | jukebox | script | room | shogi | game | offkai | watch (`panelChatScreen`
+///   was ☗ / 🎮 / 🍻 inside the chat before 2026-12-06: read once, then removed).
 /// Clean up: `defaults delete fm.backspace.bguru.chat panelSize` (and panelPlaces, panelTab, panelChatScreen).
 @MainActor
 enum PanelMemory {
@@ -757,23 +770,21 @@ enum PanelMemory {
     }
 
     static func savedTab() -> MainTab? {
-        switch store?.string(forKey: tabKey) {
-        case "timeline": .timeline
-        case "chat": .chat
-        case "jukebox": .jukebox
-        case "dm": .dm
-        case "neta": .neta
-        case "script": .script
-        default: nil
+        let t = store?.string(forKey: tabKey).flatMap(MainTab.init(rawValue:))
+        // Before the feature tabs (2026-12-06) ☗ / 🎮 / 🍻 were remembered inside the chat (the tab was 💬 then).
+        if t == nil || t == .chat {
+            switch store?.string(forKey: chatScreenKey) {
+            case "shogi": return .shogi
+            case "minigame": return .game
+            case "offkai": return .offkai
+            default: break
+            }
         }
+        return t == .clubs ? nil : t
     }
 
     static func saveTab(_ t: MainTab) {
-        store?.set(t == .timeline ? "timeline" : t == .jukebox ? "jukebox" : t == .dm ? "dm" : t == .neta ? "neta" : t == .script ? "script" : "chat", forKey: tabKey)
-    }
-
-    static var savedChatScreen: String? { store?.string(forKey: chatScreenKey) }
-    static func saveChatScreen(_ s: String) {
-        if store?.string(forKey: chatScreenKey) != s { store?.set(s, forKey: chatScreenKey) }
+        store?.set(t == .clubs ? MainTab.chat.rawValue : t.rawValue, forKey: tabKey)
+        store?.removeObject(forKey: chatScreenKey)
     }
 }

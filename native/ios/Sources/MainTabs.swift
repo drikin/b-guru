@@ -1,124 +1,5 @@
 import SwiftUI
 
-// MARK: - Which tabs there are, which sit in the switch and which under 「⋯」
-
-/// オーナー 2026-12-06: what was inside the chat (ルーム・☗・🎮・🍻・📺) becomes tabs of their own beside the
-/// timeline and 📻 — on the iPad they open on the left with the chat on the right. Eleven do not fit in the
-/// switch, so the ones used often sit in it and the rest are under 「⋯」 (オーナーの選択「よく使う＋⋯」). Which
-/// ones sit in the switch is the member's own (「タブを並べ替え」, kept on this device).
-@MainActor
-@Observable
-final class TabArrangement {
-    static let shared = TabArrangement()
-    private static let key = "mainTabBar"
-    /// Before anyone arranges them: the tabs the switch had before (nothing moves away), the new ones under 「⋯」.
-    nonisolated static let defaultBar: [MainTab] = [.timeline, .chat, .dm, .neta, .jukebox, .script]
-    /// The order under 「⋯」 and in the iPhone's pages after the switch's ones.
-    static let order: [MainTab] = [.timeline, .chat, .dm, .room, .shogi, .game, .offkai, .watch, .neta, .jukebox, .script]
-    /// How many sit in the switch at most (then 「⋯」): the iPhone's title bar, the iPad's left column.
-    nonisolated static let phoneMax = 6
-    nonisolated static let padMax = 5
-
-    /// The tabs in the switch, in the member's order (those this member does not have are skipped when drawn).
-    private(set) var bar: [MainTab]
-
-    init() {
-        let saved = UserDefaults.standard.string(forKey: Self.key)?.split(separator: ",").compactMap { MainTab(rawValue: String($0)) }
-        bar = saved ?? Self.defaultBar
-    }
-
-    func setBar(_ tabs: [MainTab]) {
-        var seen = Set<MainTab>()
-        bar = tabs.filter { $0 != .clubs && seen.insert($0).inserted }
-        UserDefaults.standard.set(bar.map(\.rawValue).joined(separator: ","), forKey: Self.key)
-    }
-
-    /// The tabs this member has (on the iPad without 💬, which is always the right column).
-    static func available(store: ChatStore, jukeboxOn: Bool, pad: Bool) -> [MainTab] {
-        order.filter { t in
-            switch t {
-            case .timeline: true
-            case .chat: !pad
-            case .dm: store.dm.enabled
-            case .neta: store.capabilities?.netaTabPath != nil
-            case .jukebox: jukeboxOn
-            case .script: store.capabilities?.scriptTabPath != nil
-            case .room: store.room.enabled
-            case .shogi: store.shogi.enabled
-            case .game: store.minigame.enabled
-            case .offkai: store.offkai.enabled
-            case .watch: store.watch.enabled
-            case .clubs: false
-            }
-        }
-    }
-
-    /// (in the switch, under 「⋯」). The timeline and the chat always sit in the switch.
-    func split(_ available: [MainTab], pad: Bool) -> (bar: [MainTab], more: [MainTab]) {
-        Self.split(bar, available, pad: pad)
-    }
-
-    nonisolated static func split(_ bar: [MainTab], _ available: [MainTab], pad: Bool) -> (bar: [MainTab], more: [MainTab]) {
-        let limit = pad ? Self.padMax : Self.phoneMax
-        let must: [MainTab] = [.timeline, .chat].filter { available.contains($0) }
-        var inBar = must + bar.filter { available.contains($0) && !must.contains($0) }
-        inBar = Array(inBar.prefix(limit))
-        // In the member's order, the timeline and the chat where they put them (or first).
-        let ordered = bar.filter { inBar.contains($0) } + inBar.filter { !bar.contains($0) }
-        return (ordered, available.filter { !ordered.contains($0) })
-    }
-
-    static func mark(_ t: MainTab) -> String {
-        switch t {
-        case .timeline: "📰"
-        case .chat: "💬"
-        case .dm: "✉️"
-        case .neta: "📝"
-        case .jukebox: "📻"
-        case .script: "📜"
-        case .clubs: "🏷"
-        case .room: "🏠"
-        case .shogi: "☗"
-        case .game: "🎮"
-        case .offkai: "🍻"
-        case .watch: "📺"
-        }
-    }
-
-    static func name(_ t: MainTab) -> String {
-        switch t {
-        case .timeline: "タイムライン"
-        case .chat: "チャット"
-        case .dm: "DM"
-        case .neta: "ネタ帳"
-        case .jukebox: "プレイヤー"
-        case .script: "台本"
-        case .clubs: "部活"
-        case .room: "部室"
-        case .shogi: "将棋"
-        case .game: "ゲーム"
-        case .offkai: "オフ会"
-        case .watch: "みんなで見る"
-        }
-    }
-}
-
-extension MainTab {
-    /// ルーム・☗・🎮・🍻・📺 (what was inside the chat).
-    var isFeature: Bool { [.room, .shogi, .game, .offkai, .watch].contains(self) }
-
-    @MainActor func featureEnabled(_ store: ChatStore) -> Bool {
-        switch self {
-        case .room: store.room.enabled
-        case .shogi: store.shogi.enabled
-        case .game: store.minigame.enabled
-        case .offkai: store.offkai.enabled
-        case .watch: store.watch.enabled
-        default: true
-        }
-    }
-}
-
 // MARK: - The switch
 
 /// The switch shown in place of every page's title (iPhone), or over the iPad's left column: the tabs in it,
@@ -204,27 +85,11 @@ private struct TabBadge: View {
     let tab: MainTab
     let store: ChatStore
 
-    static func attention(_ t: MainTab, store: ChatStore) -> Bool {
-        switch t {
-        case .chat: store.unreadCount > 0
-        case .dm: store.dm.totalUnread > 0
-        case .shogi: (store.shogi.attention) > 0
-        case .offkai: store.offkai.running != nil
-        case .watch: store.watch.title != nil && !store.watch.open
-        default: false
-        }
-    }
+    /// The 🏠 count is drawn as its own badge, not a dot.
+    static func attention(_ t: MainTab, store: ChatStore) -> Bool { t != .room && t.attention(store) }
 
     /// For the 「⋯」 menu's items.
-    static func note(_ t: MainTab, store: ChatStore) -> String {
-        switch t {
-        case .shogi where store.shogi.attention > 0: "（あなたの番）"
-        case .offkai where store.offkai.running != nil: "（開催中）"
-        case .room where !store.room.inVoice.isEmpty: "（ボイス \(store.room.inVoice.count) 人）"
-        case .watch where store.watch.title != nil: "（再生中）"
-        default: ""
-        }
-    }
+    static func note(_ t: MainTab, store: ChatStore) -> String { t.note(store) }
 
     var body: some View {
         switch tab {
@@ -357,9 +222,10 @@ struct FeatureTabScreen: View {
 
     var body: some View {
         NavigationStack {
-            content
-                .environment(\.featureFillsPage, true)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Top-anchored in the page's own size: anything taller runs off the bottom, never under the bar.
+            Color.clear
+                .overlay(alignment: .top) { content.environment(\.featureFillsPage, true) }
+                .clipped()
                 .navigationTitle(TabArrangement.name(tab))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -420,39 +286,14 @@ struct FeatureTabScreen: View {
     }
 }
 
-/// The club room before entering: who is in its voice, and the door.
-private struct RoomDoor: View {
-    let room: RoomStore
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Spacer()
-            Text("🏠").font(.system(size: 54))
-            Text("部室").font(.title3.weight(.semibold))
-            if !room.inVoice.isEmpty {
-                Text("ボイスに \(room.inVoice.count) 人").font(.callout).foregroundStyle(.secondary)
-            }
-            Button {
-                Task { await room.enter() }
-            } label: {
-                Label("部室に入る", systemImage: "door.left.hand.open").padding(.horizontal, 8)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(room.entering)
-            if let notice = room.notice {
-                Text(notice).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            }
-            Spacer()
-        }
-        .padding()
-        .frame(maxWidth: .infinity)
-    }
-}
-
 private extension View {
     /// The space the feature has (the page's height) — the feature sizes itself from it.
+    /// Measured on a frame that never grows with the feature: a feature a little taller than the page made the
+    /// frame grow, the measure with it, and the overflow was split above and below — the feature's top row (‹,
+    /// the move, ⤢, ⋯) went under the bar (iPad 0.3.16, オーナー 2026-12-07「上の方のメニューが切れてる」).
     func areaHeight(_ set: @escaping (CGFloat) -> Void) -> some View {
-        frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        Color.clear
+            .overlay(alignment: .top) { self }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { set($0) }
     }
 }

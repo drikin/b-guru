@@ -8,6 +8,8 @@ struct ChatScreen: View {
     let onSignOut: () -> Void
     /// iPhone: the chat / timeline switch shown in place of the title.
     var tabPicker: PagePicker? = nil
+    /// iPad: the columns' state (the 🏠 bar is not shown while the room is the left column).
+    var pager: PagerState? = nil
 
     @State private var notifyAll = PushCenter.shared.notifyMode == "all"
     @State private var quietHours = PushCenter.shared.quietHours
@@ -24,6 +26,7 @@ struct ChatScreen: View {
                 // ルーム・☗・🎮・🍻・📺 are tabs of their own now (MainTabs.swift; オーナー 2026-12-06), so the chat is
                 // the messages and the composer only — on the iPad beside whichever of them is open on the left.
                 if !store.room.enabled { VoiceBar(voice: store.voice) }
+                else { RoomHereRow(store: store, pager: pager) }
                 ChatMessageList(store: store, composer: composer, viewing: $viewing)
                     .environment(\.shogi, store.shogi.enabled ? store.shogi : nil)
                 Divider()
@@ -382,3 +385,14 @@ private struct ChatComposerBar: View {
 }
 
 
+
+/// 🏠 in the club room on another tab (its own view: only it reads the left column).
+private struct RoomHereRow: View {
+    let store: ChatStore
+    let pager: PagerState?
+    var body: some View {
+        if store.room.mode == .room && pager?.leftTab != .room {
+            RoomHereBar(room: store.room, voice: store.voice) { store.showTab?(.room) }
+        }
+    }
+}

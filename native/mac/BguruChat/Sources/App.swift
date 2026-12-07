@@ -1692,7 +1692,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let more: [(String, @MainActor () -> Void)] = [
             ("shogi", { store.shogi.openGame(101) }),
             ("minigame", { store.minigame.show() }),
-            ("text", { RoomModePicker.choose(.text, room: store.room, shogi: store.shogi, minigame: store.minigame, offkai: store.offkai) }),
+            ("room-door", { self.panel?.pin.tab = .room }),
+            ("text", { self.panel?.pin.tab = .chat }),
             ("reopened", {
                 self.panel?.orderOut(nil)
                 Task { @MainActor in
@@ -1709,13 +1710,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }),
             ("dark-chat", { NSApp.appearance = NSAppearance(named: .darkAqua) }),
             ("dark-jukebox", { self.panel?.pin.tab = .jukebox }),
-            ("dark-shogi", { self.panel?.pin.tab = .chat; store.shogi.openGame(101) }),
+            ("dark-shogi", { store.shogi.openGame(101) }),
             ("dark-minigame", { store.minigame.show() }),
             ("light-chat", {
                 NSApp.appearance = NSAppearance(named: .aqua)
-                RoomModePicker.choose(.text, room: store.room, shogi: store.shogi, minigame: store.minigame, offkai: store.offkai)
+                self.panel?.pin.tab = .chat
             }),
             ("light-timeline", { self.panel?.pin.tab = .timeline }),
+            // Pinned and wide: the timeline / a feature on the left, the chat on the right.
+            ("split-timeline", {
+                guard let p = self.panel else { return }
+                p.pin.pinned = true
+                var f = p.frame
+                f.size.width = 940
+                p.setFrame(f, display: true)
+            }),
+            ("split-shogi", { store.shogi.openGame(101) }),
+            ("split-chat", { self.panel?.pin.tab = .chat }),
+            ("split-unpinned", {
+                guard let p = self.panel else { return }
+                p.pin.tab = .timeline
+                p.pin.pinned = false
+                var f = p.frame
+                f.size.width = 460
+                p.setFrame(f, display: true)
+            }),
             ("final-chat", { self.panel?.pin.tab = .chat }),
         ]
         steps.append(contentsOf: more)
@@ -1762,7 +1781,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     self.panel?.pin.tab = .chat
                     store.dm.openGroup(gdmGroupId)
                 } else if let shogiGameId {
-                    self.panel?.pin.tab = .chat
+                    // ☗ its tab comes up by itself (PanelFeatureSync).
                     self.store?.shogi.openGame(shogiGameId)
                 } else if let id { self.store?.reveal(id) }
                 else if let postId { self.timeline?.openThread = postId }
@@ -1816,15 +1835,15 @@ extension AppDelegate {
                 panel.debugAsMember(NSRect(x: vis.minX + 120, y: vis.minY + 60, width: panel.frame.width, height: panel.frame.height))
                 panel.pin.tab = .timeline
                 try? await Task.sleep(for: .seconds(1))
-                say("moved to \(panel.frame), tab timeline, ☗ open")
+                say("moved to \(panel.frame), tab timeline (☗ closed with its tab)")
                 await shot("1-moved-timeline")
             case "2":
                 let f = panel.frame
                 let place = abs(f.minX - (vis.minX + 120)) < 2 && abs(f.minY - (vis.minY + 60)) < 2
                 let size = abs(f.width - 460) < 1 && abs(f.height - 820) < 1 // as left (☗ had made it 820 tall)
                 let tab = panel.pin.tab == .timeline
-                let shogi = store.shogi.open
-                ok = place && size && tab && shogi
+                let shogi = store.shogi.open // ☗ is a tab of its own: left for 📰, it stays closed
+                ok = place && size && tab && !shogi
                 say("display \(PanelMemory.displayKey(panel.screen ?? NSScreen.main!))")
                 say("relaunched: \(f) place \(place) size \(size) tab \(panel.pin.tab) ☗ open \(shogi)")
                 await shot("2-relaunched")

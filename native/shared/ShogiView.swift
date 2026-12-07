@@ -277,7 +277,9 @@ struct ShogiGameView: View {
         guard shogi.areaHeight > 0 else { return nil }
         // A short column (an iPhone, the Mac panel's default size): 52 %, the squares a little squashed
         // instead, so the chat under it shows a few messages (drikin「特にスマホでチャットが見えるように」).
-        let share: CGFloat = fillsPage ? 0.82 : shogi.expanded ? RoomZoom.expandedHeight : shogi.areaHeight < 760 ? 0.52 : 0.6
+        // A tab of its own: the page less the rest (the top row, both clocks, 🐶's line) so all of it fits.
+        if fillsPage { return max(220, shogi.areaHeight - 190 - (g.isEnded ? 50 : 0)) }
+        let share: CGFloat = shogi.expanded ? RoomZoom.expandedHeight : shogi.areaHeight < 760 ? 0.52 : 0.6
         return max(220, shogi.areaHeight * share - 26 - (g.isEnded ? 50 : 0))
     }
 

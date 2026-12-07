@@ -151,7 +151,7 @@ struct MainView: View {
                     Divider()
                         .overlay { ColumnSplitHandle(width: $leftWidth, current: width, total: g.size.width) }
                         .zIndex(1)
-                    ChatScreen(store: store, onSignOut: onSignOut)
+                    ChatScreen(store: store, onSignOut: onSignOut, pager: pager)
                 }
             }
             // Our own keyboard avoidance, as on iPhone: only a keyboard docked at the bottom lifts the

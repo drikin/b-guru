@@ -23,6 +23,7 @@ struct MainPanelView: View {
         self.onSignOut = onSignOut
         pin.tab = initialTab
         store.showChat = { [weak pin] in pin?.tab = .chat }
+        store.showTab = { [weak pin] t in pin?.tab = t }
     }
 
     /// What can be seen (the tab shown, the panel open), for the views inside the tabs.
@@ -44,6 +45,12 @@ struct MainPanelView: View {
             }
             // ✉️ DM: a tab of its own right after the chat (the list and a conversation, the whole panel).
             // オーナー 2026-11-08「アプリ版のDMを素直にチャットの右のタブに移動」
+            // ルーム・☗・🎮・🍻・📺: tabs of their own (オーナー 2026-12-06), on the left side by side. Built only while
+            // shown: the board's / the game's web view would run off screen.
+            ForEach([MainTab.room, .shogi, .game, .offkai, .watch], id: \.self) { t in
+                // Also while the server has not answered (remembered on it at launch, offline): its page keeps the switch.
+                if t.featureEnabled(store) || (store.capabilities == nil && pin.tab == t) { FeatureSlot(store: store, pin: pin, tab: t) }
+            }
             if store.dm.enabled {
                 TabSlot(pin: pin, tab: .dm) {
                     DMTab(store: store, pin: pin).equatable()
@@ -90,6 +97,7 @@ struct MainPanelView: View {
         .environment(\.screenVisibility, visibility)
         .task(id: jukeboxOn) { if jukeboxOn { await store.jukebox.load(path: store.capabilities?.jukeboxPath ?? "/api/agent/jukebox") } }
         .background(PanelTabWatcher(store: store, timeline: timeline, pin: pin, visibility: visibility, jukeboxOn: jukeboxOn))
+        .background(PanelFeatureSync(store: store, pin: pin))
         .background {
             Button("") { tab = .timeline }.keyboardShortcut("1", modifiers: .command).hidden()
             Button("") { tab = .chat }.keyboardShortcut("2", modifiers: .command).hidden()
@@ -129,7 +137,7 @@ private struct TabSlot<Content: View>: View {
     var body: some View {
         let side = pin.sideBySide
         let on = tab == .chat ? pin.chatShown : tab == .timeline ? pin.timelineShown : pin.tab == tab
-        let width = !side ? nil : tab == .chat ? SplitLayout.chatWidth(pin.width) : pin.width - SplitLayout.chatWidth(pin.width) - 1
+        let width = !side ? nil : tab == .chat ? SplitLayout.chatWidth(pin.width) : SplitLayout.leftWidth(pin.width)
         content
             .frame(width: width)
             .frame(maxWidth: .infinity, alignment: tab == .chat ? .trailing : .leading)
@@ -141,6 +149,160 @@ private struct TabSlot<Content: View>: View {
 enum SplitLayout {
     /// The chat's part: a little under half, between 360 and 520.
     static func chatWidth(_ panel: CGFloat) -> CGFloat { min(520, max(360, (panel * 0.45).rounded())) }
+    /// The left's part (the timeline or a feature).
+    static func leftWidth(_ panel: CGFloat) -> CGFloat { panel - chatWidth(panel) - 1 }
+}
+
+/// A feature's tab (ルーム・☗・🎮・🍻・📺): drawn only while shown — the whole panel, or the left side by side.
+private struct FeatureSlot: View {
+    let store: ChatStore
+    let pin: PinState
+    let tab: MainTab
+
+    var body: some View {
+        if pin.leftShown == tab {
+            FeatureTab(store: store, pin: pin, tab: tab)
+                .frame(width: pin.sideBySide ? SplitLayout.leftWidth(pin.width) : nil)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .zIndex(1)
+        }
+    }
+}
+
+/// A feature's page: the switch on top (not side by side: the chat's switch is the one then), the feature
+/// using the page's height below.
+private struct FeatureTab: View {
+    let store: ChatStore
+    let pin: PinState
+    let tab: MainTab
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if pin.sideBySide {
+                    Text("\(TabArrangement.mark(tab)) \(TabArrangement.name(tab))").font(.app(.headline))
+                } else {
+                    PanelTabSwitch(store: store, pin: pin, pane: tab)
+                }
+                Spacer()
+                if tab == .room, store.room.mode == .room {
+                    Button("出る") { Task { await store.room.toText() } }
+                        .accessibilityLabel("部室を出る")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+            Divider()
+            // Top-anchored in the page's own size: anything taller runs off the bottom, never over the switch.
+            Color.clear
+                .overlay(alignment: .top) { content.environment(\.featureFillsPage, true) }
+                .clipped()
+        }
+        .background(.regularMaterial)
+        // ☗ wants room for its board: a short panel grows once (as it did above the chat).
+        .onAppear { if tab == .shogi { pin.wantsHeight?(820) } }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch tab {
+        case .room:
+            if store.room.mode == .room {
+                RoomView(room: store.room).padding(.horizontal, 8).padding(.bottom, 8)
+            } else {
+                RoomDoor(room: store.room)
+            }
+        case .shogi:
+            if store.shogi.open { ShogiScreen(shogi: store.shogi).areaHeight { store.shogi.setAreaHeight($0) } }
+        case .game:
+            if store.minigame.open { MinigameScreen(minigame: store.minigame).areaHeight { store.minigame.setAreaHeight($0) } }
+        case .offkai:
+            if store.offkai.open { OffkaiScreen(offkai: store.offkai).areaHeight { store.offkai.setAreaHeight($0) } }
+        case .watch:
+            if store.watch.open && store.watch.mode == .docked {
+                WatchDockView(watch: store.watch).areaHeight { store.watch.setAreaHeight($0) }
+            } else {
+                ContentUnavailableView {
+                    Label("みんなで見る", systemImage: "play.rectangle")
+                } actions: {
+                    Button("開く") { store.watch.show(.docked) }.buttonStyle(.borderedProminent)
+                }
+            }
+        default:
+            EmptyView()
+        }
+    }
+}
+
+private extension View {
+    /// The space the feature has (the page's height) — the feature sizes itself from it.
+    /// Measured on a frame that never grows with the feature: a feature a little taller than the page made the
+    /// frame grow, the measure with it, and the overflow was split above and below — the feature's top row (‹,
+    /// the move, ⤢, ⋯) went under the bar (iPad 0.3.16, オーナー 2026-12-07「上の方のメニューが切れてる」).
+    func areaHeight(_ set: @escaping (CGFloat) -> Void) -> some View {
+        Color.clear
+            .overlay(alignment: .top) { self }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { set($0) }
+    }
+}
+
+/// Opening a feature's tab opens the feature (☗ / 🎮 / 🍻 / 📺; the club room is entered with its door), leaving
+/// it closes it (📺 goes on in its own window while a video plays; the club room's voice goes on — オーナー
+/// 2026-12-06「話したまま」). A feature opened from elsewhere (a chat card, a notification, ⧉ back from 📺's
+/// window) brings its tab up. The same as the iPhone / iPad (FeatureTabSync there).
+private struct PanelFeatureSync: View {
+    let store: ChatStore
+    let pin: PinState
+
+    /// The feature on screen (and on for this member).
+    private var active: MainTab? {
+        guard let t = pin.leftShown, t.isFeature, t.featureEnabled(store) else { return nil }
+        return t
+    }
+
+    private func show(_ t: MainTab) {
+        guard pin.leftShown != t else { return }
+        pin.tab = t
+    }
+
+    var body: some View {
+        Color.clear
+            .onChange(of: active, initial: true) { old, new in
+                if let old, old != new { leave(old) }
+                if let new { enter(new) }
+            }
+            .onChange(of: store.shogi.open, initial: true) { _, open in if open { show(.shogi) } }
+            .onChange(of: store.minigame.open, initial: true) { _, open in if open { show(.game) } }
+            .onChange(of: store.offkai.open, initial: true) { _, open in if open { show(.offkai) } }
+            .onChange(of: store.watch.open && store.watch.mode == .docked, initial: true) { _, docked in
+                if docked { show(.watch) }
+            }
+    }
+
+    private func enter(_ t: MainTab) {
+        switch t {
+        case .shogi: if !store.shogi.open { store.shogi.show() }
+        case .game: if !store.minigame.open { store.minigame.show() }
+        case .offkai: if !store.offkai.open { store.offkai.show() }
+        case .watch:
+            if store.watch.open { if store.watch.mode != .docked { store.watch.setMode(.docked) } }
+            else { store.watch.show(.docked) }
+        default: break
+        }
+    }
+
+    private func leave(_ t: MainTab) {
+        guard pin.leftShown != t else { return }
+        switch t {
+        case .shogi: store.shogi.close()
+        case .game: store.minigame.close()
+        case .offkai: store.offkai.close()
+        case .watch:
+            guard store.watch.open, store.watch.mode == .docked else { return }
+            if store.watch.title != nil { store.watch.setMode(.floating) } else { store.watch.close() }
+        default: break
+        }
+    }
 }
 
 /// The line between the timeline and the chat, side by side.
@@ -209,8 +371,9 @@ private struct PanelTabWatcher: View {
     /// the room's map and the record's turning follow this.
     private func updateVisibility() {
         let seen = pin.windowVisible
+        // room: the club room's map and ☗'s clock — beside the chat or on a feature's tab.
         visibility.set(timeline: seen && pin.timelineShown, chat: seen && pin.chatShown,
-                       jukebox: seen && pin.tab == .jukebox, room: seen && pin.chatShown)
+                       jukebox: seen && pin.tab == .jukebox, room: seen && (pin.chatShown || pin.leftShown?.isFeature == true))
         // ✉️ read marks (and no notification for what is on screen) only while the DM tab shows.
         let dmShown = seen && pin.tab == .dm
         if store.dm.appVisible != dmShown { store.dm.appVisible = dmShown }
@@ -219,30 +382,6 @@ private struct PanelTabWatcher: View {
         // so appearing / disappearing said nothing about that).
         // Web 版のタイムラインのときは Web が自分で新着を取る。
         if visibility.timeline && !AppSettings.shared.webTimeline { timeline.startPolling() } else { timeline.stopPolling() }
-    }
-
-    @State private var restoredChatScreen = false
-
-    private var chatScreen: String {
-        if store.offkai.enabled && store.offkai.open { return "offkai" }
-        if store.minigame.enabled && store.minigame.open { return "minigame" }
-        if store.shogi.enabled && store.shogi.open { return "shogi" }
-        return store.room.enabled && store.room.mode == .room ? "room" : "text"
-    }
-
-    private func restoreChatScreen() {
-        guard !restoredChatScreen else { return }
-        switch PanelMemory.savedChatScreen {
-        case "shogi":
-            // Wait for the server's answer on whether ☗ is on for this member.
-            if store.shogi.enabled { if !store.shogi.open { store.shogi.show() } } else if store.capabilities == nil { return }
-        case "minigame":
-            if store.minigame.enabled { if !store.minigame.open { store.minigame.show() } } else if store.capabilities == nil { return }
-        case "offkai":
-            if store.offkai.enabled { if !store.offkai.open { store.offkai.show() } } else if store.capabilities == nil { return }
-        default: break
-        }
-        restoredChatScreen = true
     }
 
     var body: some View {
@@ -255,6 +394,7 @@ private struct PanelTabWatcher: View {
                 if seen && pin.tab == .script { NetaTabWeb.script.shown() }
             }
             .onChange(of: pin.split) { _, _ in updateVisibility() }
+            .onChange(of: pin.leftTab) { _, _ in updateVisibility() }
             .onChange(of: jukeboxOn) { _, on in if !on && pin.tab == .jukebox { pin.tab = .chat } }
             // A name in the chat, a notification, …: DMStore.open → the ✉️ tab shows it.
             .onChange(of: store.dm.openRequest, initial: true) { _, n in if n > 0 { pin.tab = .dm } }
@@ -269,7 +409,9 @@ private struct PanelTabWatcher: View {
             // The panel opens on the tab it was left on (PanelMemory); the chat's input gets
             // the caret only when the chat is the tab shown (ChatPanel.focusComposer).
             .onChange(of: store.capabilities) { _, caps in
-                restoreChatScreen()
+                // Remembered on a feature's tab that is not on for this member (any more).
+                if pin.tab.isFeature, caps != nil, !pin.tab.featureEnabled(store) { pin.tab = .chat }
+                if pin.leftTab.isFeature, caps != nil, !pin.leftTab.featureEnabled(store) { pin.leftTab = .timeline }
                 // Remembered on the jukebox, but the jukebox is not on for this member (any more).
                 if pin.tab == .jukebox, caps != nil, !(caps?.jukeboxEnabled ?? false) { pin.tab = .chat }
                 // Remembered on ✉️, but DM is not on for this member.
@@ -279,11 +421,14 @@ private struct PanelTabWatcher: View {
                 // The same for 📜 (not a paid member any more, an older token / server).
                 if pin.tab == .script, caps != nil, caps?.scriptTabPath == nil { pin.tab = .chat }
             }
-            // Inside the chat: ☗ / 🎮 open again where they were left (the room follows the
-            // server: entering it shows you to everyone, so it is never entered by itself).
-            .onChange(of: chatScreen, initial: true) { _, s in if restoredChatScreen { PanelMemory.saveChatScreen(s) } }
-            .onChange(of: store.shogi.enabled, initial: true) { _, _ in restoreChatScreen() }
-            .onChange(of: store.minigame.enabled, initial: true) { _, _ in restoreChatScreen() }
+            // A feature switched off while its tab shows (the server's switch).
+            .onChange(of: pin.tab.isFeature && !pin.tab.featureEnabled(store)) { _, off in
+                if off, store.capabilities != nil { pin.tab = .chat }
+            }
+            // Side by side the left may be a feature while 💬 is the tab: back to the timeline there.
+            .onChange(of: pin.leftTab.isFeature && !pin.leftTab.featureEnabled(store)) { _, off in
+                if off, store.capabilities != nil { pin.leftTab = .timeline }
+            }
             .onChange(of: timeline.openThread, initial: true) { _, id in
                 guard let id else { return }
                 pin.tab = .timeline
@@ -296,9 +441,9 @@ private struct PanelTabWatcher: View {
             .onChange(of: AppSettings.shared.webTimeline) { _, _ in updateVisibility() }
             .onAppear {
                 WebTimeline.shared.onOpenChat = { [weak pin, weak store] mention, game in
-                    pin?.tab = .chat
+                    // ☗ a game: its tab comes up by itself (PanelFeatureSync); two switches at once froze the iPhone.
+                    if let game, store?.shogi.enabled == true { store?.shogi.openGame(game) } else { pin?.tab = .chat }
                     if let mention { store?.pendingQuote = mention }
-                    if let game, store?.shogi.enabled == true { store?.shogi.openGame(game) }
                 }
             }
     }
@@ -307,53 +452,122 @@ private struct PanelTabWatcher: View {
 /// The switch shown at the top of every tab (shared screens take it as their picker).
 typealias MainTabPicker = PanelTabSwitch
 
-/// The switch at the top of every tab: チャット｜タイムライン（｜📻）. Reads the tab and the
-/// unread count itself, so only it redraws when they change.
+/// The switch at the top of every tab: 📰 💬 ✉️ 📝 📻 📜 and 「⋯」 with the rest (ルーム・☗・🎮・🍻・📺 until the member
+/// puts them in the switch — オーナー 2026-12-06「よく使う＋⋯」; the same arrangement as the iPhone / iPad's,
+/// kept on this Mac). Reads the tab and the unread count itself, so only it redraws when they change.
 struct PanelTabSwitch: View {
     let store: ChatStore
     @Bindable var pin: PinState
     /// The tab this switch sits on.
     var pane: MainTab = .chat
 
-    private var jukeboxOn: Bool { store.capabilities?.jukeboxEnabled ?? false }
+    private var arrangement: TabArrangement { .shared }
+
+    /// The tabs this member has, in the order they are listed.
+    static func available(_ store: ChatStore) -> [MainTab] {
+        TabArrangement.available(store: store, jukeboxOn: store.capabilities?.jukeboxEnabled ?? false, pad: false)
+    }
 
     var body: some View {
+        let (bar, more) = arrangement.split(Self.available(store), limit: TabArrangement.macMax)
         if pin.split {
-            // Side by side: one switch (over the chat) — 📰💬 both, or 📻.
-            if pane != .timeline {
-                PanelTabs(selection: Binding(get: { pin.tab == .jukebox || pin.tab == .dm || pin.tab == .neta || pin.tab == .script ? pin.tab : .chat }, set: { pin.tab = $0 }), items: [
-                    (.chat, store.unreadCount > 0 ? "📰💬●" : "📰💬", "タイムラインとチャット（⌘1 / ⌘2）"),
-                ] + dmItem + netaItem + jukeboxItem + scriptItem)
+            // Side by side: one switch (over the chat) — 📰💬 both, a feature on the left with 💬, or a whole-panel tab.
+            if pane != .timeline && !pane.isFeature {
+                HStack(spacing: 4) {
+                    PanelTabs(selection: Binding(get: { splitSelection }, set: { pick($0) }), items: [
+                        (.chat, store.unreadCount > 0 ? "📰💬●" : "📰💬", "タイムラインとチャット（⌘1 / ⌘2）"),
+                    ] + bar.filter { $0 != .timeline && $0 != .chat }.map(item))
+                    moreMenu(more)
+                }
+                .fixedSize()
             }
         } else {
-            tabs
+            HStack(spacing: 4) {
+                PanelTabs(selection: $pin.tab, items: bar.map(item))
+                moreMenu(more)
+            }
+            .fixedSize()
         }
     }
 
-    /// ✉️ with the unread count (1:1 and groups together) when DM is on.
-    private var dmItem: [(MainTab, String, String)] {
-        let dm = store.dm
-        guard dm.enabled else { return [] }
-        let n = dm.totalUnread
-        return [(.dm, n > 0 ? "✉️ \(n > 99 ? "99+" : "\(n)")" : "✉️", n > 0 ? "DM、未読 \(n) 件（⌘3）" : "DM（⌘3）")]
+    /// Side by side, the segment lit: 📰💬 for the timeline with the chat, the feature on the left, or the tab.
+    private var splitSelection: MainTab {
+        let t = pin.tab
+        if t == .chat || t == .timeline { return pin.leftTab == .timeline ? .chat : pin.leftTab }
+        return t
     }
 
-    private var jukeboxItem: [(MainTab, String, String)] { jukeboxOn ? [(.jukebox, "📻", "プレイヤー（⌘4）")] : [] }
+    private func pick(_ t: MainTab) {
+        if t == .chat, pin.split {
+            pin.leftTab = .timeline
+            pin.tab = .chat
+        } else {
+            pin.tab = t
+        }
+    }
 
-    /// 📝 ネタ帳 between ✉️ and 📻, when the server gives this token the tab.
-    private var netaItem: [(MainTab, String, String)] { store.capabilities?.netaTabPath != nil ? [(.neta, "📝", "ネタ帳（⌘5）")] : [] }
+    private func item(_ t: MainTab) -> (MainTab, String, String) {
+        switch t {
+        case .timeline: return (.timeline, "📰", "タイムライン（⌘1）")
+        case .chat: return (.chat, store.unreadCount > 0 ? "💬●" : "💬", "チャット（⌘2）")
+        case .dm:
+            // ✉️ with the unread count (1:1 and groups together).
+            let n = store.dm.totalUnread
+            return (.dm, n > 0 ? "✉️ \(n > 99 ? "99+" : "\(n)")" : "✉️", n > 0 ? "DM、未読 \(n) 件（⌘3）" : "DM（⌘3）")
+        case .jukebox: return (.jukebox, "📻", "プレイヤー（⌘4）")
+        case .neta: return (.neta, "📝", "ネタ帳（⌘5）")
+        case .script: return (.script, "📜", "台本（⌘6）")
+        case .room where !store.room.inVoice.isEmpty:
+            return (.room, "🏠 \(store.room.inVoice.count)", "部室（ボイス \(store.room.inVoice.count) 人）")
+        default:
+            // ☗ your move, 🍻 on now, 📺 playing in its window: a dot, as the chat's ● (iOS: TabBadge).
+            return (t, TabArrangement.mark(t) + (t.attention(store) ? "●" : ""), TabArrangement.name(t) + t.note(store))
+        }
+    }
 
-    /// 📜 台本 the rightmost, after 📻 (オーナー 2026-11-14「アプリは1番右のタブに追加」).
-    private var scriptItem: [(MainTab, String, String)] { store.capabilities?.scriptTabPath != nil ? [(.script, "📜", "台本（⌘6）")] : [] }
+    /// The selection, as the segments see it (side by side 📰💬 stands for both).
+    private var lit: MainTab { pin.split ? splitSelection : pin.tab }
 
-    private var tabs: some View {
-        // 📰 タイムライン ・ 💬 チャット ・ ✉️ DM ・ 📝 ネタ帳 ・ 📻 プレイヤー ・ 📜 台本 — the same order and marks in every app
-        // (drikin 2026-10-20); segments sized to their marks (the system control made them
-        // all as wide as the widest and widened the panel).
-        PanelTabs(selection: $pin.tab, items: [
-            (.timeline, "📰", "タイムライン（⌘1）"),
-            (.chat, store.unreadCount > 0 ? "💬●" : "💬", "チャット（⌘2）"),
-        ] + dmItem + netaItem + jukeboxItem + scriptItem)
+    /// 「⋯」: the tabs not in the switch (its mark becomes the open one's while one of those is open), and which
+    /// ones sit in the switch.
+    private func moreMenu(_ more: [MainTab]) -> some View {
+        let open = more.first { $0 == lit }
+        // Something to notice under 「⋯」 (☗ your move, 🍻 on now, 🏠 voices, 📺 playing): a dot on it.
+        let notice = open == nil && more.contains { $0.attention(store) }
+        return Menu {
+            ForEach(more, id: \.self) { t in
+                Button("\(TabArrangement.mark(t))  \(TabArrangement.name(t))\(t.note(store))") { pick(t) }
+            }
+            if !more.isEmpty { Divider() }
+            Menu("切り替えに出すタブ") {
+                let shown = arrangement.split(Self.available(store), limit: TabArrangement.macMax).bar
+                ForEach(Self.available(store).filter { $0 != .timeline && $0 != .chat }, id: \.self) { t in
+                    Toggle("\(TabArrangement.mark(t))  \(TabArrangement.name(t))", isOn: Binding(
+                        get: { shown.contains(t) },
+                        set: { on in
+                            // The whole saved order: tabs not on yet (📝 / 📻 before the server answers) stay in it.
+                            var b = arrangement.bar
+                            if on { if !b.contains(t) { b.append(t) } } else { b.removeAll { $0 == t } }
+                            arrangement.setBar(b)
+                        }))
+                    .disabled(!shown.contains(t) && shown.count >= TabArrangement.macMax)
+                }
+                Divider()
+                Button("最初の並びに戻す") { arrangement.setBar(TabArrangement.defaultBar) }
+            }
+        } label: {
+            Text((open.map(TabArrangement.mark) ?? "⋯") + (notice ? "●" : ""))
+                .font(.app(size: 12, weight: open == nil ? .regular : .semibold))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .padding(.horizontal, 6)
+        .frame(height: 24)
+        .background(RoundedRectangle(cornerRadius: 6).fill(open == nil ? Color.primary.opacity(0.07) : Color.accentColor.opacity(0.35)))
+        .help(open.map { "\(TabArrangement.name($0))（ほかのタブ）" } ?? "ほかのタブ")
+        .accessibilityLabel(open.map { "\(TabArrangement.name($0))（ほかのタブ）" } ?? "ほかのタブ")
+        .accessibilityIdentifier("tab-more")
     }
 }
 

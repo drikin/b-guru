@@ -24,78 +24,21 @@ struct ChatView: View {
         _composer = State(initialValue: ChatComposerModel(draft: initialDraft))
     }
     @State private var viewing: ImageViewerItem?
-    /// 部室の地図を「広げる」（RoomView の ⤢）: 地図の高さを使える高さのほとんどに。
-    @AppStorage(RoomZoom.expandedKey) private var roomExpanded = false
-
-    /// チャットの上に重ねる形 is on for this member and something can sit over the chat.
-    private var overlayOn: Bool { store.overlay.enabled && store.overlay.anyAvailable }
 
     var body: some View {
         VStack(spacing: 0) {
             ChatHeader(store: store, pin: pin, tabPicker: tabPicker, onSignOut: onSignOut)
             Divider()
             AssistantBannerRow()
-            if overlayOn {
-                // チャットの上に重ねる形 (docs/chat-overlay-spec.md): the switches sit in the header; the features
-                // over the messages (ChatOverlayLayer below). The voice bar stays where it was.
-                if !store.room.enabled { VoiceBar(voice: store.voice) }
-            } else {
-            if store.watch.open && store.watch.mode == .docked {
-                // 📺 above the chat (⧉ moves the same player into its own window and back).
-                WatchDockView(watch: store.watch)
-                Divider()
-            }
-            if store.offkai.enabled && store.offkai.open {
-                // 🍻 オフ会 (its choice sits in the header): the event or the archive above the chat.
-                OffkaiScreen(offkai: store.offkai)
-                Divider()
-                if !store.room.enabled { VoiceBar(voice: store.voice) }
-            } else if store.minigame.enabled && store.minigame.open {
-                // 🎮 (its choice sits in the header): the game above the chat, at its own height.
-                MinigameScreen(minigame: store.minigame)
-                Divider()
-                if !store.room.enabled { VoiceBar(voice: store.voice) }
-            } else if store.shogi.enabled && store.shogi.open {
-                // ☗ 将棋 (its choice sits in the header with テキスト｜ルーム): the board above the chat.
-                ShogiScreen(shogi: store.shogi)
-                Divider()
-                if !store.room.enabled { VoiceBar(voice: store.voice) }
-            } else if store.room.enabled {
-                // The club room (its テキスト｜ルーム sits in the header) replaces the voice bar.
-                if store.room.mode == .room {
-                    RoomView(room: store.room)
-                        .padding(.horizontal, 8)
-                        .containerRelativeFrame(.vertical) { h, _ in h * RoomZoom.heightFraction(expanded: roomExpanded) }
-                }
-            } else {
-                VoiceBar(voice: store.voice)
-            }
-            }
+            // ルーム・☗・🎮・🍻・📺 are tabs of their own now (オーナー 2026-12-06): only the voice bar stays above.
+            if !store.room.enabled { VoiceBar(voice: store.voice) }
+            else if store.room.mode == .room && pin.leftShown != .room { RoomHereBar(room: store.room, voice: store.voice) { pin.tab = .room } }
             ChatMessageList(store: store, composer: composer, viewing: $viewing)
                 .environment(\.shogi, store.shogi.enabled ? store.shogi : nil)
-                .overlay {
-                    if overlayOn { ChatOverlayLayer(store: store) { store.overlay.expand($0) } }
-                }
             Divider()
             ChatComposerBar(store: store, pin: pin, composer: composer, onClose: onClose)
         }
         .background(.regularMaterial)
-        // ✉️ 簡易 DM is a tab of its own (MainPanelView's DMTab, 2026-11-08); a name in the chat opens it there.
-        // The column's height, for how big ☗ 将棋's board may get (half of it).
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-            store.shogi.setAreaHeight($0)
-            store.minigame.setAreaHeight($0)
-            store.watch.setAreaHeight($0)
-            store.offkai.setAreaHeight($0)
-        }
-        // ☗ 将棋 takes up to half the chat (the board shrinks past that): a short panel grows
-        // once, so the chat below stays readable.
-        .onChange(of: store.shogi.open) { _, open in if open { pin.wantsHeight?(820) } }
-        // ☗ / 🎮 opening moves a docked 📺 into its own window (two above the chat leave no room for it).
-        .onChange(of: store.shogi.open || store.minigame.open || store.offkai.open) { _, busy in
-            guard !store.overlay.enabled else { return } // the overlay places 📺 itself
-            if busy && store.watch.open && store.watch.mode == .docked { store.watch.setMode(.floating) }
-        }
         .imageViewer($viewing)
         #if DEBUG
         // The orientation tour opens a picture (debugOpenImageViewer, object: its URL).
@@ -137,16 +80,6 @@ private struct ChatHeader: View {
         HStack(spacing: 8) {
             if let tabPicker {
                 tabPicker
-                if store.overlay.enabled && store.overlay.anyAvailable {
-                    // チャットの上に重ねる形: the icons are switches (each puts its feature over the chat).
-                    OverlaySwitchRow(overlay: store.overlay, compact: true) { store.overlay.expand($0) }
-                        .layoutPriority(-1)
-                } else {
-                if store.room.enabled || store.shogi.enabled || store.minigame.enabled || store.offkai.enabled {
-                    RoomModeIcons(room: store.room, shogi: store.shogi, minigame: store.minigame, offkai: store.offkai)
-                }
-                if store.watch.enabled { WatchToggleButton(watch: store.watch) }
-                }
             } else {
                 Image(systemName: store.unreadCount > 0 ? "dog.fill" : "dog")
                     .foregroundStyle(Color.accentGreen)
