@@ -656,7 +656,7 @@ private fun Composer(
     val camera = rememberCameraCapture { ctx, uri -> photos.add(ctx, listOf(uri), maxPhotos, caps?.chatImageMaxSide ?: 1280) }
     val pasteImages = rememberPasteImages(photos, maxPhotos, caps?.chatImageMaxSide ?: 1280, enabled = canAttach)
     val matches = if (editing) emptyList() else Mention.activeQuery(draft)?.let { q ->
-        Mention.candidates(store.members, q.second, store.recentAuthors)
+        Mention.candidates(store.mentionPool(q.second), q.second, store.recentAuthors)
     } ?: emptyList()
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(

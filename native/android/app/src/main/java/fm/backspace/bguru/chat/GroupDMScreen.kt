@@ -713,7 +713,13 @@ internal fun GDMPickerScreen(dm: DMStore, members: List<MentionMember>, groupId:
     val isPublic = groupId == null && makePublic && g.publicEnabled
 
     val exclude = remember(group, g.myUserId) { (group?.members?.map { it.userId }.orEmpty() + listOfNotNull(g.myUserId)).toSet() }
-    val all = remember(members, dm.conversations) { GDMLogic.candidates(members, dm.conversations.map { it.peer }) }
+    // The server's few for the typed name (MemberSearch — never the whole list), the chat's speakers and everyone met
+    // (those picked stay in the list: they came from one of these).
+    val found = MemberSearch.members(query)
+    val met = MemberSearch.known
+    val all = remember(found, members, met, dm.conversations) {
+        GDMLogic.candidates(MemberSearchLogic.merged(found, members, met.values.toList()), dm.conversations.map { it.peer })
+    }
     val peerIds = remember(dm.conversations) { dm.conversations.map { it.peer.userId }.toSet() }
     val shown = remember(all, exclude, query, picked, peerIds) { GDMLogic.pickerList(all, peerIds, picked, exclude, query) }
     val already = if (group != null) group.count else 1
@@ -766,7 +772,7 @@ internal fun GDMPickerScreen(dm: DMStore, members: List<MentionMember>, groupId:
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                 if (shown.isEmpty()) {
                     item {
-                        Text(if (query.isBlank()) "名前を入れて探してください" else if (members.isEmpty()) "読み込み中…" else "見つかりません",
+                        Text(if (query.isBlank()) "名前を入れて探してください" else if (MemberSearch.isSearching(query)) "読み込み中…" else "見つかりません",
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
                     }
                 }

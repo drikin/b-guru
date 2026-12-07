@@ -30,17 +30,15 @@ class TimelineStore(
     var loadingMore by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
     var clubs by mutableStateOf<Map<String, String>>(emptyMap()); private set
-    /** Members' names, lower-cased: which @mentions in posts are marked (TimelineRules). */
-    var memberNames by mutableStateOf<Set<String>>(emptySet()); private set
-    /** The members, for @mention completion in the post and reply boxes (GET /api/agent/members). */
-    var members by mutableStateOf<List<MentionMember>>(emptyList()); private set
+    /** Members' names, lower-cased: which @mentions are marked in posts the server sent without `display`
+     *  (TimelineRules) — the members met so far (MemberSearch); the whole list is never sent (2026-12-07). */
+    val memberNames: Set<String> get() = MemberSearch.knownNames
     /** The operation dialog on screen (edit, delete, picker…), drawn over the list and the thread. */
     var dialog by mutableStateOf<PostDialog?>(null)
     /** A short message at the bottom (Snackbar); `undo` = 「タップで取り消し」. */
     var toast by mutableStateOf<PostToast?>(null)
     /** Demo only: open the long-press menu of this post at launch. */
     var demoMenu by mutableStateOf<Long?>(null)
-    private var membersJob: Job? = null
     /** Set by a "reply to your post" notification: show the timeline and open this thread. */
     var openThread by mutableStateOf<Long?>(null)
     /** A thread is open over the list: a sideways swipe does not switch tabs there (back is the
@@ -103,6 +101,7 @@ class TimelineStore(
     private var savedFirstPage: List<Post>? = null
 
     init {
+        MemberSearch.api = api
         cacheFile?.let { f ->
             scope.launch {
                 val cached = withContext(Dispatchers.IO) {
@@ -136,9 +135,6 @@ class TimelineStore(
         if (demo) return
         lastRefreshAt = clock() // tried (failures wait a minute too)
         if (clubs.isEmpty()) runCatching { clubs = api.clubs().associate { it.key to it.name } }
-        if (members.isEmpty() && membersJob?.isActive != true) {
-            membersJob = scope.launch { runCatching { applyMembers(api.members()) } }
-        }
         val gen = filterGen
         try {
             val r = fetchPosts(null, clubFilter)
@@ -303,19 +299,8 @@ class TimelineStore(
         runCatching { clubs = api.clubs().associate { it.key to it.name } }
     }
 
-    /** The members (for @mention completion), once. */
-    suspend fun loadMembers() {
-        if (members.isNotEmpty() || demo) return
-        runCatching { applyMembers(api.members()) }
-    }
-
     /** Demo only: where this Mac serves the sample pictures and sounds. */
     var demoMedia = "http://10.0.2.2:1"; private set
-
-    private fun applyMembers(list: List<MentionMember>) {
-        members = list
-        memberNames = list.map { it.name.lowercase() }.toSet()
-    }
 
     fun loadMore() {
         val cursor = nextCursor ?: return
@@ -838,7 +823,7 @@ class TimelineStore(
     internal fun testHiddenClubKeys(h: Set<String>) = applyHiddenClubKeys(h)
     /** Tests only: the timeline's GET is [fetch], no clock, no members' fetch. */
     internal fun testFetch(fetch: suspend (cursor: String?, club: String?) -> PostListResponse) {
-        fetchPosts = fetch; clock = { 0L }; warm = {}; applyMembers(listOf(MentionMember("t", "t")))
+        fetchPosts = fetch; clock = { 0L }; warm = {}
     }
 
     /** Debug only: sample timeline for offline UI checks. */
@@ -854,7 +839,8 @@ class TimelineStore(
     fun loadDemo(images: String? = null, jukeboxAudio: String? = null, media: String? = null) {
         demo = true
         val now = java.time.Instant.now()
-        applyMembers(listOf("ビーグル", "mazzo", "NORIO TAKAHASHI", "takuto", "coban", "ポンコツ散財王ドリキン").map { MentionMember(it, it) })
+        MemberSearch.demo = listOf("ビーグル", "mazzo", "NORIO TAKAHASHI", "takuto", "coban", "ポンコツ散財王ドリキン").map { MentionMember(it, it) }
+            .also(MemberSearch::remember)
         demoMedia = media ?: "http://10.0.2.2:1"
         val many = if (images == null) emptyList() else (10L..70L).map { i ->
             val n = (i % 5).toInt() + 1

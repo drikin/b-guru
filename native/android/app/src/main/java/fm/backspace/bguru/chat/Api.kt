@@ -199,7 +199,13 @@ class ApiClient(val token: String) : PostOpsApi {
             get<ChatListResponse>("/api/agent/chat", mapOf("include" to "reactions", "ids" to part.joinToString(","))).messages
         }
     suspend fun summary(): SummaryResponse = get("/api/agent/summary")
-    suspend fun members(): List<MentionMember> = get<MembersResponse>("/api/agent/members").members
+    /** GET /api/agent/members?q=…&limit=… — the members whose name contains [q]. The server never sends everyone
+     *  (2026-12-07「全員の一覧を最初から出さない（補完は可）」): MemberSearch asks as the user types. */
+    suspend fun searchMembers(q: String, limit: Int = MemberSearchLogic.LIMIT): List<MentionMember> =
+        get<MembersResponse>("/api/agent/members", mapOf("q" to q, "limit" to "$limit")).members
+    /** GET /api/agent/members?ids=… — these members (at most 100). */
+    suspend fun membersByIds(ids: List<String>): List<MentionMember> =
+        if (ids.isEmpty()) emptyList() else get<MembersResponse>("/api/agent/members", mapOf("ids" to ids.take(100).joinToString(","))).members
     suspend fun chatMessage(id: Long): ChatMessage = get<ChatSendResponse>("/api/agent/chat/$id").message
 
     suspend fun post(body: String, clientId: String, images: List<String> = emptyList(), replyTo: Long? = null): ChatMessage =

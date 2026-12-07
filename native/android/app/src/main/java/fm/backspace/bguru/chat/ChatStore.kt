@@ -55,7 +55,6 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
     var connection by mutableStateOf(Connection.CONNECTING); private set
     var capabilities by mutableStateOf<Capabilities?>(null); private set
     var hasLoaded by mutableStateOf(false); private set
-    var members by mutableStateOf<List<MentionMember>>(emptyList()); private set
     /** Set by a notification tap: the list scrolls there and highlights it. */
     var scrollTarget by mutableStateOf<Long?>(null)
     var highlightId by mutableStateOf<Long?>(null); private set
@@ -91,6 +90,7 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
     val offkai: OffkaiStore = OffkaiStore(api, app.applicationContext, reader, readerWanted = { chatReading }).also { it.fallbackMe = { myUserId } }
 
     init {
+        MemberSearch.api = api
         // 🎤 音声入力はボイスルーム・オフ会で音声を使っている間は使わない。
         Dictation.audioBusy = { voice.inRoom || offkai.phase != OffkaiStore.Phase.IDLE }
     }
@@ -212,6 +212,18 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
     val recentAuthors: List<String>
         get() = rows.asReversed().filter { !it.message.isAuthor }.mapNotNull { it.message.authorName?.takeIf(String::isNotBlank) }.distinct()
 
+    /** The people who spoke recently (newest first), as members (completion, a new DM, 👥 whom to add). */
+    val recentAuthorMembers: List<MentionMember>
+        get() = rows.asReversed().asSequence()
+            .filter { !it.message.isAuthor && !it.message.authorId.isNullOrBlank() && !it.message.authorName.isNullOrBlank() }
+            .map { MentionMember(it.message.authorId!!, it.message.authorName!!, it.message.avatar) }
+            .distinctBy { it.userId }.toList()
+
+    /** @mention completion: the members to rank for [query] — the server's few for a typed name (MemberSearch,
+     *  asked as the user types) and the chat's recent speakers; for a bare "@", the speakers and those already met.
+     *  Never everyone (2026-12-07「全員の一覧を最初から出さない」). */
+    fun mentionPool(query: String): List<MentionMember> = MemberSearchLogic.merged(MemberSearch.members(query), recentAuthorMembers)
+
     val lastOwnMessage: ChatMessage?
         get() = rows.lastOrNull { it.message.isAuthor && it.message.id > 0 }?.message
 
@@ -244,7 +256,8 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
                 else -> "今日は長めのメッセージを書いてみます。スクロールが重くならないか確認するためのテキストで、改行もなく続きます。$i"
             }, mine = i % 7 == 0L, reactions = if (i % 3 == 0L) listOf(Reaction("❤️", 2), Reaction("👍", 1, mine = true)) else null)
         }) + demoPhotos(images)
-        members = listOf("ビーグル", "mazzo", "NORIO TAKAHASHI", "takuto", "coban", "ポンコツ散財王ドリキン").map { MentionMember(it, it) }
+        MemberSearch.demo = listOf("ビーグル", "mazzo", "NORIO TAKAHASHI", "takuto", "coban", "ポンコツ散財王ドリキン").map { MentionMember(it, it) }
+            .also(MemberSearch::remember)
         capabilities = Capabilities(features = Capabilities.Features(
             Capabilities.ChatFeatures(send = true, editOwn = true, reactions = true, markRead = false, images = true, maxImages = 4),
             // Every 段階 3 operation, like an app key on a new server (all offline: TimelineStore.demo).
@@ -305,7 +318,6 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
         if (streamJob?.isActive == true) return
         streamJob = scope.launch {
             if (capabilities == null) loadCapabilities()
-            if (members.isEmpty()) launch { runCatching { members = api.members() } }
             if (update == null && System.currentTimeMillis() - releaseCheckedAt > 6 * 3600_000L) launch {
                 releaseCheckedAt = System.currentTimeMillis()
                 runCatching { api.androidRelease() }.getOrNull()
