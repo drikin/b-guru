@@ -3,6 +3,7 @@
 #   SKIP_TESTS=1        unit tests
 #   SKIP_ORIENTATION=1  the upside-down screenshots
 #   SKIP_FREEZE=1       the long-thread freeze check (iOS / Mac)
+#   SKIP_UITESTS=1      the iPhone/iPad UI tests (iOS)
 # The log: ~/Library/Logs/B-guru/release-skips.log (one line per skip: when, platform, version, what).
 
 guard_on() { # guard_on NAME PLATFORM VERSION → 0 when the guard should run

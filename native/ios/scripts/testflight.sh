@@ -58,6 +58,18 @@ if [ "$RUN_FREEZE" = 1 ]; then
     exit 1
   fi
 fi
+# UI tests (owner 2026-12-07): the quick set every release, everything when the last full pass is over a day old.
+if guard_on UITESTS ios "$VERSION"; then
+  if [ -z "$SIM" ]; then
+    SIM="$(xcrun simctl list devices booted | grep -m1 -oE '[0-9A-F-]{36}' || true)"
+    [ -n "$SIM" ] || { echo "NO SIMULATOR for the UI tests. Not uploading." >&2; exit 1; }
+  fi
+  echo "=== UI tests (simulator, offline demo) ==="
+  if ! "$SCRIPT_DIR/uitests.sh" auto "$SIM"; then
+    echo "UI TESTS FAILED. Not uploading. SKIP_UITESTS=1 to override (logged)." >&2
+    exit 1
+  fi
+fi
 OUT="$PWD/build/ios-archive"
 ARCHIVE="$OUT/BguruChat-$VERSION-$BUILD.xcarchive"
 mkdir -p "$OUT"
