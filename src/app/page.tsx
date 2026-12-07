@@ -10,6 +10,7 @@ import { buildReadPayload, mergeReadState, normalizeReadIds, PG_INT_MAX } from "
 import { sizedAvatarSrc } from "@/lib/avatar-size";
 import { earlyOrFetch } from "@/lib/early-fetch";
 import { fetchWithRetry } from "@/lib/fetch-retry";
+import { scrollReleasesPin } from "@/lib/chat-pin";
 import { formatJSTPDT, chatTimeStr, jstDateLabel } from "@/lib/date-format";
 import {
   AppShell,
@@ -6496,9 +6497,15 @@ export default function Home() {
       // and a 4px threshold read that as a user scroll, releasing the pin
       // before the ResizeObserver could follow. A wheel/keyboard scroll moves
       // the list by far more than a clamp does, so require a real jump.
-      const moved = Math.abs(el.scrollTop - chatLastScrollTopRef.current) > 40;
+      //
+      // And only a scroll UP (2026-12-07: CI failed this 11-26..12-07 with the same numbers — the pin scrolled down
+      // to the bottom, the list grew 260 px more before the scroll event arrived, and that event, a 380 px move
+      // DOWN that landed short of the new bottom, was read as the user leaving). Reading history means scrolling up.
+      const moved = scrollReleasesPin(chatLastScrollTopRef.current, el.scrollTop, atBottom);
       chatLastScrollTopRef.current = el.scrollTop;
-      if (!atBottom && moved) chatPinningRef.current = false;
+      if (moved) chatPinningRef.current = false;
+      // While still pinned, a scroll that fell short of a growing list is still "at the bottom" for the auto-follow.
+      else if (!atBottom && chatPinningRef.current) chatAtBottomRef.current = true;
       // Test hook: record every invocation so a failing E2E check can see which
       // event released the pin instead of guessing.
       const log = (window as unknown as Record<string, unknown>).__e2eScrollLog as

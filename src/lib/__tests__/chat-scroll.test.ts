@@ -1,3 +1,4 @@
+import { scrollReleasesPin } from "../chat-pin";
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "fs";
 import path from "path";
@@ -146,8 +147,19 @@ describe("a new message does not steal a reader's position", () => {
     const body = page.slice(start, start + 1400);
     // The release must be guarded by a real position change, not just !atBottom.
     expect(body).not.toMatch(/if \(!atBottom\) chatPinningRef\.current = false;/);
-    expect(body).toContain("const moved = Math.abs(el.scrollTop - chatLastScrollTopRef.current) > 40;");
-    expect(body).toContain("if (!atBottom && moved) chatPinningRef.current = false;");
+    expect(body).toContain("const moved = scrollReleasesPin(chatLastScrollTopRef.current, el.scrollTop, atBottom);");
+    expect(body).toContain("if (moved) chatPinningRef.current = false;");
+  });
+
+  it("only a scroll UP releases the pin (the CI numbers of 11-26..12-07)", () => {
+    // The pin scrolled down 2352 → 3098 → 3478 while the list kept growing; the last event landed 260 px short.
+    expect(scrollReleasesPin(3098, 3478, false)).toBe(false);
+    // Growth clamping scrollTop by a few px.
+    expect(scrollReleasesPin(456, 448, false)).toBe(false);
+    // The member scrolling up to read.
+    expect(scrollReleasesPin(3478, 2900, false)).toBe(true);
+    // Up but still near the bottom: keep following.
+    expect(scrollReleasesPin(3478, 3400, true)).toBe(false);
   });
 
   it("seeds the last scroll position before the first event", () => {
