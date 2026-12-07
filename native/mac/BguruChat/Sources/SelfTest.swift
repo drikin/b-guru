@@ -161,7 +161,8 @@ extension SelfTest {
             var failed = 0
             for step in steps {
                 step.setup()
-                try? await Task.sleep(for: .milliseconds(1100))
+                // 将棋の盤は本番から読む WebView: 読み込みと大きさの知らせを待つ（1.1 秒では間に合わないことがある、2026-12-07）
+                try? await Task.sleep(for: .milliseconds(step.name == "shogi" ? 5000 : 1100))
                 host.layoutSubtreeIfNeeded()
                 guard let image = render(host) else { failed += 1; continue }
                 let png = dir.appendingPathComponent("orientation-\(step.name).png")
