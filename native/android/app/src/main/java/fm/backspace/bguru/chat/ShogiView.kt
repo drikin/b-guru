@@ -164,7 +164,13 @@ fun ShogiSegmentLabel(shogi: ShogiStore) {
 /** Back: from a board to the lobby, from the lobby to the text view. */
 @Composable
 fun ShogiBackHandler(shogi: ShogiStore) {
-    BackHandler(enabled = shogi.open) { if (shogi.selectedId != null) shogi.select(null) else shogi.open = false }
+    BackHandler(enabled = shogi.open) {
+        when {
+            shogi.selectedId != null -> shogi.select(null)
+            shogi.puzzles.open -> shogi.puzzles.open = false
+            else -> shogi.open = false
+        }
+    }
 }
 
 // MARK: panel
@@ -179,6 +185,7 @@ fun ShogiPanel(store: ChatStore, visible: Boolean, maxHeight: androidx.compose.u
             Column(Modifier.fillMaxWidth()) {
                 val g = shogi.selected
                 when {
+                    shogi.selectedId == null && shogi.puzzles.open -> PuzzleView(shogi, boardMax = (maxHeight - GAME_BAND - 44.dp).coerceAtLeast(160.dp))
                     shogi.selectedId == null -> {
                         // The lobby has no title row: just its buttons (or the one game's line).
                         Column(Modifier.heightIn(max = (maxHeight - 40.dp).coerceAtLeast(80.dp)).verticalScroll(rememberScrollState())) { Lobby(store) }
@@ -267,6 +274,10 @@ private fun Lobby(store: ChatStore) {
                 if (shogi.beagle) FilledTonalButton(enabled = !shogi.busy, onClick = { focus.clearFocus(true); shogi.startBeagle("blitz") }) { Text("🐶 ビーグルと対局") }
             }
             else -> Text("いまは対局がありません", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        // 🧩 練習問題 is not a game: open any time (☗ コーチ 第 3 弾).
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            OutlinedButton(onClick = { focus.clearFocus(true); shogi.puzzles.show() }) { Text("🧩 練習問題（詰将棋・手筋）") }
         }
         if (SHOW_RECENT && ended.isNotEmpty()) Section("最近の結果") {
             for (g in ended) GameRow(ShogiLogic.vsText(g), ShogiLogic.resultText(g)) {
@@ -792,3 +803,68 @@ private const val BOARD_BODY_PADDING = 12
 
 /** Hidden for now (drikin 2026-10-21「最近の結果は一旦非表示」); the server keeps them. */
 private const val SHOW_RECENT = false
+
+// MARK: 🧩 練習問題
+
+/** A puzzle on the same board as a game (the web's PuzzleView.tsx): the question, the answer check and the hints in the
+ *  coach band; 答えを見る / 別の問題 / 次の問題 under it. */
+@Composable
+private fun PuzzleView(shogi: ShogiStore, boardMax: androidx.compose.ui.unit.Dp) {
+    val pz = shogi.puzzles
+    val dark = isSystemInDarkTheme()
+    val board = remember { BoardHost() }
+    val p = pz.puzzle
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TabChip("‹ ロビー", selected = false) { pz.open = false }
+            val st = pz.stats
+            val title = buildString {
+                append("🧩 練習問題")
+                if (p != null) append("・").append(ShogiPuzzleStore.TIER_NAMES.getOrElse(p.tier) { "" })
+                if (st != null) { append("・解いた ${st.solved} 問"); if (st.streak >= 2) append("・${st.streak} 問連続 🔥") }
+            }
+            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+        if (p != null) {
+            val playing = pz.phase == ShogiPuzzleStore.Phase.PLAY
+            val top = if (p.side == "black") "後手（玉方）" else "先手（玉方）"
+            val bottom = if (p.side == "black") "先手（あなた）" else "後手（あなた）"
+            val state = ShogiLogic.stateMessage(
+                sfen = pz.sfen, myColor = p.side, canMove = playing, lastMove = pz.last, orientation = p.side,
+                confirmMove = shogi.confirmMove, moveHints = shogi.moveHints, compact = false, theme = if (dark) "dark" else "light",
+                topLabel = null, bottomLabel = null, hideBand = true, canHint = playing,
+            )
+            val room = boardMax.value.toInt()
+            androidx.compose.runtime.key(p.id) {
+                ShogiBoardWeb(
+                    host = board,
+                    maxHeight = (room - BOARD_BODY_PADDING).coerceAtLeast(120),
+                    available = room,
+                    boardUrl = shogi.boardUrl,
+                    demo = shogi.demo,
+                    theme = if (dark) "dark" else "light",
+                    compact = false,
+                    state = state,
+                    stateEpoch = pz.epoch,
+                    topLabel = top,
+                    bottomLabel = bottom,
+                    commentary = pz.commentary,
+                    onMove = { usi, _ -> pz.play(usi) },
+                    onHint = { pz.hint() },
+                    onFlip = {},
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            Text(if (pz.phase == ShogiPuzzleStore.Phase.FAILED) pz.text else "読み込み中…", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            if (pz.phase == ShogiPuzzleStore.Phase.DONE || pz.phase == ShogiPuzzleStore.Phase.FAILED) {
+                Button(onClick = { pz.next() }) { Text("次の問題") }
+            } else {
+                OutlinedButton(enabled = pz.phase == ShogiPuzzleStore.Phase.PLAY, onClick = { pz.answer() }) { Text("答えを見る") }
+                TextButton(enabled = pz.phase == ShogiPuzzleStore.Phase.PLAY, onClick = { pz.next() }) { Text("別の問題") }
+            }
+        }
+    }
+}

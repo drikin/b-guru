@@ -322,6 +322,27 @@ function newClientMoveId(): string {
   }
 }
 
+/** 🧩 練習問題（詰将棋・手筋）の API。対局ではないので一覧・配信には関係しない。通信できなければ status 0。 */
+export async function shogiPuzzleApi<T>(path: string, body?: unknown): Promise<{ status: number; body: (T & { error?: string }) | null }> {
+  try {
+    const r = await fetch(`/api/shogi/puzzles/${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    let b: (T & { error?: string }) | null = null;
+    try {
+      b = (await r.json()) as T & { error?: string };
+    } catch {
+      /* not json */
+    }
+    return { status: r.status, body: b };
+  } catch {
+    return { status: 0, body: null };
+  }
+}
+
 /** 指す。手数が合わない（409）ときは最新の状態に戻す（配信と同じ扱い）。 */
 /** ☗ コーチの 💡 ヒント（ビーグル戦の自分の番）。答えは実況の帯に coach で届く（配信）。失敗だけ知らせる。 */
 export async function requestShogiHint(id: number): Promise<void> {

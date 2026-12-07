@@ -18,6 +18,7 @@ import {
   type BeagleSearchResult,
 } from "./shogi-engine";
 import { legalMovesOf } from "./shogi-rules";
+import { tsumeStep, TsumeBudget, TSUME_DEFAULT_NODES, type TsumeStep } from "./shogi-coach/tsume";
 import { BEAGLE_WORKER_SRC } from "./shogi-beagle-worker.generated";
 
 /** 考える時間の上限（ms）。速い将棋: 持ち時間が多ければ 2.5 秒、少なければ短く、秒読みでは 5 秒以内（残りの 1/4 まで）。 */
@@ -48,26 +49,30 @@ export type BeagleThought = {
 
 type Pending = { worker: Worker; resolve: (r: never) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
 type WorkerState = { worker: Worker | null; seq: number; pending: Map<number, Pending>; broken: boolean };
-const g0 = globalThis as unknown as { __bguruBeagleWorker?: WorkerState };
+const g0 = globalThis as unknown as { __bguruBeagleWorker?: WorkerState; __bguruPuzzleWorker?: WorkerState };
 const ws: WorkerState = (g0.__bguruBeagleWorker ??= { worker: null, seq: 0, pending: new Map(), broken: false });
+/** 練習問題の答え合わせ用の別の worker（対局のビーグルの順番待ちに割り込まない・巻き込まない）。 */
+const pws: WorkerState = (g0.__bguruPuzzleWorker ??= { worker: null, seq: 0, pending: new Map(), broken: false });
 
 function inlineMode(): boolean {
   return process.env.SHOGI_BEAGLE_INLINE === "1" || (!!process.env.VITEST && process.env.SHOGI_BEAGLE_WORKER !== "1");
 }
 
 /** その worker に頼んでいた探索をすべて失敗にする（w を省くと全部）。 */
-function failAll(err: Error, w?: Worker) {
-  for (const [id, p] of ws.pending) {
+function failAll(err: Error, w?: Worker, st: WorkerState = ws) {
+  for (const [id, p] of st.pending) {
     if (w && p.worker !== w) continue;
     clearTimeout(p.timer);
-    ws.pending.delete(id);
+    st.pending.delete(id);
     p.reject(err);
   }
 }
 
-function getWorker(): Worker {
+function getWorker(st: WorkerState = ws): Worker {
+  const ws = st;
   if (ws.worker) return ws.worker;
-  const w = new Worker(BEAGLE_WORKER_SRC, { eval: true, resourceLimits: { maxOldGenerationSizeMb: 64 } });
+  // 練習問題の worker は詰みの読みの覚え書き（局面ごと）に場所を使うので多めに
+  const w = new Worker(BEAGLE_WORKER_SRC, { eval: true, resourceLimits: { maxOldGenerationSizeMb: st === pws ? 160 : 64 } });
   w.unref();
   w.on("message", (msg: { id: number; ok: boolean; result?: never; error?: string }) => {
     const p = ws.pending.get(msg.id);
@@ -79,7 +84,7 @@ function getWorker(): Worker {
   });
   const drop = (why: string) => (e?: unknown) => {
     if (ws.worker === w) ws.worker = null;
-    failAll(new Error(`${why}: ${(e as Error)?.message ?? e ?? ""}`), w);
+    failAll(new Error(`${why}: ${(e as Error)?.message ?? e ?? ""}`), w, ws);
   };
   w.on("error", drop("worker error"));
   w.on("exit", drop("worker exit"));
@@ -104,11 +109,16 @@ export function analyzeInWorker(sfen: string, opts: AnalyzeOptions, timeoutMs: n
   return requestWorker<AnalyzeResult>({ kind: "analyze", sfen, opts }, timeoutMs, false);
 }
 
-function requestWorker<T>(body: { kind?: "analyze"; sfen: string; opts: BeagleSearchOptions | AnalyzeOptions }, timeoutMs: number, terminateOnTimeout: boolean): Promise<T> {
+function requestWorker<T>(
+  body: { kind?: "analyze" | "tsume"; sfen: string; opts: BeagleSearchOptions | AnalyzeOptions | TsumeOpts },
+  timeoutMs: number,
+  terminateOnTimeout: boolean,
+  ws: WorkerState = g0.__bguruBeagleWorker!
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     let w: Worker;
     try {
-      w = getWorker();
+      w = getWorker(ws);
     } catch (e) {
       reject(e as Error);
       return;
@@ -202,6 +212,35 @@ export async function beagleAnalyze(
     return await analyzeInWorker(sfen, opts, o.workerTimeoutMs ?? opts.timeMs + 1500);
   } catch (e) {
     console.error("[shogi analyze] worker:", (e as Error)?.message);
+    return null;
+  }
+}
+
+type TsumeOpts = { usi: string; left: number; limit?: number };
+
+/** 練習問題の詰将棋の答え合わせ（shogi-coach/tsume の tsumeStep）を別スレッドで。worker がだめなら、
+ *  上限を小さくしてその場で解く（解けなければ null = 「確かめられなかった」）。 */
+export async function beagleTsumeStep(
+  sfen: string,
+  usi: string,
+  left: number,
+  o: { inline?: boolean; limit?: number } = {}
+): Promise<TsumeStep | null> {
+  const limit = o.limit ?? TSUME_DEFAULT_NODES;
+  if (o.inline ?? inlineMode()) {
+    try {
+      return tsumeStep(sfen, usi, left, limit);
+    } catch (e) {
+      if (e instanceof TsumeBudget) return null;
+      throw e;
+    }
+  }
+  // 別の worker で読む。待ち切れ・上限超え・worker の故障は null（「確かめられなかった」）。サーバのスレッドでは読まない。
+  try {
+    return await requestWorker<TsumeStep>({ kind: "tsume", sfen, opts: { usi, left, limit } }, 6000, true, pws);
+  } catch (e) {
+    const msg = String((e as Error)?.message ?? e);
+    if (!msg.includes("budget")) console.error("[shogi tsume] worker:", msg);
     return null;
   }
 }

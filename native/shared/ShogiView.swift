@@ -34,6 +34,8 @@ struct ShogiScreen: View {
             } else if shogi.selectedId != nil {
                 Text("読み込み中…").font(.app(.callout)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity).padding(.vertical, 20)
+            } else if shogi.puzzles.open {
+                ShogiPuzzleView(shogi: shogi, pz: shogi.puzzles)
             } else {
                 // As tall as it needs; it scrolls only if it would pass half the chat.
                 ViewThatFits(in: .vertical) {
@@ -76,6 +78,11 @@ private struct ShogiLobby: View {
             } else {
                 Text("対局はありません").font(.app(.caption)).foregroundStyle(.secondary)
             }
+            // 🧩 練習問題 is not a game: open any time (☗ コーチ 第 3 弾).
+            Button("🧩 練習問題（詰将棋・手筋）") { Task { await shogi.puzzles.show() } }
+                .buttonStyle(.bordered).tint(.teal)
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("shogiPuzzles")
         }
         .controlSize(.small)
         .disabled(shogi.busy)
@@ -520,5 +527,89 @@ struct ShogiExpandButton: View {
         .buttonStyle(.borderless)
         .help(expanded ? "元の大きさに戻す" : "大きく表示")
         .accessibilityLabel(expanded ? "元の大きさに戻す" : "大きく表示")
+    }
+}
+
+// MARK: - 🧩 練習問題
+
+/// A puzzle on the same board as a game (src/components/shogi/PuzzleView.tsx on the web): the question, the
+/// answer check and the hints in the coach band; 答えを見る / 別の問題 / 次の問題 under it.
+struct ShogiPuzzleView: View {
+    let shogi: ShogiStore
+    let pz: ShogiPuzzleStore
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.featureFillsPage) private var fillsPage
+    @State private var boardHeight: CGFloat = 0
+
+    private var boardMax: CGFloat? {
+        guard shogi.areaHeight > 0 else { return nil }
+        if fillsPage { return max(220, shogi.areaHeight - 150) }
+        let share: CGFloat = shogi.expanded ? RoomZoom.expandedHeight : shogi.areaHeight < 760 ? 0.52 : 0.6
+        return max(220, shogi.areaHeight * share - 60)
+    }
+
+    private var title: String {
+        var t = "🧩 練習問題"
+        if let p = pz.puzzle { t += "・\(ShogiPuzzleStore.tierNames[min(max(p.tier, 0), 4)])" }
+        if let s = pz.stats {
+            t += "・解いた \(s.solved) 問"
+            if s.streak >= 2 { t += "・\(s.streak) 問連続 🔥" }
+        }
+        return t
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(title).font(.app(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("ロビー") { pz.close() }.buttonStyle(.borderless).font(.app(.caption))
+            }
+            if pz.puzzle != nil {
+                let state = pz.stateMessage(maxHeight: boardMax, dark: scheme == .dark, confirmMove: shogi.confirmMove, moveHints: shogi.moveHints)
+                ShogiBoardWebView(
+                    url: boardURL,
+                    state: Self.json(state),
+                    stateKey: Self.json(state),
+                    revision: pz.revision,
+                    labels: Self.json(["type": "labels", "top_label": state["top_label"] ?? "", "bottom_label": state["bottom_label"] ?? ""]),
+                    commentary: Self.json(pz.commentaryMessage),
+                    onMove: { usi, _ in Task { await pz.play(usi: usi) } },
+                    onFlip: { _ in },
+                    onHint: { Task { await pz.hint() } },
+                    height: $boardHeight
+                )
+                .frame(height: boardHeight > 0 ? boardHeight : (boardMax ?? 360))
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel("練習問題の将棋盤")
+            } else {
+                Text(pz.phase == .failed ? pz.text : "読み込み中…").font(.app(.callout)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity).padding(.vertical, 20)
+            }
+            HStack(spacing: 8) {
+                if pz.phase == .done || pz.phase == .failed {
+                    Button("次の問題") { Task { await pz.next() } }
+                        .buttonStyle(.borderedProminent).tint(Color.accentGreen)
+                } else {
+                    Button("答えを見る") { Task { await pz.answer() } }.buttonStyle(.bordered)
+                        .disabled(pz.phase != .play)
+                    Button("別の問題") { Task { await pz.next() } }.buttonStyle(.borderless)
+                        .disabled(pz.phase != .play)
+                }
+            }
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var boardURL: URL {
+        var c = URLComponents(url: shogi.boardURL, resolvingAgainstBaseURL: false)
+        c?.queryItems = [URLQueryItem(name: "theme", value: scheme == .dark ? "dark" : "light")]
+        return c?.url ?? shogi.boardURL
+    }
+
+    static func json(_ m: [String: Any]) -> String {
+        guard let d = try? JSONSerialization.data(withJSONObject: m, options: [.sortedKeys]) else { return "{}" }
+        return String(decoding: d, as: UTF8.self)
     }
 }

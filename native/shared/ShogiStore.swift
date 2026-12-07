@@ -287,6 +287,10 @@ final class ShogiStore {
     /// Debug demo: nothing is sent; a move is played locally.
     private var offline = false
 
+    /// 🧩 練習問題（詰将棋・手筋）. Not a game: open any time, nothing in the lobby or the chat.
+    @ObservationIgnored private(set) lazy var puzzles = ShogiPuzzleStore(api: api, path: { [weak self] in self?.path ?? "/api/agent/shogi" },
+                                                                         offline: { [weak self] in self?.offline ?? false })
+
     init(api: APIClient) {
         self.api = api
     }
@@ -818,3 +822,192 @@ enum DemoSFEN {
     }
 }
 #endif
+
+// MARK: - 🧩 練習問題（詰将棋・手筋）
+
+struct ShogiPuzzle: Decodable, Equatable, Sendable {
+    var id: String
+    var kind: String
+    var n: Int
+    var tier: Int
+    var sfen: String
+    var side: String
+    var prompt: String
+    var legalMoves: [String]
+    var sideColor: ShogiSide { side == "white" ? .white : .black }
+}
+
+struct ShogiPuzzleStats: Decodable, Equatable, Sendable {
+    var solved: Int
+    var streak: Int
+    var tier: Int
+}
+
+/// The puzzles (src/lib/shogi-coach/puzzle-run.ts): GET puzzles/next, POST puzzles/{id}/move { moves } (all my moves
+/// from the start), /hint, /answer. The answer and hints come as the board's coach band (🎓).
+@MainActor
+@Observable
+final class ShogiPuzzleStore {
+    enum Phase: Equatable { case loading, play, busy, done, failed }
+
+    private(set) var open = false
+    private(set) var puzzle: ShogiPuzzle?
+    private(set) var stats: ShogiPuzzleStats?
+    private(set) var sfen = ""
+    private(set) var legal: [String] = []
+    private(set) var last: ShogiGame.LastMove?
+    private(set) var moves: [String] = []
+    private(set) var text = ""
+    private(set) var phase: Phase = .loading
+    /// Bumped when the board must get the position again (a wrong move is taken back).
+    private(set) var revision = 0
+
+    static let tierNames = ["", "入門", "初級", "中級", "上級"]
+    static let demoSfen = "4k4/9/4P4/9/9/9/9/9/K8 b G 1"
+
+    @ObservationIgnored private let api: APIClient
+    @ObservationIgnored private let path: () -> String
+    @ObservationIgnored private let offline: () -> Bool
+
+    init(api: APIClient, path: @escaping () -> String, offline: @escaping () -> Bool) {
+        self.api = api
+        self.path = path
+        self.offline = offline
+    }
+
+    func show() async {
+        open = true
+        if puzzle == nil || phase == .failed { await next() }
+    }
+
+    func close() { open = false }
+
+    private struct NextBody: Decodable { var puzzle: ShogiPuzzle?; var stats: ShogiPuzzleStats?; var error: String? }
+    private struct MoveBody: Decodable {
+        var result: String?
+        var text: String?
+        var sfen: String?
+        var lastMove: ShogiGame.LastMove?
+        var legalMoves: [String]?
+        var left: Int?
+        var stats: ShogiPuzzleStats?
+        var error: String?
+    }
+    private struct TextBody: Decodable { var text: String?; var error: String? }
+
+    func next() async {
+        phase = .loading
+        if offline() {
+            start(ShogiPuzzle(id: "demo", kind: "tsume", n: 1, tier: 1, sfen: Self.demoSfen, side: "black",
+                              prompt: "🧩 1手詰め（先手）。王手の連続で玉を詰ませるわん", legalMoves: ["G*5b", "G*4b", "G*6b", "G*1i"]),
+                  stats: ShogiPuzzleStats(solved: 0, streak: 0, tier: 1))
+            return
+        }
+        let (status, data) = await api.minigameRaw("GET", path: "\(path())/puzzles/next")
+        let body = try? api.decoder.decode(NextBody.self, from: data)
+        guard status == 200, let p = body?.puzzle else {
+            text = status == 0 ? "通信できませんでした" : (body?.error ?? "問題を読み込めませんでした")
+            phase = .failed
+            return
+        }
+        start(p, stats: body?.stats)
+    }
+
+    private func start(_ p: ShogiPuzzle, stats s: ShogiPuzzleStats?) {
+        puzzle = p
+        stats = s
+        sfen = p.sfen
+        legal = p.legalMoves
+        last = nil
+        moves = []
+        text = p.prompt
+        phase = .play
+        revision += 1
+    }
+
+    func play(usi: String) async {
+        guard let p = puzzle, phase == .play else { revision += 1; return }
+        let all = moves + [usi]
+        phase = .busy
+        if offline() {
+            if usi == "G*5b" {
+                moves = all; last = .init(usi: usi, label: "▲5二金打"); text = "⭕ 詰みだわん！ 1手詰め、正解"; phase = .done
+            } else {
+                text = "❌ その王手だと逃げられてしまうわん。もう一度"; phase = .play; revision += 1
+            }
+            return
+        }
+        let (status, data) = await api.minigameRaw("POST", path: "\(path())/puzzles/\(p.id)/move", json: ["moves": all])
+        let o = try? api.decoder.decode(MoveBody.self, from: data)
+        guard status == 200, let o, let result = o.result else {
+            text = status == 0 ? "通信できませんでした。もう一度指してください" : (o?.error ?? "答え合わせができませんでした")
+            phase = .play
+            revision += 1
+            return
+        }
+        text = o.text ?? ""
+        switch result {
+        case "continue":
+            moves = all
+            sfen = o.sfen ?? sfen
+            legal = o.legalMoves ?? []
+            last = o.lastMove
+            phase = .play
+        case "solved":
+            moves = all
+            sfen = o.sfen ?? sfen
+            last = o.lastMove
+            if let s = o.stats { stats = s }
+            phase = .done
+        default:
+            phase = .play
+        }
+        revision += 1
+    }
+
+    func hint() async {
+        guard let p = puzzle, phase == .play else { return }
+        if offline() { text = "💡 持ち駒の金を打つ王手から始めるわん"; return }
+        let (status, data) = await api.minigameRaw("POST", path: "\(path())/puzzles/\(p.id)/hint", json: ["moves": moves])
+        let o = try? api.decoder.decode(TextBody.self, from: data)
+        text = status == 200 ? (o?.text ?? "") : (o?.error ?? "ヒントを出せませんでした")
+    }
+
+    func answer() async {
+        guard let p = puzzle, phase == .play else { return }
+        if offline() { text = "答えは ▲5二金打 まで、詰みだわん"; phase = .done; return }
+        let (status, data) = await api.minigameRaw("POST", path: "\(path())/puzzles/\(p.id)/answer", json: ["moves": moves])
+        let o = try? api.decoder.decode(TextBody.self, from: data)
+        if status == 200, let t = o?.text { text = t; phase = .done }
+    }
+
+    /// The board's `state` message.
+    func stateMessage(maxHeight: CGFloat?, dark: Bool, confirmMove: Bool, moveHints: Bool) -> [String: Any] {
+        guard let p = puzzle else { return ["type": "state"] }
+        let side = p.sideColor
+        var m: [String: Any] = [
+            "type": "state",
+            "sfen": sfen,
+            "my_color": side.rawValue,
+            "can_move": phase == .play,
+            "can_hint": phase == .play,
+            "legal_moves": legal,
+            "last_move": last.map { ["usi": $0.usi, "label": $0.label] as [String: Any] } ?? NSNull(),
+            "orientation": side.rawValue,
+            "settings": ["confirm_move": confirmMove, "move_hints": moveHints],
+            "compact": false,
+            "theme": dark ? "dark" : "light",
+            "show_close": false,
+            "hide_band": true,
+            "top_label": side == .black ? "後手（玉方）" : "先手（玉方）",
+            "bottom_label": side == .black ? "先手（あなた）" : "後手（あなた）",
+        ]
+        if let maxHeight { m["max_height"] = max(160, Int(maxHeight) - 12) }
+        return m
+    }
+
+    /// The coach band (🎓) under the board: the question, the answer check, the hints.
+    var commentaryMessage: [String: Any] {
+        ["type": "commentary", "text": text.isEmpty ? NSNull() : text, "eval_cp": NSNull(), "source": "coach"]
+    }
+}

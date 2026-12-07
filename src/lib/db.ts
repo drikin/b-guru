@@ -923,6 +923,24 @@ export async function initSchema() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (game_id, uid)
     );
+    -- 練習問題（詰将棋・手筋）の記録（会員 × 問題。開き直すと tries / hints を数え直し、solved は残す）。
+    CREATE TABLE IF NOT EXISTS shogi_coach_puzzles (
+      uid TEXT NOT NULL,
+      problem_id TEXT NOT NULL,
+      tier INT NOT NULL,
+      tries INT NOT NULL DEFAULT 0,
+      hints INT NOT NULL DEFAULT 0,
+      solved BOOLEAN NOT NULL DEFAULT false,
+      clean BOOLEAN NOT NULL DEFAULT false,
+      gave_up BOOLEAN NOT NULL DEFAULT false,
+      -- ヒントの段（攻め方の何手目のヒントか: hint_at、そこで何回押したか: hint_step）
+      hint_at INT NOT NULL DEFAULT 0,
+      hint_step INT NOT NULL DEFAULT 0,
+      started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      finished_at TIMESTAMPTZ,
+      PRIMARY KEY (uid, problem_id)
+    );
+    CREATE INDEX IF NOT EXISTS shogi_coach_puzzles_recent ON shogi_coach_puzzles (uid, started_at DESC);
     -- 段階を更新した対局（1 局 1 回だけ更新する印）。
     CREATE TABLE IF NOT EXISTS shogi_coach_games (
       game_id INT PRIMARY KEY REFERENCES shogi_games(id) ON DELETE CASCADE,

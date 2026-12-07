@@ -293,6 +293,17 @@ class ApiClient(val token: String) : PostOpsApi {
         }
     }
 
+    /** 🧩 練習問題 (puzzles/…): the status and the raw JSON body (no game in it). */
+    suspend fun shogiPuzzle(method: String, path: String, body: JsonObject? = null, base: String = "/api/agent/shogi"): Pair<Int, JsonObject?> {
+        val req = request(method, "$base/puzzles/$path", if (method == "GET") null else (body ?: buildJsonObject {}), emptyMap())
+        Net.http.newBuilder().callTimeout(30, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build().newCall(req).await().use { resp ->
+            val text = resp.body.string()
+            val parsed = runCatching { ApiJson.parseToJsonElement(text) as? JsonObject }.getOrNull()
+            if (resp.code == 401) throw ApiError.Unauthorized(null)
+            return resp.code to parsed
+        }
+    }
+
     suspend fun shogiGames(base: String = "/api/agent/shogi") = shogi("GET", "games", base = base, query = mapOf("status" to "open,offered,active,ended"))
     suspend fun shogiGame(id: Long, base: String = "/api/agent/shogi") = shogi("GET", "games/$id", base = base)
     suspend fun shogiCreate(mode: String, inviteeUserId: String?, rematchOf: Long?, base: String = "/api/agent/shogi", opponent: String? = null) =

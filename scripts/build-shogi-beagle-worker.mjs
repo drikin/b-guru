@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const SOURCES = ["src/lib/shogi-engine.ts", "src/lib/shogi-beagle-worker.ts"];
+export const SOURCES = ["src/lib/shogi-engine.ts", "src/lib/shogi-coach/tsume.ts", "src/lib/shogi-beagle-worker.ts"];
 
 export function sourceHash() {
   const h = createHash("sha256");

@@ -14,6 +14,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.util.UUID
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 /** ☗ 将棋 (docs/shogi-spec.md) — the same model as the web's lib/shogi-client.ts. Main thread.
  *  The server is the referee: a move shows on the board at once (the board keeps it as
@@ -29,6 +36,8 @@ class ShogiStore(private val api: ApiClient, context: Context) {
     /** 🐶 ビーグルと対局 (practice) is on (capabilities.shogi.beagle). */
     var beagle by mutableStateOf(false); private set
     var basePath = "/api/agent/shogi"; private set
+    /** 🧩 練習問題（詰将棋・手筋）. Not a game: open any time. */
+    val puzzles by lazy { ShogiPuzzleStore(api, { basePath }, { demo }) }
     var boardUrl = "/shogi-board/index.html"; private set
 
     var me by mutableStateOf<String?>(null); private set
@@ -443,5 +452,123 @@ class ShogiStore(private val api: ApiClient, context: Context) {
         games = listOf(g) + games
         notice = if (inviteeId != null) "${inviteeName ?: "相手"} さんに申し込みました（デモ: 送っていません）" else "募集しました（デモ: 送っていません）"
         if (rematchOf != null) select(null)
+    }
+}
+
+
+// MARK: 🧩 練習問題（詰将棋・手筋）
+
+data class ShogiPuzzle(val id: String, val kind: String, val n: Int, val tier: Int, val sfen: String, val side: String, val prompt: String)
+data class ShogiPuzzleStats(val solved: Int, val streak: Int, val tier: Int)
+
+/** The puzzles (src/lib/shogi-coach/puzzle-run.ts): GET puzzles/next, POST puzzles/{id}/move { moves } (all my moves
+ *  from the start), /hint, /answer. Not a game: open any time. The answer and hints come in the board's coach band. */
+class ShogiPuzzleStore(private val api: ApiClient, private val base: () -> String, private val demo: () -> Boolean) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    enum class Phase { LOADING, PLAY, BUSY, DONE, FAILED }
+
+    var open by mutableStateOf(false)
+    var puzzle by mutableStateOf<ShogiPuzzle?>(null); private set
+    var stats by mutableStateOf<ShogiPuzzleStats?>(null); private set
+    var sfen by mutableStateOf(""); private set
+    var last by mutableStateOf<ShogiLastMove?>(null); private set
+    var moves by mutableStateOf<List<String>>(emptyList()); private set
+    var text by mutableStateOf(""); private set
+    var phase by mutableStateOf(Phase.LOADING); private set
+    /** Bumped when the board must get the position again (a wrong move is taken back). */
+    var epoch by mutableIntStateOf(0); private set
+
+    fun show() {
+        open = true
+        if (puzzle == null || phase == Phase.FAILED) next()
+    }
+
+    private fun str(o: JsonObject?, k: String) = (o?.get(k) as? JsonPrimitive)?.contentOrNull
+    private fun int(o: JsonObject?, k: String) = (o?.get(k) as? JsonPrimitive)?.intOrNull
+    private fun statsOf(o: JsonObject?) = (o?.get("stats") as? JsonObject)?.let { ShogiPuzzleStats(int(it, "solved") ?: 0, int(it, "streak") ?: 0, int(it, "tier") ?: 1) }
+
+    private suspend fun call(method: String, path: String, body: JsonObject? = null): Pair<Int, JsonObject?> =
+        try { api.shogiPuzzle(method, path, body, base()) } catch (e: CancellationException) { throw e } catch (_: Exception) { 0 to null }
+
+    fun next() {
+        phase = Phase.LOADING
+        if (demo()) {
+            start(ShogiPuzzle("demo", "tsume", 1, 1, DEMO_SFEN, "black", "🧩 1手詰め（先手）。王手の連続で玉を詰ませるわん"), ShogiPuzzleStats(0, 0, 1))
+            return
+        }
+        scope.launch {
+            val (status, o) = call("GET", "next")
+            val p = o?.get("puzzle") as? JsonObject
+            if (status != 200 || p == null) {
+                text = if (status == 0) "通信できませんでした" else str(o, "error") ?: "問題を読み込めませんでした"
+                phase = Phase.FAILED
+                return@launch
+            }
+            start(ShogiPuzzle(str(p, "id") ?: "", str(p, "kind") ?: "tsume", int(p, "n") ?: 1, int(p, "tier") ?: 1,
+                str(p, "sfen") ?: "", str(p, "side") ?: "black", str(p, "prompt") ?: ""), statsOf(o))
+        }
+    }
+
+    private fun start(p: ShogiPuzzle, s: ShogiPuzzleStats?) {
+        puzzle = p; stats = s; sfen = p.sfen; last = null; moves = emptyList(); text = p.prompt; phase = Phase.PLAY; epoch++
+    }
+
+    fun play(usi: String) {
+        val p = puzzle ?: return
+        if (phase != Phase.PLAY) { epoch++; return }
+        val all = moves + usi
+        phase = Phase.BUSY
+        if (demo()) {
+            if (usi == "G*5b") { moves = all; last = ShogiLastMove(usi, "▲5二金打"); text = "⭕ 詰みだわん！ 1手詰め、正解"; phase = Phase.DONE }
+            else { text = "❌ その王手だと逃げられてしまうわん。もう一度"; phase = Phase.PLAY; epoch++ }
+            return
+        }
+        scope.launch {
+            val (status, o) = call("POST", "${p.id}/move", buildJsonObject { putJsonArray("moves") { all.forEach { add(JsonPrimitive(it)) } } })
+            val result = str(o, "result")
+            if (status != 200 || result == null) {
+                text = if (status == 0) "通信できませんでした。もう一度指してください" else str(o, "error") ?: "答え合わせができませんでした"
+                phase = Phase.PLAY; epoch++
+                return@launch
+            }
+            text = str(o, "text") ?: ""
+            val lm = (o?.get("last_move") as? JsonObject)?.let { ShogiLastMove(str(it, "usi") ?: "", str(it, "label") ?: "") }
+            when (result) {
+                "continue" -> { moves = all; sfen = str(o, "sfen") ?: sfen; last = lm; phase = Phase.PLAY }
+                "solved" -> { moves = all; sfen = str(o, "sfen") ?: sfen; last = lm; statsOf(o)?.let { stats = it }; phase = Phase.DONE }
+                else -> phase = Phase.PLAY
+            }
+            epoch++
+        }
+    }
+
+    fun hint() {
+        val p = puzzle ?: return
+        if (phase != Phase.PLAY) return
+        if (demo()) { text = "💡 持ち駒の金を打つ王手から始めるわん"; return }
+        scope.launch {
+            val (status, o) = call("POST", "${p.id}/hint", buildJsonObject { putJsonArray("moves") { moves.forEach { add(JsonPrimitive(it)) } } })
+            text = if (status == 200) str(o, "text") ?: "" else str(o, "error") ?: "ヒントを出せませんでした"
+        }
+    }
+
+    fun answer() {
+        val p = puzzle ?: return
+        if (phase != Phase.PLAY) return
+        if (demo()) { text = "答えは ▲5二金打 まで、詰みだわん"; phase = Phase.DONE; return }
+        scope.launch {
+            val (status, o) = call("POST", "${p.id}/answer", buildJsonObject { putJsonArray("moves") { moves.forEach { add(JsonPrimitive(it)) } } })
+            val t = str(o, "text")
+            if (status == 200 && t != null) { text = t; phase = Phase.DONE }
+        }
+    }
+
+    /** The coach band (🎓) under the board. */
+    val commentary: ShogiCommentary?
+        get() = if (text.isEmpty()) null else ShogiCommentary(gameId = 0, ply = moves.size, moveLabel = "", text = text, evalCp = null, source = "coach", at = "")
+
+    companion object {
+        const val DEMO_SFEN = "4k4/9/4P4/9/9/9/9/9/K8 b G 1"
+        val TIER_NAMES = listOf("", "入門", "初級", "中級", "上級")
     }
 }

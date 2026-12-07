@@ -48,6 +48,11 @@ export async function handleShogi(
 ): Promise<ShogiHttpOut> {
   try {
     const [root, idRaw, action, ...rest] = path;
+    if (root === "puzzles") {
+      // 🧩 練習問題（詰将棋・手筋）。対局ではない
+      const { handlePuzzles } = await import("./shogi-coach/puzzle-run");
+      return (await handlePuzzles(method, path, actor, readBody)) ?? notFound();
+    }
     if (root !== "games" || rest.length > 0) return notFound();
     if (!idRaw) {
       if (method === "GET") {

@@ -3432,6 +3432,31 @@ console.log("\nS2. ☗ ビーグルの実況（帯・チャットに 1 手ずつ
   }
 }
 
+// ------------------------------------------------------------ 🧩 練習問題（☗ コーチ 第 3 弾、2026-12-07）
+// 対局ではないので本番で開いてよい（チャットにも対局一覧にも出ない。記録はこの人の分だけ）。問題を 1 つ取り、
+// 合法手と問題文が付いていることと、ロビーに入口のボタンがあることを見る。
+console.log("\nS3. 🧩 練習問題（詰将棋・手筋）");
+{
+  const pz = await page
+    .evaluate(`(async () => {
+      const r = await fetch('/api/shogi/puzzles/next', { cache: 'no-store' }).catch(() => null);
+      if (!r) return { status: 0 };
+      const b = await r.json().catch(() => null);
+      const p = b && b.puzzle;
+      return { status: r.status, kind: p && p.kind, tier: p && p.tier, legal: p ? p.legal_moves.length : 0, prompt: p && p.prompt, sfen: !!(p && p.sfen), stats: !!(b && b.stats) };
+    })()`)
+    .catch((e) => ({ error: String(e) }));
+  if (pz.status === 404 && !pz.kind) {
+    console.log("  [skip] shogi is off (GET /api/shogi/puzzles/next → 404)");
+  } else {
+    check(
+      "GET /api/shogi/puzzles/next answers a puzzle (sfen, legal moves, prompt, stats)",
+      pz.status === 200 && (pz.kind === "tsume" || pz.kind === "tesuji") && pz.legal > 0 && pz.sfen && pz.stats && /🧩/.test(pz.prompt || ""),
+      JSON.stringify(pz)
+    );
+  }
+}
+
 // ------------------------------------------------------------ 🎮 散財ダッシュ（MINIGAME_ENABLED）
 // 2026-10-21: ミニゲームは MINIGAME_ENABLED で切り替える（未設定 = 誰にも出さない）。無効の間は 🎮 が出ず、
 // API は 404。ゲームの静的ファイル（アプリの WebView 用）はフラグに関係なく配られる。有効なら 🎮 はアイコンだけで、

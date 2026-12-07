@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { ActionIcon, Badge, Button, CloseButton, Group, Switch, Text, useComputedColorScheme } from "@mantine/core";
 import { bigViewHeight, setBigView, useBigHost, useBigView } from "@/lib/big-view";
 import ShogiBoard from "./ShogiBoard";
+import PuzzleView from "./PuzzleView";
 import {
   acceptShogiGame,
   cancelShogiGame,
@@ -109,6 +110,9 @@ function usePanelMax(slotEl: HTMLDivElement | null, on: boolean): number {
 export function ShogiPanel() {
   const s = useShogi();
   const ref = useRef<HTMLDivElement>(null);
+  // 🧩 練習問題を開いている（対局を選ぶ・ロビーに戻ると閉じる）
+  const [puzzle, setPuzzle] = useState(false);
+  const fixed = !!s.selectedId || puzzle;
   const on = s.status === "enabled" && s.open;
   const big = useBigView("shogi");
   const { host, slot, slotEl } = useBigHost(big);
@@ -127,7 +131,7 @@ export function ShogiPanel() {
         padding: "6px 8px 8px",
         flex: "0 0 auto",
         // 対局中は高さを決めて、盤が残りにぴったり収まる（スクロールしない。ドリキン 2026-10-21）。
-        ...(s.selectedId
+        ...(fixed
           ? { height: max, display: "flex", flexDirection: "column" as const, overflow: "hidden" }
           : { maxHeight: max, overflowY: "auto" as const, overscrollBehavior: "contain" as const }),
         boxSizing: "border-box",
@@ -135,7 +139,7 @@ export function ShogiPanel() {
       }}
     >
       <Group gap={6} justify="space-between" wrap="nowrap" mb={4}>
-        <GameTabs s={s} />
+        <GameTabs s={s} puzzle={puzzle} onLobby={() => setPuzzle(false)} />
         <Group gap={2} wrap="nowrap">
           <ActionIcon
             variant="subtle"
@@ -159,7 +163,13 @@ export function ShogiPanel() {
         </Group>
       )}
       {/* key: 別の対局に移ったら再生位置・反転・投了の確認を戻す */}
-      {s.selectedId ? <GameView key={s.selectedId} s={s} /> : <Lobby s={s} />}
+      {s.selectedId ? (
+        <GameView key={s.selectedId} s={s} />
+      ) : puzzle ? (
+        <PuzzleView settings={s.settings} />
+      ) : (
+        <Lobby s={s} onPuzzle={() => setPuzzle(true)} />
+      )}
     </div>
   );
   // 大きく表示はページ直下に出す（チャットの上に重ねる層の重なり順の中だと、左のメニューや上のタブの下に隠れる）
@@ -171,14 +181,27 @@ export function ShogiPanel() {
   );
 }
 
-function GameTabs({ s }: { s: ShogiSnapshot }) {
+function GameTabs({ s, puzzle, onLobby }: { s: ShogiSnapshot; puzzle: boolean; onLobby: () => void }) {
   const mine = s.games.filter((g) => g.status === "active" && myColorIn(g, s.me));
   const watching = s.selectedId && !mine.some((g) => g.id === s.selectedId) ? s.games.find((g) => g.id === s.selectedId) : null;
   return (
     <Group gap={4} wrap="wrap" style={{ flex: 1 }}>
-      <Button size="compact-xs" variant={s.selectedId ? "subtle" : "light"} color="green" onClick={() => selectGame(null)}>
+      <Button
+        size="compact-xs"
+        variant={s.selectedId || puzzle ? "subtle" : "light"}
+        color="green"
+        onClick={() => {
+          onLobby();
+          selectGame(null);
+        }}
+      >
         ロビー
       </Button>
+      {puzzle && !s.selectedId && (
+        <Button size="compact-xs" variant="light" color="green">
+          🧩 練習問題
+        </Button>
+      )}
       {mine.map((g) => {
         const my = myColorIn(g, s.me)!;
         const opp = my === "black" ? g.white : g.black;
@@ -208,7 +231,7 @@ function GameTabs({ s }: { s: ShogiSnapshot }) {
 
 // ─────────────────────────── ロビー
 
-function Lobby({ s }: { s: ShogiSnapshot }) {
+function Lobby({ s, onPuzzle }: { s: ShogiSnapshot; onPuzzle: () => void }) {
   const me = s.me;
   const offersToMe = s.games.filter((g) => g.status === "offered" && g.invitee?.user_id === me);
   const myPending = s.games.filter((g) => (g.status === "open" || g.status === "offered") && g.creator.user_id === me);
@@ -239,6 +262,12 @@ function Lobby({ s }: { s: ShogiSnapshot }) {
         </Button>
       </Group>
       )}
+      {/* 🧩 練習問題は対局ではないので、対局中でもいつでも開ける（☗ コーチ 第 3 弾） */}
+      <Group justify="center">
+        <Button size="xs" color="teal" variant="light" onClick={onPuzzle}>
+          🧩 練習問題（詰将棋・手筋）
+        </Button>
+      </Group>
 
       {offersToMe.length > 0 && (
         <Section title="届いた申し込み">
