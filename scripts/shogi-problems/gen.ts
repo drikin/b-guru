@@ -74,7 +74,9 @@ export function playGame(seed: number, emit: (p: GenProblem) => void, rand: () =
       if (l0) {
         best = l0.score;
         const gap = l1 ? l0.score - l1.score : 9999;
-        if (prevBest != null && Math.abs(prevBest) <= 250 && l0.score >= 400 && l0.score < MATE_BOUND && gap >= 350 && !a.timedOut) {
+        // 王手から逃げるだけの局面・指せる手がほとんどない局面は手筋にしない
+        const free = !pos.inCheck(pos.side) && pos.legalMoves(false).length >= 15;
+        if (free && prevBest != null && Math.abs(prevBest) <= 250 && l0.score >= 400 && l0.score < MATE_BOUND && gap >= 350 && !a.timedOut) {
           emit({ kind: "tesuji", sfen, answer: l0.usi, score: l0.score, gap: Math.min(gap, 9999), line: l0.pv.slice(0, 5) });
         }
       }
