@@ -908,6 +908,21 @@ export async function initSchema() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (game_id, ply)
     );
+    -- ヒントを押した回数（手番ごと。1 回目は考え方・2 回目は駒・3 回目は指す手）。3 回以上使って勝っても段階は上げない。
+    CREATE TABLE IF NOT EXISTS shogi_coach_hints (
+      game_id INT NOT NULL REFERENCES shogi_games(id) ON DELETE CASCADE,
+      ply INT NOT NULL,
+      count INT NOT NULL DEFAULT 0,
+      PRIMARY KEY (game_id, ply)
+    );
+    -- 感想戦の DM を送った印（1 局・1 人に 1 回）。
+    CREATE TABLE IF NOT EXISTS shogi_coach_reviews (
+      game_id INT NOT NULL REFERENCES shogi_games(id) ON DELETE CASCADE,
+      uid TEXT NOT NULL,
+      dm_id INT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (game_id, uid)
+    );
     -- 段階を更新した対局（1 局 1 回だけ更新する印）。
     CREATE TABLE IF NOT EXISTS shogi_coach_games (
       game_id INT PRIMARY KEY REFERENCES shogi_games(id) ON DELETE CASCADE,

@@ -48,7 +48,9 @@ export async function coachGameEnded(g: { gameId: number; uid: string; side: Sid
   const moves = await pool.query(`SELECT loss FROM shogi_coach_moves WHERE game_id = $1 AND uid = $2 AND loss IS NOT NULL`, [g.gameId, g.uid]);
   const losses = moves.rows.map((r) => Number(r.loss));
   const prof = await loadProfile(g.uid);
-  const won = g.result === g.side;
+  // ヒントを 3 回以上使った勝ちは、段階を上げる勝ちに数えない（自分の力で勝てたら上げる）。
+  const hints = await pool.query(`SELECT COALESCE(SUM(count), 0)::int AS n FROM shogi_coach_hints WHERE game_id = $1`, [g.gameId]);
+  const won = g.result === g.side && Number(hints.rows[0]?.n ?? 0) < 3;
   const next = updateSkill({ level: prof.level, acplEma: prof.acplEma, games: prof.games }, { acpl: acplOf(losses), won, moves: losses.length });
   const mark = await pool.query(
     `INSERT INTO shogi_coach_games (game_id, uid, acpl, won, level_before, level_after) VALUES ($1, $2, $3, $4, $5, $6)

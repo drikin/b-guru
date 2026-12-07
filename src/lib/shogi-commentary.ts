@@ -20,8 +20,15 @@ import { beagleEvaluate } from "./shogi-beagle-think";
 import { beagleThinkingAny } from "./shogi-beagle";
 import { beagleSide, isSelfGame, loadGame, playersOf, shogiPublic, watcherIds, type GameRow } from "./shogi";
 import { coachGameEnded, coachMove } from "./shogi-coach/store";
+import { buildReview, type ReviewMove } from "./shogi-coach/review";
+import { parseSfen } from "./shogi-coach/board";
+import { CASTLES, detectCastle } from "./shogi-coach/castles";
+import { detectStrategy } from "./shogi-coach/openings";
+import { sendSystemDm } from "./dm";
+import { userIdToEmail } from "./user";
 import {
   AI_SYSTEM_PROMPT,
+  BEAGLE_NAME,
   LatestOnly,
   aiUserPrompt,
   bestLabel,
@@ -229,6 +236,137 @@ async function runCoach(gameId: number, ply: number): Promise<void> {
   );
 }
 
+// MARK: ☗ 感想戦（終局後、人ごとに 1 回だけビーグルから DM）。コーチの列の後ろに並べる（ビーグル戦の最後の判定・段階の更新のあと）。
+
+/** 感想戦を作る最小の手数（短すぎる対局は送らない）。 */
+export const REVIEW_MIN_PLY = 16;
+/** 人どうしの対局で読む局面の上限（それより長い対局は最初の分だけ）。 */
+const REVIEW_MAX_POSITIONS = 200;
+
+function queueReview(gameId: number): void {
+  const next = (coachChains.get(gameId) ?? Promise.resolve())
+    .then(() => runReview(gameId))
+    .catch(logErr("review"))
+    .finally(() => {
+      if (coachChains.get(gameId) === next) coachChains.delete(gameId);
+    });
+  coachChains.set(gameId, next);
+}
+
+const usiTo = (usi: string): number | null => {
+  const m = /([1-9])([a-i])\+?$/.exec(usi);
+  return m ? Number(m[1]) * 10 + ("abcdefghi".indexOf(m[2]) + 1) : null;
+};
+
+async function runReview(gameId: number): Promise<void> {
+  const r = await loadGame(gameId);
+  if (!r || r.status !== "ended" || r.end_reason === "aborted" || r.ply < REVIEW_MIN_PLY || !r.black_uid || !r.white_uid) return;
+  const bSide = beagleSide(r);
+  const humans = (["black", "white"] as Side[]).filter((s) => s !== bSide);
+  const mv = (await pool.query(`SELECT ply, usi, label, sfen_after FROM shogi_moves WHERE game_id = $1 ORDER BY ply`, [gameId])).rows as {
+    ply: number;
+    usi: string;
+    label: string;
+    sfen_after: string;
+  }[];
+  const sfenAt = (k: number) => (k === 0 ? INITIAL_SFEN : mv[k - 1]?.sfen_after);
+
+  // 人どうし: 全部の局面を評価する（先手から見た評価と、その局面の最善手）。ビーグル戦は対局中のコーチの記録を使う。
+  const evals = new Map<number, { cp: number | null; best: string | null }>();
+  if (!bSide) {
+    const n = Math.min(mv.length, REVIEW_MAX_POSITIONS);
+    for (let k = 0; k <= n; k++) {
+      const sfen = sfenAt(k);
+      if (!sfen) break;
+      await waitBeagle(NEVER);
+      const res = await beagleEvaluate(sfen, EVAL_TIME_MS);
+      const stm: Side = sideToMove(k);
+      evals.set(k, { cp: res ? evalForBlack(res.score, stm, MATE_BOUND) : null, best: res?.usi ?? null });
+    }
+  }
+  const names = await namesOf(r);
+  const stored = new Map<string, { loss: number | null; kind: string | null; text: string | null; best_usi: string | null; best_label: string | null }>();
+  if (bSide) {
+    const q = await pool.query(`SELECT ply, uid, loss, kind, text, best_usi, best_label FROM shogi_coach_moves WHERE game_id = $1`, [gameId]);
+    for (const row of q.rows) stored.set(`${row.uid}:${row.ply}`, row);
+  }
+
+  for (const side of humans) {
+    const uid = side === "black" ? r.black_uid : r.white_uid;
+    const mark = await pool.query(`INSERT INTO shogi_coach_reviews (game_id, uid) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING game_id`, [gameId, uid]);
+    if (mark.rowCount === 0) continue;
+    const view = (v: number | null | undefined) => (v == null ? null : side === "black" ? v : -v);
+    const moves: ReviewMove[] = [];
+    let strategy: string | null = null;
+    let castleRank = Infinity;
+    for (const m of mv) {
+      const mover: Side = sideToMove(m.ply - 1);
+      const b = parseSfen(m.sfen_after);
+      if (mover !== side) continue;
+      if (b) {
+        const c = detectCastle(b, side);
+        if (c) castleRank = Math.min(castleRank, CASTLES.indexOf(c));
+        if (m.ply <= 30) {
+          const st = detectStrategy(b, side);
+          if (st && (st.id !== "ibisha" || !strategy)) strategy = st.name;
+        }
+      }
+      if (bSide) {
+        const s0 = stored.get(`${uid}:${m.ply}`);
+        if (!s0) continue;
+        moves.push({
+          ply: m.ply, label: m.label, loss: s0.loss == null ? null : Math.min(3000, Number(s0.loss)), bestLabel: s0.best_label,
+          best: !!s0.best_usi && s0.best_usi === m.usi, opponentLossBefore: null,
+          hung: s0.kind === "blunder" && !!s0.text?.includes("タダ"), missedMate: s0.kind === "missed_mate",
+        });
+        continue;
+      }
+      const before = evals.get(m.ply - 1);
+      const after = evals.get(m.ply);
+      if (!before || !after) continue;
+      const vb = view(before.cp);
+      const va = view(after.cp);
+      const loss = vb != null && va != null ? Math.min(3000, Math.max(0, vb - va)) : null;
+      // 直前の相手の手の損（相手の側から）
+      const pb = evals.get(m.ply - 2);
+      const oppLoss = pb && before && pb.cp != null && before.cp != null ? Math.max(0, (side === "black" ? before.cp - pb.cp : pb.cp - before.cp)) : null;
+      // 指したあと、相手の最善手がこちらの歩以外の駒を取る → タダで取られる形
+      const to = after.best ? usiTo(after.best) : null;
+      const victim = to != null && b ? b.at.get(to) : undefined;
+      const prevMove = mv[m.ply - 2];
+      moves.push({
+        ply: m.ply, label: m.label, loss,
+        bestLabel: before.best ? bestLabel(sfenAt(m.ply - 1) as string, before.best, prevMove?.usi ?? null) : null,
+        best: before.best === m.usi,
+        opponentLossBefore: oppLoss,
+        hung: !!victim && victim.side === side && victim.code !== "P" && (loss ?? 0) >= 300,
+        missedMate: (vb ?? 0) >= 9000 && (va ?? 0) < 9000,
+      });
+      await pool.query(
+        `INSERT INTO shogi_coach_moves (game_id, ply, uid, loss, best_usi, best_label) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (game_id, ply) DO NOTHING`,
+        [gameId, m.ply, uid, loss, before.best, moves.at(-1)?.bestLabel ?? null]
+      );
+    }
+    const lv = bSide ? (await pool.query(`SELECT level_before, level_after FROM shogi_coach_games WHERE game_id = $1`, [gameId])).rows[0] : null;
+    const text = buildReview({
+      side,
+      opponentName: bSide ? BEAGLE_NAME : side === "black" ? names.white : names.black,
+      result: r.result,
+      endReason: r.end_reason ?? "",
+      plies: r.ply,
+      moves,
+      strategy,
+      castle: Number.isFinite(castleRank) ? CASTLES[castleRank].name : null,
+      level: lv ? { before: Number(lv.level_before), after: Number(lv.level_after) } : null,
+    });
+    if (!text) continue;
+    const email = await userIdToEmail(uid);
+    if (!email) continue;
+    const dmId = await sendSystemDm(email, text);
+    await pool.query(`UPDATE shogi_coach_reviews SET dm_id = $3 WHERE game_id = $1 AND uid = $2`, [gameId, uid, dmId]);
+  }
+}
+
 /** 指し手でない終わり方（投了・時間切れ・放置）。中断は実況を取り消す。 */
 export function queueEndCommentary(r: Pick<GameRow, "id" | "ply" | "end_reason">): void {
   if (!commentaryOn()) return;
@@ -416,6 +554,7 @@ async function runMove(job: Job, signal: AbortSignal): Promise<void> {
     }
   }
   if (hl && !endedHere) await maybeChat(r, row, names).catch(logErr("chat"));
+  if (endedHere) queueReview(job.gameId);
 }
 
 async function runEnd(job: Job, signal: AbortSignal): Promise<void> {
@@ -443,6 +582,25 @@ async function runEnd(job: Job, signal: AbortSignal): Promise<void> {
     highlight: prev?.highlight ?? null,
   });
   publish(row);
+  queueReview(job.gameId);
+}
+
+/** コーチの一言（ヒントなど）を今の手の帯に出す。帯の評価・予想手は今の行のまま。 */
+export async function publishCoachText(gameId: number, ply: number, text: string, moveLabel: string): Promise<void> {
+  const row = await commentaryAt(gameId, ply);
+  publish(
+    await saveCommentary({
+      game_id: gameId,
+      ply,
+      move_label: row?.move_label ?? moveLabel,
+      eval_cp: row?.eval_cp ?? null,
+      best_usi: row?.best_usi ?? null,
+      best_label: row?.best_label ?? null,
+      highlight: row?.highlight ?? null,
+      text,
+      source: "coach",
+    })
+  );
 }
 
 function publish(row: CommentaryRow): void {

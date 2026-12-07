@@ -97,6 +97,10 @@ export async function handleShogi(
         const r = await playMove(actor, id, { usi: b.usi, expected_ply: b.expected_ply, client_move_id: b.client_move_id });
         return { status: 200, body: { apiVersion: AGENT_API_VERSION, game: r.game, duplicate: r.duplicate } };
       }
+      case "hint": {
+        const { coachHint } = await import("./shogi-coach/hint-run");
+        return { status: 200, body: { apiVersion: AGENT_API_VERSION, hint: await coachHint(actor, id) } };
+      }
       case "watch":
         return { status: 200, body: { apiVersion: AGENT_API_VERSION, ...(await watchGame(actor, id)) } };
       default:

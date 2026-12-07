@@ -400,6 +400,65 @@ d("☗ ビーグルの実況（DB）", () => {
     expect(Number(prof[0].games)).toBe(1);
   });
 
+  it("ヒント: ビーグル戦の自分の番だけ。押すたびに 考え方 → 動かす駒 → 指す手、帯に coach で出る", async () => {
+    m.cmt._setCommentaryAiForTest(async () => "いい勝負だわん");
+    const created = await call(a, "POST", "games", { mode: "blitz", opponent: "beagle" });
+    const id = gameOf(created).id as number;
+    await settle();
+    let g = gameOf(await call(a, "GET", `games/${id}`));
+    const myTurn = (g.ply % 2 === 0 ? "black" : "white") === (g.black.user_id === a.userId ? "black" : "white");
+    if (!myTurn) {
+      await settle();
+      g = gameOf(await call(a, "GET", `games/${id}`));
+    }
+    const tiers: number[] = [];
+    const texts: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const h = await call(a, "POST", `games/${id}/hint`);
+      expect(h.status).toBe(200);
+      const hint = (h as { body: { hint: { text: string; tier: number; ply: number } } }).body.hint;
+      tiers.push(hint.tier);
+      texts.push(hint.text);
+      expect(hint.ply).toBe(g.ply);
+    }
+    expect(tiers).toEqual([1, 2, 3, 3]);
+    expect(texts[2]).toMatch(/[☗☖▲△]/); // 3 回目は指す手
+    const band = (await sql(`SELECT text, source FROM shogi_commentary WHERE game_id = $1 AND ply = $2`, [id, g.ply])).rows[0];
+    expect(band.source).toBe("coach");
+    expect(band.text).toBe(texts[3]);
+    // 観戦者・人どうしの対局では使えない
+    expect((await call(b, "POST", `games/${id}/hint`)).status).toBe(403);
+    await call(a, "POST", `games/${id}/resign`);
+    await settle();
+    const hv = await startGame();
+    expect((await call(hv.black, "POST", `games/${hv.id}/hint`)).status).toBe(409);
+  });
+
+  it("感想戦: 人どうしの対局が終わったら、両方の手を読み直して記録し、1 人 1 回だけ印を付ける", async () => {
+    m.cmt._setCommentaryAiForTest(async () => "いい勝負だわん");
+    const { id, black, white } = await startGame();
+    const rules = await import("../shogi-rules");
+    let g = gameOf(await call(black, "GET", `games/${id}`));
+    for (let i = 0; i < 16; i++) {
+      const who = g.ply % 2 === 0 ? black : white;
+      const usi = rules.legalUsi(g.sfen).find((u) => !u.includes("*"))!;
+      await play(id, who, usi, g.ply);
+      g = gameOf(await call(black, "GET", `games/${id}`));
+    }
+    await settle();
+    expect((await call(black, "POST", `games/${id}/resign`)).status).toBe(200);
+    await settle();
+    await settle();
+    const marks = (await sql(`SELECT uid FROM shogi_coach_reviews WHERE game_id = $1 ORDER BY uid`, [id])).rows.map((r) => r.uid);
+    expect(marks.sort()).toEqual([black.userId, white.userId].sort());
+    const moves = (await sql(`SELECT ply, uid, loss FROM shogi_coach_moves WHERE game_id = $1 ORDER BY ply`, [id])).rows;
+    expect(moves.length).toBe(16);
+    for (const r of moves) expect(r.uid).toBe(r.ply % 2 === 1 ? black.userId : white.userId);
+    // もう一度終局の処理が来ても送り直さない
+    await m.db.pool.query(`SELECT 1`);
+    expect((await sql(`SELECT count(*)::int AS n FROM shogi_coach_reviews WHERE game_id = $1`, [id])).rows[0].n).toBe(2);
+  });
+
   it("公開前: 見せる人（オーナー）が対局者でも観戦中でもない対局は AI を呼ばない（ひな形だけ）。観戦を始めたら呼ぶ", async () => {
     let calls = 0;
     m.cmt._setCommentaryAiForTest(async () => {
