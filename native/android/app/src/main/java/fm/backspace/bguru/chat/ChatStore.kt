@@ -364,6 +364,7 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
         dm.close()
         room.close()
         offkai.close()
+        watch.close() // 📺 のプレイヤー（WebView）も片づける — ログアウトのあとも残っていた
         reader.stop()
         voice.close()
         netaTab.destroy()
@@ -711,7 +712,8 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
 
     private var pendingHandoff: Pair<VoiceHandoff.Target, Boolean>? = null
     /** Asks for RECORD_AUDIO (the activity's launcher) and calls back with the answer. */
-    private var handoffAskMic: ((Boolean) -> Unit) -> Unit = { it(false) }
+    private val NO_ASK: ((Boolean) -> Unit) -> Unit = { it(false) }
+    private var handoffAskMic: ((Boolean) -> Unit) -> Unit = NO_ASK
     private var handoffJob: Job? = null
 
     /**
@@ -725,6 +727,14 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
         if (capabilities == null) { pendingHandoff = target to mic; return }
         handoffJob?.cancel()
         handoffJob = scope.launch {
+            // askMic は Activity の launcher を握る。ChatStore はアプリと同じ寿命なので、
+            // 引き継ぎが終わったら手放す（画面の作り直しのあとも古い Activity を抱えないように）。
+            try { runHandoff(target, mic) } finally { if (pendingHandoff == null) handoffAskMic = NO_ASK }
+        }
+    }
+
+    private suspend fun runHandoff(target: VoiceHandoff.Target, mic: Boolean) {
+        run {
             when (target) {
                 VoiceHandoff.Target.OFFKAI -> handoffOffkai()
                 // With the club room on, the voice room is the room's voice (the plain bar is not shown).
