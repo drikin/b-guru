@@ -167,6 +167,9 @@ class ShogiLogicTest {
         assertFalse(m.containsKey("hide_band"))
         val hidden = ShogiLogic.stateMessage(ShogiLogic.INITIAL_SFEN, "black", true, null, null, false, true, false, "light", null, null, hideBand = true)
         assertEquals("true", hidden["hide_band"].toString())
+        assertEquals("false", m["can_hint"].toString())
+        assertEquals("true", ShogiLogic.stateMessage(ShogiLogic.INITIAL_SFEN, "black", true, null, null, false, true, false, "light", null, null, canHint = true)["can_hint"].toString())
+        assertEquals(ShogiLogic.BoardOut.Hint, ShogiLogic.parseBoard("""{"type":"hint","v":1}"""))
         // max_height: the board fits itself into the panel (a number of CSS px).
         assertEquals("300", ShogiLogic.withMaxHeight(m, 300)["max_height"].toString())
         assertFalse(ShogiLogic.withMaxHeight(m, null).containsKey("max_height"))

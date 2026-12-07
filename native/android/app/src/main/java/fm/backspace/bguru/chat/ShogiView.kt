@@ -437,6 +437,7 @@ private fun GameView(store: ChatStore, g: ShogiGame, visible: Boolean, onScreen:
         sfen = g.sfen, myColor = my, canMove = canMove, lastMove = g.lastMove, orientation = orientation,
         confirmMove = shogi.confirmMove, moveHints = shogi.moveHints, compact = compact, theme = theme,
         topLabel = null, bottomLabel = null, hideBand = true,
+        canHint = canMove && ShogiLogic.beagleSide(g).let { it != null && it != my },
     )
     // The board's size comes from the width; if that is taller than [boardMax] it shrinks itself
     // into max_height (the page's body has 6 px of padding above and below). The WebView is as tall
@@ -458,6 +459,7 @@ private fun GameView(store: ChatStore, g: ShogiGame, visible: Boolean, onScreen:
             // ビーグルの実況: the band under the board (inside max_height: the chat keeps its room).
             commentary = shogi.commentaryFor(g.id),
             onMove = { usi, label -> if (canMove) shogi.move(g.id, usi, label, g.ply) },
+            onHint = { if (canMove) shogi.hint(g.id) },
             onFlip = { flip = it },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -594,9 +596,11 @@ private fun ShogiBoardWeb(
     commentary: ShogiCommentary?,
     onMove: (String, String) -> Unit,
     onFlip: (String) -> Unit,
+    onHint: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val moveNow by rememberUpdatedState(onMove)
+    val hintNow by rememberUpdatedState(onHint)
     val flipNow by rememberUpdatedState(onFlip)
     val stateNow by rememberUpdatedState(ShogiLogic.withMaxHeight(state, maxHeight))
     val labelsNow by rememberUpdatedState(topLabel to bottomLabel)
@@ -619,6 +623,7 @@ private fun ShogiBoardWeb(
             is ShogiLogic.BoardOut.Flip -> flipNow(m.orientation)
             is ShogiLogic.BoardOut.Size -> host.heightCss = m.height
             ShogiLogic.BoardOut.Close -> Unit
+            ShogiLogic.BoardOut.Hint -> hintNow()
             is ShogiLogic.BoardOut.Error -> android.util.Log.w("BguruShogi", "board: ${m.message}")
         }
     }

@@ -581,6 +581,18 @@ final class ShogiStore {
         moveRevision += 1
     }
 
+    /// ☗ コーチの 💡 ヒント (POST games/{id}/hint, ビーグル戦の自分の番). The answer comes back as the
+    /// commentary band (source coach) over the stream; only a failure is shown here.
+    func hint() async {
+        guard let g = selected, canMove(in: g) else { return }
+        #if DEBUG
+        if offline { demoCommentary(g.id, ply: g.ply, label: g.lastMove?.label ?? "", text: "まだ玉が薄いわん。攻める前に、金銀で玉を囲うのが先だわん", eval: nil, source: "coach"); return }
+        #endif
+        let r = await api.shogiPost(path: path, "games/\(g.id)/hint", json: [:])
+        if r.status == 0 { notice = "通信できませんでした。もう一度押してください" }
+        else if r.status >= 400 { notice = r.error ?? "ヒントを出せませんでした" }
+    }
+
     /// 観戦中の合図 (every 30 s while watching; the number of watchers).
     func watch(_ id: Int) async {
         guard !offline else { return }

@@ -38,6 +38,8 @@ final class ShogiBoardController: NSObject, WKNavigationDelegate {
     var onMove: ((String, String) -> Void)?
     var onFlip: ((ShogiSide) -> Void)?
     var onHeight: ((CGFloat) -> Void)?
+    /// 💡 ヒント (the board shows it when the state's `can_hint` is true).
+    var onHint: (() -> Void)?
 
     init(url: URL) {
         pageURL = url
@@ -146,6 +148,8 @@ final class ShogiBoardController: NSObject, WKNavigationDelegate {
             default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
             }
             #endif
+        case "hint":
+            onHint?()
         case "flip":
             if let o = (m["orientation"] as? String).flatMap(ShogiSide.init(rawValue:)) { onFlip?(o) }
         case "size":
@@ -205,6 +209,7 @@ struct ShogiBoardWebView: UIViewRepresentable {
     let commentary: String
     let onMove: (String, String) -> Void
     let onFlip: (ShogiSide) -> Void
+    var onHint: () -> Void = {}
     @Binding var height: CGFloat
 
     func makeCoordinator() -> ShogiBoardController { ShogiBoardController(url: url) }
@@ -217,6 +222,7 @@ struct ShogiBoardWebView: UIViewRepresentable {
         let c = context.coordinator
         c.onMove = onMove
         c.onFlip = onFlip
+        c.onHint = onHint
         let height = $height
         c.onHeight = { h in if abs(height.wrappedValue - h) > 0.5 { height.wrappedValue = h } }
         c.update(state: state, key: stateKey, revision: revision, labels: labels, commentary: commentary)
@@ -300,6 +306,7 @@ struct ShogiBoardWebView: NSViewRepresentable {
     let commentary: String
     let onMove: (String, String) -> Void
     let onFlip: (ShogiSide) -> Void
+    var onHint: () -> Void = {}
     @Binding var height: CGFloat
 
     func makeCoordinator() -> ShogiBoardController { ShogiBoardController(url: url) }
@@ -310,6 +317,7 @@ struct ShogiBoardWebView: NSViewRepresentable {
         let c = context.coordinator
         c.onMove = onMove
         c.onFlip = onFlip
+        c.onHint = onHint
         let height = $height
         c.onHeight = { h in if abs(height.wrappedValue - h) > 0.5 { height.wrappedValue = h } }
         c.update(state: state, key: stateKey, revision: revision, labels: labels, commentary: commentary)

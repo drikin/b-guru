@@ -227,6 +227,8 @@ object ShogiLogic {
         data class Flip(val orientation: String) : BoardOut
         data class Size(val height: Int) : BoardOut
         data object Close : BoardOut
+        /** 💡 ヒント (shown by the board when the state's `can_hint` is true). */
+        data object Hint : BoardOut
         data class Error(val message: String) : BoardOut
     }
 
@@ -249,6 +251,7 @@ object ShogiLogic {
             "flip" -> str("orientation")?.takeIf { it == "black" || it == "white" }?.let { BoardOut.Flip(it) }
             "size" -> (o["height"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it > 0 && it < 5000 }?.let { BoardOut.Size(kotlin.math.ceil(it).toInt()) }
             "close" -> BoardOut.Close
+            "hint" -> BoardOut.Hint
             "error" -> BoardOut.Error(str("message")?.take(200) ?: "")
             else -> null
         }
@@ -268,11 +271,14 @@ object ShogiLogic {
         topLabel: String?,
         bottomLabel: String?,
         hideBand: Boolean = false,
+        canHint: Boolean = false,
     ): JsonObject = buildJsonObject {
         put("type", "state")
         put("sfen", sfen)
         if (myColor != null) put("my_color", myColor) else put("my_color", null as String?)
         put("can_move", canMove)
+        // ☗ コーチの 💡 ヒント: ビーグル戦の自分の番（答えは実況の帯に届く）。
+        put("can_hint", canHint)
         if (lastMove != null) putJsonObject("last_move") { put("usi", lastMove.usi); put("label", lastMove.label) }
         else put("last_move", null as String?)
         if (orientation != null) put("orientation", orientation)

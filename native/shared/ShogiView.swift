@@ -296,6 +296,7 @@ struct ShogiGameView: View {
                 commentary: commentaryJSON,
                 onMove: { usi, label in Task { await shogi.play(usi: usi, label: label) } },
                 onFlip: { o in shogi.setOrientation(o, for: g.id) },
+                onHint: { Task { await shogi.hint() } },
                 height: $boardHeight
             )
         }
@@ -335,6 +336,8 @@ struct ShogiGameView: View {
             "sfen": g.sfen,
             "my_color": my?.rawValue ?? NSNull(),
             "can_move": shogi.canMove(in: g),
+            // ☗ コーチの 💡 ヒント: ビーグル戦の自分の番（盤が出すボタン。答えは実況の帯に届く）。
+            "can_hint": shogi.canMove(in: g) && g.beagleSide != nil && my != g.beagleSide,
             "last_move": g.lastMove.map { ["usi": $0.usi, "label": $0.label] as [String: Any] } ?? NSNull(),
             "orientation": shogi.orientation(for: g).rawValue,
             "settings": ["confirm_move": shogi.confirmMove, "move_hints": shogi.moveHints],

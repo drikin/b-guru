@@ -246,6 +246,22 @@ class ShogiStore(private val api: ApiClient, context: Context) {
     fun cancel(id: Long) = if (demo) demoEnd(id, if (games.firstOrNull { it.id == id }?.isActive == true) "ended" else "closed", if (games.firstOrNull { it.id == id }?.isActive == true) "aborted" else "cancelled") else act({ api.shogiAction(id, "cancel", basePath) })
     fun resign(id: Long) = if (demo) demoResign(id) else act({ api.shogiAction(id, "resign", basePath) })
 
+    /** ☗ コーチの 💡 ヒント (POST games/{id}/hint, ビーグル戦の自分の番). The answer comes back as the
+     *  commentary band (source coach) over the stream; only a failure is shown here. */
+    fun hint(id: Long) {
+        val g = games.firstOrNull { it.id == id } ?: return
+        if (demo) {
+            commentaries = ShogiLogic.mergeCommentary(commentaries, ShogiCommentary(g.id, g.ply, g.lastMove?.label ?: "",
+                "まだ玉が薄いわん。攻める前に、金銀で玉を囲うのが先だわん", evalCp = null, source = "coach", at = Instant.now().toString()))
+            return
+        }
+        scope.launch {
+            val r = try { api.shogiAction(id, "hint", basePath) } catch (e: CancellationException) { throw e } catch (e: ApiError.Unauthorized) { notice = "ログインし直してください"; return@launch } catch (_: Exception) { null }
+            if (r == null) notice = "通信できませんでした。もう一度押してください"
+            else if (r.first >= 400) notice = r.second?.error ?: "ヒントを出せませんでした"
+        }
+    }
+
     /** The board sent a move. Expected ply = the ply the board was showing. Sent once more with
      *  the same client_move_id if the reply is lost (the server never plays it twice). */
     fun move(id: Long, usi: String, label: String, expectedPly: Int) {
