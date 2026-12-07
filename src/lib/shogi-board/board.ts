@@ -52,6 +52,9 @@ export function evalWords(evalCp: number | null | undefined, mate?: Side | null)
 }
 export type Haptic = "select" | "move" | "error";
 
+/** ヒントが使えるのに実況がまだないとき（1 手目など）の帯。 */
+const HINT_PLACEHOLDER: BoardCommentary = { text: "困ったら 💡 を押すと、ビーグル先生がヒントをくれるわん", evalCp: null, coach: true };
+
 export type BoardState = {
   sfen: string;
   /** 自分の色（観戦は null）。 */
@@ -78,9 +81,13 @@ export type BoardState = {
   hideBand?: boolean;
   /** 盤の下のビーグルの実況の帯（null・なしなら出さない＝高さも取らない）。hide_band とは別（上の帯を隠しても出る）。 */
   commentary?: BoardCommentary | null;
+  /** 💡 ヒントのボタンを帯に出す（ビーグル戦の自分の番。押すと onHint）。実況がまだなくても帯を出す。 */
+  canHint?: boolean;
 };
 
 export type BoardCallbacks = {
+  /** 💡 ヒントが押された（アプリがサーバに頼み、答えは実況の帯に coach で届く）。 */
+  onHint?: () => void;
   onMove?: (usi: string, label: string) => void;
   onHaptic?: (kind: Haptic) => void;
   onFlip?: (orientation: Side) => void;
@@ -222,6 +229,10 @@ export const BOARD_CSS = `
 .sb-cmt-text{margin:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:12px;line-height:15px;height:30px;font-weight:600;color:var(--sb-text);word-break:break-all;line-break:strict}
 .sb-cmt-text.sb-none{color:var(--sb-dim);font-weight:500}
 .sb-cmt-dog{margin-right:4px}
+.sb-cmt-row{display:flex;align-items:center;gap:6px}
+.sb-cmt-row .sb-cmt-text{flex:1;min-width:0}
+.sb-hint{flex:none;font:inherit;font-size:12px;font-weight:700;border:1px solid var(--sb-btn-edge);background:var(--sb-btn);color:var(--sb-btn-text);border-radius:999px;padding:3px 9px;cursor:pointer;line-height:1.3}
+.sb-hint:disabled{opacity:.45;cursor:default}
 .sb-cmt.sb-coach{box-shadow:inset 0 0 0 1.5px var(--sb-accent)}
 .sb-cmt.sb-coach .sb-cmt-text{color:var(--sb-text)}
 .sb-root[data-compact="1"] .sb-cmt-text{font-size:11.5px;line-height:14px;height:28px}
@@ -622,7 +633,8 @@ export class ShogiBoardView {
     main.appendChild(bottomHand);
     root.appendChild(main);
     if (bottomWho && !this.rows) root.appendChild(bottomWho);
-    if (st.commentary) root.appendChild(this.renderCommentary(doc, st.commentary));
+    const cm = st.commentary ?? (st.canHint ? HINT_PLACEHOLDER : null);
+    if (cm) root.appendChild(this.renderCommentary(doc, cm));
 
     if (this.pending) {
       const bar = doc.createElement("div");
@@ -660,7 +672,16 @@ export class ShogiBoardView {
     bar.appendChild(doc.createElement("i"));
     const p = doc.createElement("p");
     p.className = "sb-cmt-text";
-    box.append(bar, p);
+    const hint = doc.createElement("button");
+    hint.type = "button";
+    hint.className = "sb-hint";
+    hint.dataset.act = "hint";
+    hint.textContent = "💡ヒント";
+    hint.setAttribute("aria-label", "ヒント（押すたびに詳しく）");
+    const row = doc.createElement("div");
+    row.className = "sb-cmt-row";
+    row.append(p, hint);
+    box.append(bar, row);
     this.fillCommentary(box, c);
     return box;
   }
@@ -688,11 +709,20 @@ export class ShogiBoardView {
     const head = c.ply ? `${c.ply} 手目${c.moveLabel ? ` ${c.moveLabel}` : ""}: ` : "";
     box.setAttribute("aria-label", `${c.coach ? "ビーグル先生のアドバイス" : "ビーグルの実況"} ${head}${text || "なし"}`);
     p.setAttribute("title", `${head}${text}`);
+    const hint = box.querySelector(".sb-hint") as HTMLButtonElement | null;
+    if (hint) {
+      const show = !!this.state.canHint && !!this.state.canMove;
+      hint.hidden = !show;
+      hint.disabled = Date.now() < this.hintCoolUntil;
+    }
   }
 
+  private hintCoolUntil = 0;
+
   /** 実況の帯だけを変える（描き直さないので選択・ドラッグ・送信中の局面は残る）。帯の有無が変わるときは描き直す。 */
-  setCommentary(c: BoardCommentary | null | undefined): void {
-    this.state = { ...this.state, commentary: c ?? null };
+  setCommentary(c0: BoardCommentary | null | undefined): void {
+    this.state = { ...this.state, commentary: c0 ?? null };
+    const c = c0 ?? (this.state.canHint ? HINT_PLACEHOLDER : null);
     const box = this.el.querySelector(".sb-cmt");
     if (!!box !== !!c) {
       if (!this.drag) this.render();
@@ -765,6 +795,17 @@ export class ShogiBoardView {
     const act = btn.dataset.act;
     if (act === "flip") this.flip();
     else if (act === "close") this.cb.onClose?.();
+    else if (act === "hint") {
+      // 押しすぎない（答えが帯に届くまで 2.5 秒）。
+      if (Date.now() < this.hintCoolUntil) return;
+      this.hintCoolUntil = Date.now() + 2500;
+      (btn as HTMLButtonElement).disabled = true;
+      setTimeout(() => {
+        const b = this.el.querySelector(".sb-hint") as HTMLButtonElement | null;
+        if (b) b.disabled = false;
+      }, 2600);
+      this.cb.onHint?.();
+    }
     else if (act === "promote" && this.promo) this.commit(`${this.promo.from}${this.promo.to}+`);
     else if (act === "nopromote" && this.promo) this.commit(`${this.promo.from}${this.promo.to}`);
     else if (act === "confirm" && this.pending) this.send(this.pending.usi, this.pending.label);

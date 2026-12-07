@@ -25,6 +25,7 @@ import {
   myColorIn,
   openShogiGame,
   playShogiMove,
+  requestShogiHint,
   resignShogiGame,
   selectGame,
   setShogiOpen,
@@ -465,6 +466,8 @@ function GameView({ s }: { s: ShogiSnapshot }) {
         bottomLabel={label(orientation)}
         onFlip={(o) => setFlip(o)}
         onMove={(usi) => void playShogiMove(g.id, usi, g.ply)}
+        canHint={canMove && !!g.beagle && my !== g.beagle}
+        onHint={() => void requestShogiHint(g.id)}
       />
       </div>
       {(ended || (d && moves.length > 0 && !my)) && (

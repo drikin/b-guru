@@ -323,6 +323,16 @@ function newClientMoveId(): string {
 }
 
 /** 指す。手数が合わない（409）ときは最新の状態に戻す（配信と同じ扱い）。 */
+/** ☗ コーチの 💡 ヒント（ビーグル戦の自分の番）。答えは実況の帯に coach で届く（配信）。失敗だけ知らせる。 */
+export async function requestShogiHint(id: number): Promise<void> {
+  try {
+    const r = await api(`games/${id}/hint`, { method: "POST" });
+    if (r.status !== 200) set({ notice: (r.body as { error?: string } | null)?.error ?? "ヒントを出せませんでした" });
+  } catch {
+    set({ notice: "通信できませんでした。もう一度押してください" });
+  }
+}
+
 export async function playShogiMove(id: number, usi: string, expectedPly: number): Promise<void> {
   const clientMoveId = newClientMoveId();
   const send = () =>

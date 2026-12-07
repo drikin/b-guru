@@ -8,6 +8,7 @@ export default function ShogiBoard(
   props: BoardState & {
     onMove?: (usi: string, label: string) => void;
     onFlip?: (o: Side) => void;
+    onHint?: () => void;
   }
 ) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -22,6 +23,7 @@ export default function ShogiBoard(
     const v = new ShogiBoardView(ref.current, cbs.current, {
       onMove: (usi, label) => cbs.current.onMove?.(usi, label),
       onFlip: (o) => cbs.current.onFlip?.(o),
+      onHint: () => cbs.current.onHint?.(),
       onHaptic: (k: Haptic) => {
         // 振動できる端末（Android の Chrome）だけ。iPhone の Safari は何もしない。
         try {
@@ -52,6 +54,7 @@ export default function ShogiBoard(
     topLabel,
     bottomLabel,
     showClose,
+    canHint,
   } = props;
   useEffect(() => {
     view.current?.setState({
@@ -68,11 +71,12 @@ export default function ShogiBoard(
       topLabel: cbs.current.topLabel,
       bottomLabel: cbs.current.bottomLabel,
       showClose,
+      canHint,
       commentary: cbs.current.commentary,
     });
     // settings はオブジェクト: 中身で比べる。名前・時計の文字は下の setLabels で（毎秒描き直さない）。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sfen, myColor, orientation, lastMove?.usi, lastMove?.label, canMove, legalMoves, settings?.confirmMove, settings?.moveHints, compact, maxHeight, theme, showClose]);
+  }, [sfen, myColor, orientation, lastMove?.usi, lastMove?.label, canMove, legalMoves, settings?.confirmMove, settings?.moveHints, compact, maxHeight, theme, showClose, canHint]);
 
   useEffect(() => {
     view.current?.setLabels(topLabel, bottomLabel);
@@ -84,7 +88,7 @@ export default function ShogiBoard(
     view.current?.setCommentary(cbs.current.commentary ?? null);
     // 中身で比べる（毎回新しいオブジェクトでも描き直さない）。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [!!c, c?.text, c?.evalCp, c?.mate, c?.ply, c?.moveLabel]);
+  }, [!!c, c?.text, c?.evalCp, c?.mate, c?.ply, c?.moveLabel, c?.coach]);
 
   return <div ref={ref} style={{ width: "100%" }} />;
 }

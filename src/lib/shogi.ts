@@ -245,6 +245,7 @@ export function toGameDto(r: GameRow, players: Map<string, PlayerInfo>, nowMs: n
     rematch_of: r.rematch_of,
     card_message_id: r.card_msg_id,
     result_post_id: r.result_post_id,
+    beagle: beagleSide(r),
   };
 }
 

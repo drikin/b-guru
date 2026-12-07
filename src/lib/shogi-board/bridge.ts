@@ -21,6 +21,7 @@ type Out =
   | { type: "flip"; v: number; orientation: Side }
   | { type: "size"; v: number; height: number }
   | { type: "close"; v: number }
+  | { type: "hint"; v: number }
   | { type: "error"; v: number; message: string };
 
 type W = Window & {
@@ -87,6 +88,7 @@ export function toBoardState(m: Record<string, unknown>, prev: BoardState): Boar
       moveHints: typeof settings.move_hints === "boolean" ? settings.move_hints : prev.settings?.moveHints,
     },
     compact: typeof m.compact === "boolean" ? m.compact : prev.compact,
+    canHint: typeof m.can_hint === "boolean" ? m.can_hint : prev.canHint,
     maxHeight: typeof m.max_height === "number" && m.max_height > 0 ? m.max_height : m.max_height === null ? undefined : prev.maxHeight,
     theme: "theme" in m ? theme(m.theme) : prev.theme,
     topLabel: "top_label" in m ? str(m.top_label) : prev.topLabel,
@@ -113,6 +115,7 @@ export function startBridge(el: HTMLElement): void {
     onHaptic: (kind) => post({ type: "haptic", v: BRIDGE_VERSION, kind }),
     onFlip: (orientation) => post({ type: "flip", v: BRIDGE_VERSION, orientation }),
     onClose: () => post({ type: "close", v: BRIDGE_VERSION }),
+    onHint: () => post({ type: "hint", v: BRIDGE_VERSION }),
     onResize: (height) => post({ type: "size", v: BRIDGE_VERSION, height }),
   });
 
@@ -159,7 +162,7 @@ export function startBridge(el: HTMLElement): void {
     }
   };
   // features: この盤が分かる追加の約束（bridge_version は 1 のまま。アプリ・e2e が有無で判断する）。
-  (window as W).shogiBoard = { receive, version: BRIDGE_VERSION, features: ["commentary"] };
+  (window as W).shogiBoard = { receive, version: BRIDGE_VERSION, features: ["commentary", "hint"] };
   window.addEventListener("message", (e: MessageEvent) => {
     // 自分が送ったもの（iframe の親への返事）は無視する。
     const d = e.data as { source?: string } | string;

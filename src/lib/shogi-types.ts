@@ -37,6 +37,8 @@ export type ShogiGameDto = {
   rematch_of: number | null;
   card_message_id: number | null;
   result_post_id: number | null;
+  /** ビーグル戦ならビーグルの色（☗ コーチの 💡 ヒントは、相手の側が自分の番に使える）。それ以外は null。 */
+  beagle?: Side | null;
 };
 
 export type ShogiMoveDto = { ply: number; usi: string; label: string; sfen: string; spent_ms: number; at: string };
