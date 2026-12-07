@@ -9,6 +9,7 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useS
 import { buildReadPayload, mergeReadState, normalizeReadIds, PG_INT_MAX } from "@/lib/read-state";
 import { sizedAvatarSrc } from "@/lib/avatar-size";
 import { earlyOrFetch } from "@/lib/early-fetch";
+import { fetchWithRetry } from "@/lib/fetch-retry";
 import { formatJSTPDT, chatTimeStr, jstDateLabel } from "@/lib/date-format";
 import {
   AppShell,
@@ -5209,6 +5210,8 @@ export default function Home() {
   // ---- Feed state ----
   const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
   const [feedLoading, setFeedLoading] = useState(true);
+  // The last feed load failed (network, 5xx): say so instead of "no posts yet" (2026-12-07 review).
+  const [feedError, setFeedError] = useState(false);
   const [feedLoadingMore, setFeedLoadingMore] = useState(false);
   const [feedHasMore, setFeedHasMore] = useState(true);
   // Active pins, shown in the right sidebar summary panel (FIFO order).
@@ -5436,7 +5439,9 @@ export default function Home() {
   const avatarSrc = auth?.avatar || undefined;
 
   const checkAuth = useCallback(() => {
-    earlyOrFetch("/api/auth/me")
+    // A network error or a 5xx (a deploy's few seconds of 502) is not "signed out": try again a few times before
+    // showing the guest page to a member (2026-12-07 review). `authenticated: false` (200) is the real answer.
+    fetchWithRetry(() => earlyOrFetch("/api/auth/me"), [500, 1500, 3000])
       .then((r) => r.json())
       .then((d) => {
         if (d.authenticated) {
@@ -5450,6 +5455,7 @@ export default function Home() {
           setChatOverlay(d.chatOverlay === true);
         }
       })
+      .catch((e) => console.warn("[auth] check failed:", (e as Error)?.message))
       .finally(() => setChecking(false));
   }, []);
 
@@ -6828,9 +6834,13 @@ export default function Home() {
     const bv = bmViewRef.current;
     const q = `?limit=${FEED_PAGE}${filter ? `&filter=${filter}` : ""}${c ? `&club=${encodeURIComponent(c)}` : ""}${fv ? "&fav=1" : ""}${bv ? "&bm=1" : ""}${s ? `&search=${encodeURIComponent(s)}` : ""}`;
     return earlyOrFetch(`/api/posts${q}`, { cache: "no-store" })
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error(`feed ${r.status}`); // a 401 / 500 is not "no posts"
+        return r.json();
+      })
       .then((d) => {
         if (seq !== feedSeqRef.current) return; // 新しい読み込みに追い越された
+        setFeedError(false);
         const posts = d.posts ?? [];
         setFeedPosts(posts);
         // ★ サーバーの既読を適用（tochi 2026-09-27 の未読共通化）。
@@ -6844,9 +6854,11 @@ export default function Home() {
         }
         setFeedHasMore(posts.length === FEED_PAGE);
       })
-      .catch(() => {
+      .catch((e) => {
         if (seq !== feedSeqRef.current) return;
-        setFeedPosts([]);
+        console.warn("[feed] load failed:", (e as Error)?.message);
+        // Keep what is on screen (a refresh that failed must not empty the timeline).
+        setFeedError(true);
         setFeedHasMore(false);
       })
       .finally(() => {
@@ -13225,6 +13237,13 @@ export default function Home() {
                       }}
                     >
                       タイムラインへ
+                    </Button>
+                  </Stack>
+                ) : feedError ? (
+                  <Stack gap="xs" align="flex-start">
+                    <Text c="dimmed">投稿を読み込めませんでした。通信の状態を確かめて、もう一度お試しください。</Text>
+                    <Button size="xs" variant="light" onClick={() => void pullRefresh()}>
+                      再読み込み
                     </Button>
                   </Stack>
                 ) : (
