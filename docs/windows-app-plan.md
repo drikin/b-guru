@@ -36,7 +36,7 @@ native/windows/
   400「本まで」は鍵の上限（10）→ `/settings/agent` へ案内。403 `membership_ended`。
 - 鍵は `Authorization: Bearer`。401 `unauthorized`/`token_expired`・ストリームの `revoked` でログアウト（取り消しは呼ばない）。
   自分でログアウト = `DELETE /api/agent/token/self`。
-- 起動時 `GET /api/agent/capabilities`（無いものは出さない）・`/api/agent/emojis`・`/api/agent/members`。
+- 起動時 `GET /api/agent/capabilities`（無いものは出さない）・`/api/agent/emojis`。会員は `@` の後に打った名前で `/api/agent/members?q=` に聞く（全員の一覧は返らない・2026-12-07）。
 - チャット: `GET /api/agent/chat?limit=100&include=reactions`（古い順、24 時間）、`POST /api/agent/chat {body, client_id, images?}` → 201、
   `PATCH /api/agent/chat/{id} {body}`（自分の・24 時間）、削除はアプリからはできない。
   画像: 長辺 1280・JPEG 0.8 で `POST /api/agent/chat/upload`（multipart、欄の名前 `images`、120 秒）→ `{urls}`。表示の `/api/media/*` は自分のホストにだけ鍵をつける。
