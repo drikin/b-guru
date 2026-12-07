@@ -18,7 +18,8 @@ import { INITIAL_SFEN, sideToMove, otherSide, type Side } from "./shogi-rules";
 import { MATE_BOUND } from "./shogi-engine";
 import { beagleEvaluate } from "./shogi-beagle-think";
 import { beagleThinkingAny } from "./shogi-beagle";
-import { isSelfGame, loadGame, playersOf, shogiPublic, watcherIds, type GameRow } from "./shogi";
+import { beagleSide, isSelfGame, loadGame, playersOf, shogiPublic, watcherIds, type GameRow } from "./shogi";
+import { coachGameEnded, coachMove } from "./shogi-coach/store";
 import {
   AI_SYSTEM_PROMPT,
   LatestOnly,
@@ -142,6 +143,90 @@ const defaultAi: CommentaryAi = async (messages, signal) => {
 export function queueMoveCommentary(gameId: number, ply: number): void {
   if (!commentaryOn() || ply < 1) return;
   runnerFor(gameId).submit({ gameId, ply, kind: "move" });
+  queueCoach(gameId, ply);
+}
+
+// MARK: ☗ コーチ（ビーグル戦の人の手）— 実況の「最新だけ」とは別に、対局ごとに 1 列で全部の手を判定する（打ち切らない）。
+
+const coachChains = new Map<number, Promise<void>>();
+
+function queueCoach(gameId: number, ply: number): void {
+  const next = (coachChains.get(gameId) ?? Promise.resolve())
+    .then(() => runCoach(gameId, ply))
+    .catch(logErr("coach"))
+    .finally(() => {
+      if (coachChains.get(gameId) === next) coachChains.delete(gameId);
+    });
+  coachChains.set(gameId, next);
+}
+
+const NEVER = new AbortController().signal;
+
+async function runCoach(gameId: number, ply: number): Promise<void> {
+  const r = await loadGame(gameId);
+  if (!r) return;
+  const bSide = beagleSide(r);
+  const mover: Side = sideToMove(ply - 1);
+  if (!bSide || mover === bSide) return;
+  const human = mover === "black" ? r.black_uid : r.white_uid;
+  if (!human) return;
+  const mv = await pool.query(
+    `SELECT ply, usi, label, sfen_after FROM shogi_moves WHERE game_id = $1 AND ply BETWEEN $2 - 1 AND $2 ORDER BY ply`,
+    [gameId, ply]
+  );
+  const cur = mv.rows.find((m) => m.ply === ply) as { usi: string; label: string; sfen_after: string } | undefined;
+  if (!cur) return;
+  const prev = mv.rows.find((m) => m.ply === ply - 1) as { usi: string; sfen_after: string } | undefined;
+  const sfenBefore = prev?.sfen_after ?? INITIAL_SFEN;
+  const toHuman = (v: number | null) => (v == null ? null : mover === "black" ? v : -v);
+
+  // ビーグルの手が最優先: 考えている間は待ってから、指す前と指したあとを評価する。
+  await waitBeagle(NEVER);
+  const before = await beagleEvaluate(sfenBefore, EVAL_TIME_MS);
+  await waitBeagle(NEVER);
+  const after = await beagleEvaluate(cur.sfen_after, EVAL_TIME_MS);
+  const mf = moveFacts(sfenBefore, cur.usi);
+  let evalAfter: number | null = after ? evalForBlack(after.score, otherSide(mover), MATE_BOUND) : null;
+  if (after && !after.usi && mf?.check) evalAfter = evalForBlack(Number.MAX_SAFE_INTEGER, mover, MATE_BOUND); // 詰ませた
+  const note = await coachMove({
+    gameId,
+    uid: human,
+    side: mover,
+    ply,
+    sfenBefore,
+    sfenAfter: cur.sfen_after,
+    moveLabel: cur.label,
+    evalBefore: ply === 1 ? 0 : before ? toHuman(evalForBlack(before.score, mover, MATE_BOUND)) : null,
+    evalAfter: toHuman(evalAfter),
+    bestUsi: before?.usi ?? null,
+    bestLabel: before?.usi ? bestLabel(sfenBefore, before.usi, prev?.usi ?? null) : null,
+    playedUsi: cur.usi,
+    replyUsi: after?.usi ?? null,
+  });
+
+  const now = await loadGame(gameId);
+  if (!now) return;
+  if (now.status === "ended") {
+    await coachGameEnded({ gameId, uid: human, side: mover, result: now.result });
+    return;
+  }
+  if (!note) return;
+  // 一言を今の帯に: ビーグルが返したあとならその手の帯を、まだならこの手の帯を書き換える。人がもう次を指していたら出さない（記録だけ）。
+  if (now.ply !== ply && now.ply !== ply + 1) return;
+  const row = await commentaryAt(gameId, now.ply);
+  publish(
+    await saveCommentary({
+      game_id: gameId,
+      ply: now.ply,
+      move_label: row?.move_label ?? cur.label,
+      eval_cp: row?.eval_cp ?? evalAfter,
+      best_usi: row?.best_usi ?? null,
+      best_label: row?.best_label ?? null,
+      highlight: row?.highlight ?? null,
+      text: note.text,
+      source: "coach",
+    })
+  );
 }
 
 /** 指し手でない終わり方（投了・時間切れ・放置）。中断は実況を取り消す。 */
@@ -297,6 +382,23 @@ async function runMove(job: Job, signal: AbortSignal): Promise<void> {
     highlight: hl,
   };
 
+  // ☗ コーチ（docs/shogi-coach-plan.md）: ビーグル戦では、人の直前の手へのコーチの一言があれば、ビーグルの手の帯をそれにする
+  //   （人の手は判定に時間がかかり、ビーグルがすぐ指し返すので、一言は返し手の帯に出す。runCoach と、どちらが後でも一言が勝つ）。
+  const bSide = beagleSide(r);
+  if (bSide && mover === bSide) {
+    if (endedHere) {
+      const humanSide: Side = otherSide(bSide);
+      const human = humanSide === "black" ? r.black_uid : r.white_uid;
+      await coachGameEnded({ gameId: job.gameId, uid: human, side: humanSide, result: r.result }).catch(logErr("coach-end"));
+    } else {
+      const c = await pool.query(`SELECT text FROM shogi_coach_moves WHERE game_id = $1 AND ply = $2 AND text IS NOT NULL`, [job.gameId, job.ply - 1]);
+      if (c.rows[0]?.text) {
+        publish(await saveCommentary({ ...base, text: c.rows[0].text as string, source: "coach" }));
+        return;
+      }
+    }
+  }
+
   // ひな形を先に（帯が毎手必ず更新される）。
   let row = await saveCommentary({ ...base, text: templateText(facts), source: "template" });
   publish(row);
@@ -304,7 +406,11 @@ async function runMove(job: Job, signal: AbortSignal): Promise<void> {
   // 終局の手（詰み・千日手）はひな形のまま（勝ち負けを言い違えない）。それ以外は AI → 検査 → 通ったら置き換え。
   if (!endedHere && !signal.aborted && (await aiAllowed(r))) {
     const ai = await aiText(facts, signal);
-    if (ai && !signal.aborted) {
+    // ビーグル戦: AI を待つ間にコーチの一言が帯に入っていたら、それを上書きしない。
+    const coached = bSide && mover === bSide
+      ? (await pool.query(`SELECT 1 FROM shogi_coach_moves WHERE game_id = $1 AND ply = $2 AND text IS NOT NULL`, [job.gameId, job.ply - 1])).rows.length > 0
+      : false;
+    if (ai && !signal.aborted && !coached) {
       row = await saveCommentary({ ...base, text: ai, source: "ai" });
       publish(row);
     }
@@ -318,6 +424,12 @@ async function runEnd(job: Job, signal: AbortSignal): Promise<void> {
   const names = await namesOf(r);
   const prev = await commentaryAt(job.gameId, job.ply);
   if (signal.aborted) return;
+  const bSide = beagleSide(r);
+  if (bSide) {
+    const humanSide: Side = bSide === "black" ? "white" : "black";
+    const human = humanSide === "black" ? r.black_uid : r.white_uid;
+    await coachGameEnded({ gameId: job.gameId, uid: human, side: humanSide, result: r.result }).catch(logErr("coach-end"));
+  }
   const text = endTemplateText({ result: r.result, reason: r.end_reason ?? "", ply: r.ply, blackName: names.black, whiteName: names.white });
   const row = await saveCommentary({
     game_id: job.gameId,
@@ -359,8 +471,9 @@ export function _commentaryStatsForTest(): { aiCalls: number; dropped: number; d
 
 /** 依頼がすべて終わるまで待つ（テスト用）。 */
 export async function commentaryIdle(): Promise<void> {
-  while ([...mem.runners.values()].some((r) => r.busy)) {
+  while ([...mem.runners.values()].some((r) => r.busy) || coachChains.size > 0) {
     for (const r of [...mem.runners.values()]) await r.idle();
+    for (const c of [...coachChains.values()]) await c;
   }
 }
 

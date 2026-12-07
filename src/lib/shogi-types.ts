@@ -56,8 +56,8 @@ export type ShogiCommentaryDto = {
   mate: Side | null;
   /** 次の予想手（相手の番のビーグルの最善手）。 */
   best: { usi: string; label: string } | null;
-  /** ai = AI（さくらの AI Engine）の文、template = エンジンの事実からのひな形。 */
-  source: "ai" | "template";
+  /** ai = AI（さくらの AI Engine）の文、template = エンジンの事実からのひな形、coach = ビーグル戦の人の手へのコーチの一言。 */
+  source: "ai" | "template" | "coach";
   /** 見どころ（形勢逆転・詰み筋）。 */
   highlight: "reversal" | "mate" | null;
   at: string;

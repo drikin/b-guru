@@ -28,6 +28,8 @@ export type BoardCommentary = {
   /** どの手の実況か（読み上げ・title 用）。 */
   ply?: number | null;
   moveLabel?: string | null;
+  /** ビーグル戦の人の手へのコーチの一言（source = coach）。帯の印と色が変わる。 */
+  coach?: boolean;
 };
 
 /** 形勢の棒の先手の割合（0〜1）。互角 = 0.5、歩 600 枚ぶんで約 0.73。詰み筋は 0.97 / 0.03。 */
@@ -220,6 +222,8 @@ export const BOARD_CSS = `
 .sb-cmt-text{margin:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:12px;line-height:15px;height:30px;font-weight:600;color:var(--sb-text);word-break:break-all;line-break:strict}
 .sb-cmt-text.sb-none{color:var(--sb-dim);font-weight:500}
 .sb-cmt-dog{margin-right:4px}
+.sb-cmt.sb-coach{box-shadow:inset 0 0 0 1.5px var(--sb-accent)}
+.sb-cmt.sb-coach .sb-cmt-text{color:var(--sb-text)}
 .sb-root[data-compact="1"] .sb-cmt-text{font-size:11.5px;line-height:14px;height:28px}
 /* 狭い枠（スマホ・Mac のパネル）: 駒台を盤の上下の横の列に（盤が横幅をほぼ全部使える。ドリキン 2026-10-24「横幅いっぱい」） */
 .sb-root[data-hands="rows"] .sb-main{flex-direction:column;align-items:center}
@@ -676,12 +680,13 @@ export class ShogiBoardView {
     const dog = doc.createElement("span");
     dog.className = "sb-cmt-dog";
     dog.setAttribute("aria-hidden", "true");
-    dog.textContent = "🐶";
+    dog.textContent = c.coach ? "🎓" : "🐶";
+    box.classList.toggle("sb-coach", !!c.coach);
     const text = (c.text ?? "").trim();
     p.classList.toggle("sb-none", !text);
     p.replaceChildren(dog, doc.createTextNode(text || "—"));
     const head = c.ply ? `${c.ply} 手目${c.moveLabel ? ` ${c.moveLabel}` : ""}: ` : "";
-    box.setAttribute("aria-label", `ビーグルの実況 ${head}${text || "なし"}`);
+    box.setAttribute("aria-label", `${c.coach ? "ビーグル先生のアドバイス" : "ビーグルの実況"} ${head}${text || "なし"}`);
     p.setAttribute("title", `${head}${text}`);
   }
 

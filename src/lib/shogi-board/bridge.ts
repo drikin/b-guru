@@ -62,7 +62,7 @@ export function toBoardCommentary(v: unknown): BoardCommentary | null {
   if (typeof c.text !== "string") return null;
   const ev = typeof c.eval_cp === "number" && Number.isFinite(c.eval_cp) ? Math.max(-99999, Math.min(99999, c.eval_cp)) : null;
   const ply = typeof c.ply === "number" && Number.isInteger(c.ply) && c.ply >= 0 ? c.ply : null;
-  return { text: c.text.slice(0, 140), evalCp: ev, mate: side(c.mate), ply, moveLabel: str(c.move_label, 24) ?? null };
+  return { text: c.text.slice(0, 140), evalCp: ev, mate: side(c.mate), ply, moveLabel: str(c.move_label, 24) ?? null, coach: c.source === "coach" };
 }
 
 /** アプリから来た state メッセージ → 盤の状態（不正な値は捨てる）。 */

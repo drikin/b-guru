@@ -365,6 +365,41 @@ d("☗ ビーグルの実況（DB）", () => {
     expect(r.at(-1).ply).toBe(g.ply); // ビーグルの手（最新）に実況
     expect(g.commentary.ply).toBe(g.ply);
   });
+  it("ビーグル戦のコーチ: 人の手ごとに損を記録し、投了で 1 局 1 回だけ段階を更新する（ビーグルの手は記録しない）", async () => {
+    m.cmt._setCommentaryAiForTest(async () => "いい勝負だわん");
+    await sql(`DELETE FROM shogi_coach_profiles WHERE uid = $1`, [a.userId]);
+    const created = await call(a, "POST", "games", { mode: "blitz", opponent: "beagle" });
+    const id = gameOf(created).id as number;
+    await settle();
+    let g = gameOf(await call(a, "GET", `games/${id}`));
+    const mySide = g.black.user_id === a.userId ? "black" : "white";
+    for (let i = 0; i < 3; i++) {
+      const usi = (await import("../shogi-rules")).legalUsi(g.sfen).find((u) => !u.includes("*"))!;
+      await play(id, a, usi, g.ply);
+      await settle();
+      g = gameOf(await call(a, "GET", `games/${id}`));
+    }
+    const coached = (await sql(`SELECT ply, uid FROM shogi_coach_moves WHERE game_id = $1 ORDER BY ply`, [id])).rows;
+    expect(coached.length).toBeGreaterThan(0);
+    for (const r of coached) {
+      expect(r.uid).toBe(a.userId);
+      expect((r.ply % 2 === 1 ? "black" : "white")).toBe(mySide); // 人の手だけ
+    }
+    // コーチの一言があれば source は coach、なければいつもの実況
+    for (const r of await rows(id)) expect(["ai", "template", "coach"]).toContain(r.source);
+
+    expect((await call(a, "POST", `games/${id}/resign`)).status).toBe(200);
+    await settle();
+    await settle();
+    const games = (await sql(`SELECT uid, won, level_before, level_after FROM shogi_coach_games WHERE game_id = $1`, [id])).rows;
+    expect(games).toHaveLength(1);
+    expect(games[0].uid).toBe(a.userId);
+    expect(games[0].won).toBe(false);
+    expect(games[0].level_after).toBe(games[0].level_before); // 10 手未満は段階を動かさない
+    const prof = (await sql(`SELECT games FROM shogi_coach_profiles WHERE uid = $1`, [a.userId])).rows;
+    expect(Number(prof[0].games)).toBe(1);
+  });
+
   it("公開前: 見せる人（オーナー）が対局者でも観戦中でもない対局は AI を呼ばない（ひな形だけ）。観戦を始めたら呼ぶ", async () => {
     let calls = 0;
     m.cmt._setCommentaryAiForTest(async () => {

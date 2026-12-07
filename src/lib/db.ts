@@ -885,6 +885,39 @@ export async function initSchema() {
       PRIMARY KEY (game_id, ply)
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_shogi_moves_client ON shogi_moves(game_id, client_move_id) WHERE client_move_id IS NOT NULL;
+    -- ☗ 将棋コーチ（lib/shogi-coach/、docs/shogi-coach-plan.md）。会員ごとの段階（1〜10）と覚えた説明の回数。
+    CREATE TABLE IF NOT EXISTS shogi_coach_profiles (
+      uid TEXT PRIMARY KEY,
+      level INT NOT NULL DEFAULT 2,
+      acpl_ema INT,
+      games INT NOT NULL DEFAULT 0,
+      seen JSONB NOT NULL DEFAULT '{}'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    -- ビーグル戦の人の手ごとの損（cp、人の側から見た評価の落ち）とコーチの一言。感想戦にも使う。
+    CREATE TABLE IF NOT EXISTS shogi_coach_moves (
+      game_id INT NOT NULL REFERENCES shogi_games(id) ON DELETE CASCADE,
+      ply INT NOT NULL,
+      uid TEXT NOT NULL,
+      loss INT,
+      grade TEXT,
+      kind TEXT,
+      text TEXT,
+      best_usi TEXT,
+      best_label TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (game_id, ply)
+    );
+    -- 段階を更新した対局（1 局 1 回だけ更新する印）。
+    CREATE TABLE IF NOT EXISTS shogi_coach_games (
+      game_id INT PRIMARY KEY REFERENCES shogi_games(id) ON DELETE CASCADE,
+      uid TEXT NOT NULL,
+      acpl INT,
+      won BOOLEAN NOT NULL DEFAULT false,
+      level_before INT NOT NULL,
+      level_after INT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
     -- ☗ ビーグルの実況（lib/shogi-commentary.ts）。手ごとに 1 行。最新の手だけ作るので抜ける手もある。
     -- eval_cp は先手から見た評価（歩 = 100、詰み筋は ±9999）。source は ai（さくらの AI）か template（ひな形）。
     CREATE TABLE IF NOT EXISTS shogi_commentary (

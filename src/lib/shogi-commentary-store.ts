@@ -45,7 +45,7 @@ export type CommentaryRow = {
   eval_cp: number | null;
   best_usi: string | null;
   best_label: string | null;
-  source: "ai" | "template";
+  source: "ai" | "template" | "coach";
   highlight: Highlight | null;
   created_at: Date;
 };
@@ -59,7 +59,7 @@ export function toCommentaryDto(r: CommentaryRow): ShogiCommentaryDto {
     eval_cp: r.eval_cp,
     mate: mateSide(r.eval_cp),
     best: r.best_usi ? { usi: r.best_usi, label: r.best_label ?? "" } : null,
-    source: r.source === "ai" ? "ai" : "template",
+    source: r.source === "ai" ? "ai" : r.source === "coach" ? "coach" : "template",
     highlight: r.highlight === "reversal" || r.highlight === "mate" ? r.highlight : null,
     at: new Date(r.created_at).toISOString(),
   };

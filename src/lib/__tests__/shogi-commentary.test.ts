@@ -327,7 +327,9 @@ describe("盤（実況の帯）", () => {
       mate: null,
       ply: 3,
       moveLabel: "▲2二角成",
+      coach: false,
     });
+    expect(toBoardCommentary({ text: "美濃囲いの完成だわん", eval_cp: 0, ply: 9, source: "coach" })?.coach).toBe(true);
     expect(toBoardCommentary(null)).toBeNull();
     expect(toBoardCommentary({ text: 5 })).toBeNull();
     expect(toBoardCommentary({ text: "x".repeat(500) })?.text).toHaveLength(140);
