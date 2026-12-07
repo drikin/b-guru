@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Demo only — open a screen at launch (scripts/orientation-check.sh walks them):
-     *  `--es demo_tab timeline|chat|dm|jukebox|clubs|script`, `--ez demo_jukebox_play true`,
+     *  `--es demo_tab timeline|chat|dm|jukebox|clubs|script|room|shogi|game|offkai|watch`, `--ez demo_jukebox_play true`,
      *  `--es demo_open shogi|minigame|offkai|offkai_album|offkai_none|viewer` (viewer: the first photo; needs
      *  `--es demo_images`; offkai_none: no event on, the start form and the archive),
      *  `--es demo_ops …` (the timeline's operations, TimelineStore.demoOps). */
@@ -104,6 +104,12 @@ class MainActivity : ComponentActivity() {
             "jukebox" -> store.demoPage = MainTab.JUKEBOX
             "clubs" -> store.demoPage = MainTab.CLUBS
             "script" -> store.demoPage = MainTab.SCRIPT
+            // ルーム・☗・🎮・🍻・📺 (tabs of their own since 2026-12-06): that tab (wide: in the left pane).
+            "room" -> store.demoPage = MainTab.ROOM
+            "shogi" -> store.demoPage = MainTab.SHOGI
+            "game" -> store.demoPage = MainTab.GAME
+            "offkai" -> store.demoPage = MainTab.OFFKAI
+            "watch" -> store.demoPage = MainTab.WATCH
         }
         if (intent.getBooleanExtra("demo_jukebox_play", false)) session.jukebox?.let { jb -> (jb.current ?: jb.items.firstOrNull())?.let(jb::play) }
         // `--es demo_ops menu|edit|delete|picker|poll_edit|club|pins|…` (TimelineStore.demoOps): the 段階 3
@@ -112,15 +118,12 @@ class MainActivity : ComponentActivity() {
             store.demoPage = MainTab.TIMELINE
             session.timeline?.demoOps(what)
         }
-        // `--ez demo_overlay true`: the chat-overlay form (docs/chat-overlay-spec.md) whatever the capabilities say,
-        // with 📺 on as if a video were playing (nothing is sent); `--es demo_overlay_show watch,offkai` starts with
-        // those small windows, `--es demo_overlay_expand shogi` with that one expanded (keys: room shogi game watch offkai).
+        // `--ez demo_overlay true`: 📺 on as if a video were playing (nothing is sent) and a YouTube post on the
+        // timeline. (チャットの上に重ねる形 itself is gone on Android since 2026-12-06: the features are tabs.)
         if (intent.getBooleanExtra("demo_overlay", false)) {
             store.demoOverlay = true
             store.watch.loadDemo()
             session.timeline?.demoAddYouTube()
-            ActivityId.list(intent.getStringExtra("demo_overlay_show")).forEach { store.overlayShow(it, this) }
-            ActivityId.list(intent.getStringExtra("demo_overlay_expand")).lastOrNull()?.let { store.overlayShow(it, this, expand = true) }
         }
         when (intent.getStringExtra("demo_open")) {
             // Through the store, like a push: the others close in the old row (they never open together there);

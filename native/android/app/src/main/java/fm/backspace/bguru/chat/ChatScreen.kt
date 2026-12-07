@@ -154,24 +154,8 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
     var composerFocused by remember { mutableStateOf(false) }
     // What was just sent, to swallow a late echo of it (voice input finalising after Send).
     var justSent by remember { mutableStateOf<Pair<String, Long>?>(null) }
-    // Over the chat (docs/chat-overlay-spec.md): typing shrinks the windows to chips; sending brings them back
-    // until the next keystroke, the keyboard going down too.
-    val overlayOn = store.chatOverlay
-    var typingPaused by remember { mutableStateOf(false) }
-    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-    val imeVisible = androidx.compose.foundation.layout.WindowInsets.isImeVisible
-    val typing = overlayOn && composerFocused && imeVisible && !typingPaused
-    LaunchedEffect(typing) { store.overlay.typing = typing }
-    LaunchedEffect(d.text) { if (d.text.isNotEmpty()) typingPaused = false }
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    // Back: the expanded window back to small first, then the top window off (the DM screen has its own).
-    androidx.activity.compose.BackHandler(enabled = overlayOn && visible && store.overlay.backTarget() != null) {
-        when (val step = store.overlay.backTarget()) {
-            OverlayState.BackStep.Collapse -> store.overlay.collapse()
-            is OverlayState.BackStep.Hide -> store.overlayHide(step.id)
-            null -> Unit
-        }
-    }
+    // ルーム・☗・🎮・🍻・📺 are tabs of their own (FeatureTabs.kt, オーナー 2026-12-06): the chat is the messages and
+    // the composer only (and the voice bar without the club room). チャットの上に重ねる形 is gone on Android.
 
     // The page itself may be off screen (phone pager): only then is it "visible" for read marking.
     val visibleNow by androidx.compose.runtime.rememberUpdatedState(visible)
@@ -258,7 +242,6 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
             if (text.isBlank()) return
         } else if (photos.loading > 0 || (text.isBlank() && photos.photos.isEmpty())) return
         d.text = ""
-        typingPaused = true
         justSent = text to System.currentTimeMillis()
         if (id != null) {
             editingId = null
@@ -309,19 +292,7 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
         scope.launch { kotlinx.coroutines.delay(300); runCatching { focus.requestFocus() } }
     }
 
-    // A short, wide window (a phone on its side): ☗ / 🎮 go beside the chat at the full height of the
-    // screen — above the chat they would get a sliver of it and the board would be cut off.
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-    val beside = store.panelOpen && SidePanelLayout.beside(maxWidth, maxHeight)
-    val chatWidth = SidePanelLayout.chatWidth(maxWidth)
-    Row(Modifier.fillMaxSize()) {
-    if (beside) {
-        SidePanel(store, visible, onScreen, composerFocused, Modifier.weight(1f).fillMaxHeight())
-        androidx.compose.material3.VerticalDivider()
-    }
-    // The chat keeps its place (and its state) whether the panel is beside it or not.
-    androidx.compose.runtime.key("chat") {
-    Box(if (beside) Modifier.width(chatWidth).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight()) {
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -339,43 +310,8 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
-            // The club room, when on for this member: テキスト｜ルーム, and in the text view its
-            // banner in place of the voice bar. Otherwise the voice bar exactly as before.
-            // ☗ 将棋 (when on): a third choice beside them, or テキスト｜☗ 将棋 above the voice bar.
-            // 📺 YouTube 共同鑑賞 sits beside the switch (the player stays open whatever the chat shows).
-            if (overlayOn) {
-                // The new form: switches only (🏠 ・ ☗ ・ 🎮 ・ 📺 ・ 🍻); the features sit over the messages.
-                ChatOverlaySync(store)
-                OverlaySwitchRow(store, onChipWhileTyping = { focusManager.clearFocus() })
-                if (!store.room.enabled) VoiceBar(store.voice)
-            } else if (store.room.enabled) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { RoomModeSwitch(store.room, store.voice, store.shogi, store.minigame, store.offkai) }
-                    if (store.watch.enabled) WatchToggle(store.watch)
-                }
-            } else {
-                if (store.shogi.enabled || store.minigame.enabled || store.watch.enabled || store.offkai.enabled) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) {
-                            if (store.shogi.enabled || store.minigame.enabled || store.offkai.enabled) ShogiModeSwitch(store.shogi, store.minigame, store.offkai)
-                        }
-                        if (store.watch.enabled) WatchToggle(store.watch)
-                    }
-                }
-                VoiceBar(store.voice)
-            }
-            if (!overlayOn && store.watch.open && store.watch.mode == WatchStore.Mode.DOCKED) {
-                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    WatchDock(store.watch, maxHeight = LocalConfiguration.current.screenHeightDp.dp)
-                }
-            }
-            // ☗ / 🎮 / 🍻 opening moves a docked 📺 to the floating window (two above the chat leave no room for it).
-            val panelAbove = store.shogi.open || store.minigame.open || (store.offkai.enabled && store.offkai.open)
-            LaunchedEffect(panelAbove) {
-                if (!overlayOn && panelAbove && store.watch.open && store.watch.mode == WatchStore.Mode.DOCKED) {
-                    store.watch.switchTo(WatchStore.Mode.FLOATING)
-                }
-            }
+            // Without the club room: the voice room's bar (with it, the room's voice is in the 🏠 tab).
+            if (!store.room.enabled) VoiceBar(store.voice)
             store.update?.let { u ->
                 // Downloads need the member's B-guru login, so the browser (where they
                 // are signed in) fetches the APK; Android then offers to install it.
@@ -395,7 +331,6 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
             val chatPane: @Composable (Modifier) -> Unit = { paneModifier ->
                 Column(paneModifier) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (overlayOn) WatchHiddenHost(store)
                     PullToRefreshBox(
                         isRefreshing = refreshing,
                         onRefresh = { scope.launch { refreshing = true; store.reload(); refreshing = false } },
@@ -460,8 +395,6 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
                             }
                         }
                     }
-                    // The windows over the messages (not over the composer).
-                    if (overlayOn) ChatOverlayLayer(store, visible, onScreen)
                     }
                     HorizontalDivider()
                     Composer(
@@ -484,7 +417,7 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
                         onCancelReply = { replyTarget = null },
                         photos = photos,
                         focus = focus,
-                        onFocus = { composerFocused = it; if (!it) typingPaused = false },
+                        onFocus = { composerFocused = it },
                         onSubmit = ::submit,
                         onCancelEdit = { editingId = null; d.text = "" },
                         onEditLast = {
@@ -495,98 +428,8 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
                     )
                 }
             }
-            val room = store.room
-            val shogi = store.shogi
-            val minigame = store.minigame
-            val offkai = store.offkai
-            if (overlayOn) {
-                // The chat keeps the whole height; the features are drawn over its messages.
-                chatPane(Modifier.weight(1f).fillMaxWidth())
-            } else if (!beside && offkai.enabled && offkai.open && !(room.enabled && room.roomView)) {
-                // 🍻 オフ会: the panel above, the chat below (beside it on a wide window) — the chat stays usable.
-                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    if (maxWidth >= 700.dp && maxWidth > maxHeight) {
-                        Row(Modifier.fillMaxSize()) {
-                            OffkaiPanel(offkai, Modifier.weight(1f).fillMaxSize())
-                            chatPane(Modifier.width(400.dp).fillMaxSize())
-                        }
-                    } else {
-                        // Like ☗: about half the column, the chat keeps the rest.
-                        val cap = maxHeight * (if (maxHeight < 760.dp) 0.52f else 0.6f)
-                        Column(Modifier.fillMaxSize()) {
-                            OffkaiPanel(offkai, Modifier.fillMaxWidth().height(cap))
-                            chatPane(Modifier.weight(1f).fillMaxWidth())
-                        }
-                    }
-                }
-            } else if (!beside && minigame.enabled && minigame.open && !(room.enabled && room.roomView)) {
-                // 🎮: the game above, the chat below (no scrolling; the game is as tall as it says, at most
-                // half the column, 150–520 dp — the chat stays in sight; the game fills the width up to it,
-                // drikin 2026-10-24). Typing in the chat pauses it.
-                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    // ⤢ 広げる: 部室の広げると同じく列の大半（同じ場所のまま高さだけ変えるので、遊んでいる回は消えない）
-                    val cap = if (PanelExpand.game) RoomViewPrefs.expandedHeight(maxHeight.value).dp
-                        else (maxHeight * 0.5f).coerceIn(150.dp, 520.dp)
-                    Column(Modifier.fillMaxSize()) {
-                        MinigamePanel(store, active = visible && !composerFocused, maxHeight = cap, modifier = Modifier.fillMaxWidth(), expandable = true)
-                        chatPane(Modifier.weight(1f).fillMaxWidth())
-                    }
-                }
-            } else if (!beside && shogi.enabled && shogi.open && !(room.enabled && room.roomView)) {
-                // ☗ 将棋: the panel above, the chat below — split like the room, watching or playing
-                // (drikin 2026-10-21: the chat must stay in sight).
-                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val columnHeight = maxHeight
-                    if (maxWidth >= 700.dp && maxWidth > maxHeight) {
-                        Row(Modifier.fillMaxSize()) {
-                            ShogiPanel(store, visible, columnHeight, Modifier.weight(1f).fillMaxSize(), onScreen = onScreen)
-                            chatPane(Modifier.width(400.dp).fillMaxSize())
-                        }
-                    } else {
-                        // As tall as the board needs (+ one band), at most half the column: the chat keeps the
-                        // rest — 40 % of the screen, 4 to 5 lines above the composer on a phone (drikin 2026-10-21).
-                        // The board squashes its squares vertically to fit and keeps the full width
-                        // (drikin 2026-10-21「少し縦に圧縮してもいい」). 2026-10-24 (bigger for older eyes, the
-                        // hands now above / below the board on a narrow screen): 52 % on a phone so the chat
-                        // under it shows a few messages, 60 % on a taller column — the same as the iPhone / Mac.
-                        // ⤢ 広げる: 部室の広げると同じく列の大半（盤は作り直さない）
-                        val cap = if (PanelExpand.shogi) RoomViewPrefs.expandedHeight(maxHeight.value).dp
-                            else maxHeight * (if (maxHeight < 760.dp) 0.52f else 0.6f)
-                        Column(Modifier.fillMaxSize()) {
-                            ShogiPanel(store, visible, cap, Modifier.fillMaxWidth().heightIn(max = cap), onScreen = onScreen, expandable = true)
-                            chatPane(Modifier.weight(1f).fillMaxWidth())
-                        }
-                    }
-                }
-            } else if (room.enabled && room.roomView) {
-                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    if (maxWidth >= 700.dp && maxWidth > maxHeight) {
-                        Row(Modifier.fillMaxSize()) {
-                            RoomPanel(room, store.voice, onScreen, Modifier.weight(1f).fillMaxSize())
-                            chatPane(Modifier.width(400.dp).fillMaxSize())
-                        }
-                    } else {
-                        // Half and half; 「広げる」 (⤢ on the map, kept on the device) gives the room most of the
-                        // column and leaves the chat a few lines (drikin 2026-11-08).
-                        val roomPrefs = rememberRoomViewPrefs()
-                        val roomColumnH = maxHeight
-                        Column(Modifier.fillMaxSize()) {
-                            if (roomPrefs.expanded) {
-                                RoomPanel(room, store.voice, onScreen, Modifier.fillMaxWidth().height(RoomViewPrefs.expandedHeight(roomColumnH.value).dp), canExpand = true)
-                            } else {
-                                RoomPanel(room, store.voice, onScreen, Modifier.weight(1f).fillMaxWidth(), canExpand = true)
-                            }
-                            chatPane(Modifier.weight(1f).fillMaxWidth())
-                        }
-                    }
-                }
-            } else {
-                chatPane(Modifier.weight(1f).fillMaxWidth())
-            }
+            chatPane(Modifier.weight(1f).fillMaxWidth())
         }
-    }
-    }
-    }
     }
     }
 
@@ -1245,45 +1088,6 @@ internal fun ChatMessage.dmPeer(dmEnabled: Boolean): DMPeer? {
     val uid = authorId?.takeIf { it.isNotBlank() } ?: return null
     return DMPeer(uid, authorName, avatar)
 }
-
-/** ☗ 将棋, 🎮 or 🍻 is the mode chosen above the chat (and the room is not in its own view). */
-val ChatStore.panelOpen: Boolean
-    get() = !chatOverlay && !(room.enabled && room.roomView) && ((minigame.enabled && minigame.open) || (shogi.enabled && shogi.open) || (offkai.enabled && offkai.open))
-
-/** When the board / the game goes beside the chat instead of above it: a window wider than tall and too
- *  short for the board above the chat (a phone on its side, 411 dp). The board needs about 260 dp of height
- *  at its smallest (22 px squares squashed to 0.78, the name rows and the commentary band); above the chat
- *  it got 40 % of what is left under the bars and over the composer (about 65 dp) and was cut off. */
-object SidePanelLayout {
-    val MAX_HEIGHT = 560.dp
-    val MIN_WIDTH = 600.dp
-    fun beside(width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp) = width > height && height < MAX_HEIGHT && width >= MIN_WIDTH
-    /** The chat beside the panel: 45 % of the window, 300–420 dp. */
-    fun chatWidth(width: androidx.compose.ui.unit.Dp) = (width * 0.45f).coerceIn(300.dp, 420.dp)
-}
-
-/** ☗ / 🎮 beside the chat, as tall as the screen (inside the status and navigation bars). */
-@Composable
-private fun SidePanel(store: ChatStore, visible: Boolean, onScreen: Boolean, composerFocused: Boolean, modifier: Modifier) {
-    androidx.compose.material3.Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        val insets = androidx.compose.foundation.layout.WindowInsets.systemBars
-            .union(androidx.compose.foundation.layout.WindowInsets.displayCutout)
-            .only(androidx.compose.foundation.layout.WindowInsetsSides.Vertical + androidx.compose.foundation.layout.WindowInsetsSides.Start)
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(insets)) {
-            val h = maxHeight
-            if (store.offkai.enabled && store.offkai.open) {
-                OffkaiPanel(store.offkai, Modifier.fillMaxSize())
-            } else if (store.minigame.enabled && store.minigame.open) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    MinigamePanel(store, active = visible && !composerFocused, maxHeight = h, modifier = Modifier.fillMaxWidth())
-                }
-            } else {
-                ShogiPanel(store, visible, h, Modifier.fillMaxSize(), onScreen = onScreen)
-            }
-        }
-    }
-}
-
 
 /** ↩️ Above the message box while replying: 「〇〇さんへの返信」, the first words, ✕ to stop. */
 @Composable
