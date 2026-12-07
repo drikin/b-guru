@@ -163,15 +163,14 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
         if (lifecycleIsResumed(context)) store.isVisible = visible
         if (visible) Push.clearChatNotifications(context)
     }
-    // Foreground ↔ background: read marking and a quick reconnect.
+    // Foreground ↔ background: read marking. (The connection itself is started and paused by MainScreen, which is
+    // always there: this page is dropped when the pager is 2 pages away, and a background then never paused it.)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, store) {
         val obs = LifecycleEventObserver { _, e ->
             when (e) {
-                Lifecycle.Event.ON_START -> store.start()
                 Lifecycle.Event.ON_RESUME -> { store.isVisible = visibleNow; if (visibleNow) Push.clearChatNotifications(context) }
                 Lifecycle.Event.ON_PAUSE -> store.isVisible = false
-                Lifecycle.Event.ON_STOP -> store.pause()
                 else -> Unit
             }
         }

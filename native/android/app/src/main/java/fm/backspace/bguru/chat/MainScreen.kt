@@ -46,6 +46,22 @@ fun MainScreen(store: ChatStore, timeline: TimelineStore, jukebox: JukeboxStore?
     val context = LocalContext.current
     val arrangement = remember(context.applicationContext) { TabArrangement(context) }
 
+    // Foreground ↔ background: connect / pause (after a grace) the live connection, ☗ and 📺. Here, not in the chat
+    // page: the phone pager drops pages 2 away, so going to the background from 📻, 📜 or a feature tab left the
+    // connection and the network watch running (2026-12-07 review).
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle, store) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> store.start()
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> store.pause()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+
     // ✉️ DM is a tab right after 💬 (drikin 2026-11-08): the list and the conversations live on that page.
     val dm = store.dm.takeIf { it.enabled }
     // 📝 ネタ帳 between ✉️ and 📻 (2026-11-14): only when the server gives this token the entrance.
