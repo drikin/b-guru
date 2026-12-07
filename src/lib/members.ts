@@ -115,3 +115,107 @@ async function loadMentionMembers(): Promise<MentionMember[]> {
   cache = { data, ts: Date.now() };
   return data;
 }
+
+/* ------------------------------------------------------------------ 検索（2026-12-07）
+ * 会員の総数は出さない（オーナー決定「全員の一覧を最初から出さない（補完は可）」）。
+ * /api/members と /api/agent/members は ?q=（名前の一部）・?ids=・?names= で必要な分だけ返す。
+ *
+ * 照合の決まりはクライアントの @ 補完（page.tsx の MentionTextarea・Swift / Kotlin の Mention.candidates）と同じ:
+ *   小文字にして空白（全角空白も）を取り除き、名前に q が「含まれる」もの。先頭一致を先に並べる。
+ *   全角・半角の違い（ＡＢＣ / ｶﾀｶﾅ）も同じに扱う（NFKC。クライアントより少し広いだけ）。
+ *   照らすのは表示名だけ（メールの @ の前などは使わない — メールは外に出さないので）。
+ *
+ * 一覧の正本は Ghost（有料会員かどうか）で、プロセスに 60 秒覚えた一覧（mentionMembers）を絞る。
+ * DB の表には「今の有料会員」の一覧がないので SQL では引けない（引いても Ghost の状態と合わない）。 */
+
+export const MEMBER_SEARCH_DEFAULT_LIMIT = 20;
+export const MEMBER_SEARCH_MAX_LIMIT = 50;
+/** ?ids= / ?names= で一度に引ける数。 */
+export const MEMBER_LOOKUP_MAX = 100;
+/** q の長さの上限（それ以上は切る）。 */
+const MEMBER_QUERY_MAX_CHARS = 64;
+
+/** 照合のための形: NFKC → 小文字 → 空白（半角・全角）を除く。 */
+export function memberSearchKey(s: string | null | undefined): string {
+  return String(s ?? "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\s　]/g, "");
+}
+
+/** q に合う会員（先頭一致 → 含む、同じなら名前順）を limit 件まで。q が空なら空（全員は返さない）。 */
+export function matchMembers<T extends { name: string }>(list: readonly T[], q: string, limit: number): T[] {
+  const key = memberSearchKey(q);
+  if (!key) return [];
+  const n = Math.max(0, Math.min(limit, MEMBER_SEARCH_MAX_LIMIT));
+  const hits: { m: T; prefix: boolean }[] = [];
+  for (const m of list) {
+    const i = memberSearchKey(m.name).indexOf(key);
+    if (i < 0) continue;
+    hits.push({ m, prefix: i === 0 });
+  }
+  hits.sort((a, b) => {
+    if (a.prefix !== b.prefix) return a.prefix ? -1 : 1;
+    return a.m.name < b.m.name ? -1 : a.m.name > b.m.name ? 1 : 0;
+  });
+  return hits.slice(0, n).map((h) => h.m);
+}
+
+export type MemberQuery =
+  | { kind: "search"; q: string; limit: number }
+  | { kind: "ids"; ids: string[] }
+  | { kind: "names"; names: string[] }
+  | { kind: "all" }
+  | { kind: "bad"; error: string };
+
+function uniqueNonEmpty(parts: string[]): string[] {
+  return [...new Set(parts.map((s) => s.trim()).filter(Boolean))];
+}
+
+/** クエリ文字列の読み取り。q があれば検索（空の q は「0 件」— 全員にはしない）、次に ids、names。
+ *  どれもなければ all（古いアプリの呼び方。呼ぶ側が誰かで通すか断るかを決める）。 */
+export function parseMemberQuery(sp: URLSearchParams): MemberQuery {
+  if (sp.has("q")) {
+    const q = (sp.get("q") ?? "").slice(0, MEMBER_QUERY_MAX_CHARS);
+    const rawLimit = sp.get("limit");
+    let limit = MEMBER_SEARCH_DEFAULT_LIMIT;
+    if (rawLimit !== null && rawLimit !== "") {
+      const n = Number(rawLimit);
+      if (!Number.isFinite(n)) return { kind: "bad", error: "limit は数で指定してください" };
+      limit = Math.min(Math.max(Math.trunc(n), 1), MEMBER_SEARCH_MAX_LIMIT);
+    }
+    return { kind: "search", q, limit };
+  }
+  if (sp.has("ids")) {
+    const ids = uniqueNonEmpty((sp.get("ids") ?? "").split(","));
+    if (ids.length > MEMBER_LOOKUP_MAX) return { kind: "bad", error: `ids は ${MEMBER_LOOKUP_MAX} 件までです` };
+    return { kind: "ids", ids };
+  }
+  if (sp.has("names")) {
+    // 名前は「,」を含みうるので改行区切り（クライアントはこちらで送る）。改行が無ければ「,」でも分ける。
+    const raw = sp.get("names") ?? "";
+    const names = uniqueNonEmpty(raw.split(raw.includes("\n") ? "\n" : ","));
+    if (names.length > MEMBER_LOOKUP_MAX) return { kind: "bad", error: `names は ${MEMBER_LOOKUP_MAX} 件までです` };
+    return { kind: "names", names };
+  }
+  return { kind: "all" };
+}
+
+export type MemberLookup = Exclude<MemberQuery, { kind: "all" } | { kind: "bad" }>;
+
+/** 検索・ids・names の答え（all と bad は呼ぶ側で扱う）。どれも MEMBER_LOOKUP_MAX 件を超えない。 */
+export async function lookupMentionMembers(query: MemberLookup): Promise<MentionMember[]> {
+  if (query.kind === "search") {
+    if (!memberSearchKey(query.q)) return [];
+    return matchMembers(await mentionMembers(), query.q, query.limit);
+  }
+  if (query.kind === "ids") {
+    if (!query.ids.length) return [];
+    const want = new Set(query.ids);
+    return (await mentionMembers()).filter((m) => want.has(m.userId)).slice(0, MEMBER_LOOKUP_MAX);
+  }
+  // names: 本文の @名前 が会員かどうか（メンションの見た目用）。完全一致（大文字小文字・空白・全角半角は無視）。
+  const want = new Set(query.names.map(memberSearchKey).filter(Boolean));
+  if (!want.size) return [];
+  return (await mentionMembers()).filter((m) => want.has(memberSearchKey(m.name))).slice(0, MEMBER_LOOKUP_MAX);
+}

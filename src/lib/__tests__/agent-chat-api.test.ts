@@ -50,9 +50,16 @@ vi.mock("@/lib/chat", async (orig) => {
     markChatRead: (...a: unknown[]) => markChatRead(...a),
   };
 });
-vi.mock("@/lib/members", () => ({
-  mentionMembers: async () => [{ userId: "uid_x", name: "mazzo", avatar: "/api/avatar/abc" }],
-}));
+vi.mock("@/lib/members", async (orig) => {
+  const actual = await (orig as () => Promise<Record<string, unknown>>)();
+  const list = async () => [{ userId: "uid_x", name: "mazzo", avatar: "/api/avatar/abc" }];
+  return {
+    ...actual,
+    mentionMembers: list,
+    lookupMentionMembers: async (q: { kind: string; q?: string }) =>
+      q.kind === "search" && q.q && "mazzo".includes(q.q) ? list() : [],
+  };
+});
 vi.mock("@/lib/reactions", async (orig) => {
   const actual = await (orig as () => Promise<Record<string, unknown>>)();
   return {
@@ -286,9 +293,9 @@ describe("GET /api/agent/stream", () => {
 });
 
 describe("GET /api/agent/members", () => {
-  it("補完用の会員一覧（user_id・名前・アバターだけ、メールなし）", async () => {
+  it("補完用の会員（user_id・名前・アバターだけ、メールなし）", async () => {
     authed();
-    const res = await membersGET(req("http://x/api/agent/members", { headers: H }));
+    const res = await membersGET(req("http://x/api/agent/members?q=ma", { headers: H }));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.members).toEqual([{ user_id: "uid_x", name: "mazzo", avatar: "/api/avatar/abc" }]);
