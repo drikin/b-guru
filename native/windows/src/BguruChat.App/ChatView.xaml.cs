@@ -279,21 +279,46 @@ public sealed partial class ChatView : UserControl
         }
     }
 
-    private void Composer_TextChanged(object sender, TextChangedEventArgs e)
+    /// <summary>@ 補完の問い合わせ（打つたびに前のものを取り消す）。</summary>
+    private CancellationTokenSource? mentionCts;
+
+    private void Composer_TextChanged(object sender, TextChangedEventArgs e) => UpdateMentionSuggestions(ask: true);
+
+    /// <summary>
+    /// 会員は全員の一覧を持たず、打った名前でサーバに聞く（2026-12-07「全員の一覧を最初から出さない」）。
+    /// いま分かっている候補をすぐ出し、打つのが止まって 150 ms 後に聞き、答えが来たら出し直す。
+    /// </summary>
+    private void UpdateMentionSuggestions(bool ask)
     {
         if (store is null) return;
         var before = Composer.Text[..Math.Min(Composer.SelectionStart, Composer.Text.Length)];
         if (Mention.ActiveQuery(before) is { } q)
         {
-            var list = Mention.Candidates(store.Members, q.Query, store.RecentSpeakers());
+            var list = Mention.Candidates(store.MentionPool(q.Query), q.Query, store.RecentSpeakers());
             Suggestions.ItemsSource = list;
             Suggestions.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             if (list.Count > 0) Suggestions.SelectedIndex = 0;
+            if (ask && store.Members.NeedsFetch(q.Query)) _ = AskMembersAsync(q.Query);
         }
         else
         {
+            mentionCts?.Cancel();
             Suggestions.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private async Task AskMembersAsync(string query)
+    {
+        mentionCts?.Cancel();
+        var cts = mentionCts = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(MemberSearch.DebounceMs, cts.Token);
+            if (store is null) return;
+            if (await store.Members.FetchAsync(query, cts.Token) && !cts.IsCancellationRequested) UpdateMentionSuggestions(ask: false);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception) { } // 届かない: いま出ている候補のまま
     }
 
     private void Suggestions_ItemClick(object sender, ItemClickEventArgs e)

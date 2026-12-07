@@ -15,7 +15,8 @@ public interface IChatApi
     Task<ReactionsResult> ReactAsync(long id, string emoji, CancellationToken ct = default);
     Task<ReadResult> MarkReadAsync(long lastReadId, CancellationToken ct = default);
     Task<UploadResult> UploadAsync(IReadOnlyList<byte[]> jpegs, CancellationToken ct = default);
-    Task<List<Member>> MembersAsync(CancellationToken ct = default);
+    /// <summary>名前に q を含む会員（limit 人まで）。全員の一覧は返らない（2026-12-07）。</summary>
+    Task<List<Member>> SearchMembersAsync(string q, int limit = 20, CancellationToken ct = default);
     Task<List<CustomEmoji>> EmojisAsync(CancellationToken ct = default);
     Task<SummaryResult> SummaryAsync(CancellationToken ct = default);
 }
@@ -64,7 +65,8 @@ public sealed class ApiClient : IChatApi, IDisposable
     public Task<Capabilities> CapabilitiesAsync(CancellationToken ct = default) => GetAsync<Capabilities>("/api/agent/capabilities", ct);
     public Task<ChatPage> ChatAsync(int limit = 100, CancellationToken ct = default) => GetAsync<ChatPage>($"/api/agent/chat?limit={limit}&include=reactions", ct);
     public Task<SummaryResult> SummaryAsync(CancellationToken ct = default) => GetAsync<SummaryResult>("/api/agent/summary", ct);
-    public async Task<List<Member>> MembersAsync(CancellationToken ct = default) => (await GetAsync<MembersResult>("/api/agent/members", ct).ConfigureAwait(false)).Members;
+    public async Task<List<Member>> SearchMembersAsync(string q, int limit = 20, CancellationToken ct = default) =>
+        (await GetAsync<MembersResult>($"/api/agent/members?q={Uri.EscapeDataString(q)}&limit={limit}", ct).ConfigureAwait(false)).Members;
     public async Task<List<CustomEmoji>> EmojisAsync(CancellationToken ct = default) => (await GetAsync<EmojisResult>("/api/agent/emojis", ct).ConfigureAwait(false)).Emojis;
 
     public async Task<ChatMessage> SendAsync(string body, string clientId, IReadOnlyList<string>? images, CancellationToken ct = default)
