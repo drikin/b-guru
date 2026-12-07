@@ -161,10 +161,18 @@ extension SelfTest {
             var failed = 0
             for step in steps {
                 step.setup()
-                // 将棋の盤は本番から読む WebView: 読み込みと大きさの知らせを待つ（1.1 秒では間に合わないことがある、2026-12-07）
-                try? await Task.sleep(for: .milliseconds(step.name == "shogi" ? 5000 : 1100))
+                try? await Task.sleep(for: .milliseconds(1100))
                 host.layoutSubtreeIfNeeded()
-                guard let image = render(host) else { failed += 1; continue }
+                guard var image = render(host) else { failed += 1; continue }
+                // 将棋の盤は本番から読む WebView: 読み込んで大きさを知らせるまで盤が画面いっぱいで文字が読めない。
+                // 本番が遅いと数秒かかるので、読めるまで 1 秒ごとに撮り直す（最大 12 秒、2026-12-07）
+                if step.name == "shogi" {
+                    for _ in 0..<12 where readChars(image) < step.minChars {
+                        try? await Task.sleep(for: .seconds(1))
+                        host.layoutSubtreeIfNeeded()
+                        if let again = render(host) { image = again }
+                    }
+                }
                 let png = dir.appendingPathComponent("orientation-\(step.name).png")
                 if let rep = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) { try? rep.write(to: png) }
                 let upright = readChars(image), mirroredChars = mirrored(image).map(readChars) ?? 0
