@@ -494,7 +494,7 @@ private struct ChatComposerBar: View {
 
     private var mentionMatches: [MentionMember] {
         guard composer.editingId == nil, let q = Mention.activeQuery(in: composer.draft) else { return [] }
-        return Mention.candidates(store.members, query: q.query, recent: store.recentAuthors)
+        return Mention.candidates(store.mentionPool(q.query), query: q.query, recent: store.recentAuthors)
     }
 
     private func pickMention(_ m: MentionMember) {

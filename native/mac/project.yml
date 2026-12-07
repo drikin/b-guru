@@ -267,6 +267,7 @@ targets:
       - path: ../shared/ClubOrdering.swift
       - path: ../shared/ChatDelta.swift
       - path: ../shared/DictationLogic.swift
+      - path: ../shared/MemberSearchLogic.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: fm.backspace.bguru.chat.tests

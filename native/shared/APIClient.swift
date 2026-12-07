@@ -331,9 +331,25 @@ final class APIClient: Sendable {
         _ = try? await session.data(for: request("DELETE", "/api/agent/devices/push", json: ["token": deviceToken]))
     }
 
-    func members() async throws -> [MentionMember] {
+    /// GET /api/agent/members?q=…&limit=… — the members whose name contains `q` (the server never sends
+    /// everyone: 2026-12-07「全員の一覧を最初から出さない（補完は可）」). MemberSearch asks as the user types.
+    func searchMembers(_ q: String, limit: Int = 20) async throws -> [MentionMember] {
+        try await membersQuery([.init(name: "q", value: q), .init(name: "limit", value: String(limit))])
+    }
+
+    /// GET /api/agent/members?ids=… — these members (at most 100).
+    func members(ids: [String]) async throws -> [MentionMember] {
+        guard !ids.isEmpty else { return [] }
+        return try await membersQuery([.init(name: "ids", value: ids.prefix(100).joined(separator: ","))])
+    }
+
+    private func membersQuery(_ items: [URLQueryItem]) async throws -> [MentionMember] {
         struct R: Decodable { var members: [MentionMember] }
-        let r: R = try await perform(request("GET", "/api/agent/members"))
+        var comps = URLComponents(url: APIClient.baseURL.appendingPathComponent("/api/agent/members"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = items
+        var req = request("GET", "/api/agent/members")
+        req.url = comps.url
+        let r: R = try await perform(req)
         return r.members
     }
 

@@ -690,7 +690,6 @@ extension SelfTest {
             timeline.debugLoadDemo()
             let actions = timeline.actions
             actions.features = store.capabilities?.features?.posts
-            actions.loadMembers()
             actions.loadEmojis()
             try? await Task.sleep(for: .milliseconds(600))
             @MainActor func render(_ name: String, dark: Bool, width: CGFloat, height: CGFloat? = nil, @ViewBuilder _ view: () -> some View) async {
@@ -816,8 +815,9 @@ extension SelfTest {
             let timeline = TimelineStore(api: me)
             let actions = timeline.actions
             actions.features = f
-            let members = await attempt("members") { try await me.members() } ?? []
-            check(members.count >= 0, "members (\(members.count))")
+            // The whole list is never sent (2026-12-07): a name finds the few that contain it.
+            let members = await attempt("members") { try await me.searchMembers("a", limit: 5) } ?? []
+            check(members.count <= 5, "members ?q=a&limit=5 (\(members.count))")
             let clubs = await attempt("clubs") { try await me.clubs() } ?? []
             check(!clubs.isEmpty, "clubs (\(clubs.count))")
             let emojis = await attempt("emojis") { try await me.customEmojis(path: f?.customEmojiList ?? "") } ?? []

@@ -278,10 +278,11 @@ enum TimelineRules {
     }
 }
 
-/// The members' names, for drawing @mentions (GET /api/agent/members). Filled by the
-/// chat (which loads them for its composer) or the timeline, whichever comes first.
-/// Not observed by the rows: `generation` goes into the parsed-text cache key, and a
-/// row draws again when the timeline next changes.
+/// The members' names, for drawing @mentions where the server sent no `display` (posts from
+/// the server carry their mentions in `display.mention_ranges`). The whole list is never sent
+/// (2026-12-07), so these are the members met so far: search answers, the chat's authors
+/// (MemberSearch.remember). Not observed by the rows: `generation` goes into the parsed-text
+/// cache key, and a row draws again when the timeline next changes.
 @MainActor
 final class MemberDirectory {
     static let shared = MemberDirectory()
@@ -292,6 +293,14 @@ final class MemberDirectory {
     func set(_ members: [MentionMember]) {
         let next = Set(members.map { $0.name.lowercased() })
         guard next != namesSet else { return }
+        namesSet = next
+        generation += 1
+    }
+
+    /// Add these (members met: a search answer, a chat author).
+    func add(_ members: [MentionMember]) {
+        let next = namesSet.union(members.map { $0.name.lowercased() })
+        guard next.count != namesSet.count else { return }
         namesSet = next
         generation += 1
     }

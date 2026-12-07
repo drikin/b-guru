@@ -1,13 +1,5 @@
 import SwiftUI
 
-/// A member that can be @mentioned (GET /api/agent/members — no email).
-struct MentionMember: Codable, Identifiable, Hashable, Sendable {
-    var userId: String
-    var name: String
-    var avatar: String?
-    var id: String { userId }
-}
-
 /// @mention helpers shared by the Mac and iOS composers. Same token format as
 /// the web (src/lib/chat-mention.ts): `@name ` or `@[First Last] `.
 enum Mention {
@@ -15,10 +7,9 @@ enum Mention {
         name.contains(where: \.isWhitespace) ? "@[\(name)] " : "@\(name) "
     }
 
-    /// Lower-cased, all whitespace (incl. full-width) removed — like normWs.
-    static func norm(_ s: String) -> String {
-        s.lowercased().filter { !$0.isWhitespace && $0 != "\u{3000}" }
-    }
+    /// Lower-cased, all whitespace (incl. full-width) removed — like normWs — and full/half width
+    /// alike (the server's search, MemberSearchLogic.key).
+    static func norm(_ s: String) -> String { MemberSearchLogic.key(s) }
 
     /// The "@query" being typed at the end of `text` (nil when not mentioning):
     /// an `@` at the start or after whitespace, then no whitespace (or `@[` …

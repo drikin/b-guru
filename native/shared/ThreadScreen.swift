@@ -118,7 +118,7 @@ struct ThreadScreen: View {
                 if var r = root { r.reactions = ChatStore.toggled(r.reactions ?? [], emoji: "👍"); root = r }
             case "focus": replyFocused = true
             case "type": draft.text = "テスト"
-            case "mention": actions.loadMembers(); draft.text = "@ta"
+            case "mention": draft.text = "@ta"
             case "clear": draft.text = ""; replyFocused = false
             default: break
             }
@@ -200,7 +200,6 @@ struct ThreadScreen: View {
                 }
             }
         }
-        .onChange(of: replyFocused) { _, f in if f { actions.loadMembers() } }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(maxWidth: 760)

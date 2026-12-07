@@ -347,7 +347,7 @@ struct ComposeSheet: View {
                 }
                 .interactiveDismissDisabled(draft.sending || draft.hasContent)
                 .modifier(pickers)
-                .onAppear { focused = true; actions?.loadMembers() }
+                .onAppear { focused = true }
                 .onDisappear { draft.media = nil }
         }
         #else
@@ -371,7 +371,7 @@ struct ComposeSheet: View {
             draft.add(fileURLs: urls)
             return true
         }
-        .onAppear { focused = true; actions?.loadMembers() }
+        .onAppear { focused = true }
         .onDisappear { draft.media = nil }
         #endif
     }

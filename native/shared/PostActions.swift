@@ -550,9 +550,6 @@ final class PostActionsModel {
     var composing = false
     private(set) var toast: ActionToast?
     private(set) var lastChange: PostChange?
-    /// Members for @mention completion (loaded when a composer first needs them).
-    private(set) var members: [MentionMember] = []
-    @ObservationIgnored private var membersLoading = false
     @ObservationIgnored private var seq = 0
     @ObservationIgnored private var toastTask: Task<Void, Never>?
 
@@ -817,22 +814,12 @@ final class PostActionsModel {
 
     // MARK: Members and emoji
 
-    func loadMembers() {
-        guard members.isEmpty, !membersLoading else { return }
-        membersLoading = true
-        Task {
-            defer { membersLoading = false }
-            if let m = try? await api.members() {
-                members = m
-                MemberDirectory.shared.set(m)
-            }
-        }
-    }
-
-    /// The @mention being typed at the end of `text`, matched against the members.
-    func mentionMatches(_ text: String) -> [MentionMember] {
+    /// The @mention being typed at the end of `text`, matched against the members the server finds for it
+    /// (MemberSearch: asked as the user types — the whole list is never sent, 2026-12-07). A bare "@"
+    /// offers those already met. `recent`: names ranked first (a thread's repliers).
+    func mentionMatches(_ text: String, recent: [String] = []) -> [MentionMember] {
         guard canMention, let q = Mention.activeQuery(in: text) else { return [] }
-        return Mention.candidates(members, query: q.query, recent: [])
+        return Mention.candidates(MemberSearch.shared.members(for: q.query, api: api), query: q.query, recent: recent)
     }
 
     func loadEmojis() {
@@ -901,7 +888,10 @@ final class DemoPostServer {
         }
         switch (method, parts.dropFirst(2).first ?? "") {
         case ("GET", "members"):
-            return json(["members": TimelineDemoMedia.members.map { ["user_id": $0, "name": $0, "avatar": NSNull()] }])
+            // Like the server: only the names containing q (never everyone).
+            let q = MemberSearchLogic.key(query.first { $0.name == "q" }?.value ?? "")
+            let hits = q.isEmpty ? [] : TimelineDemoMedia.members.filter { MemberSearchLogic.key($0).contains(q) }
+            return json(["members": hits.map { ["user_id": $0, "name": $0, "avatar": NSNull()] }])
         case ("GET", "clubs") where parts.last == "visibility":
             return json(["hidden": hiddenClubs.sorted()])
         case ("PUT", "clubs") where parts.last == "visibility":

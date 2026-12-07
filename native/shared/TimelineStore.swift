@@ -167,8 +167,6 @@ final class TimelineStore {
         // The club list's unread counts follow the timeline (at most every 20 s).
         Task { await loadClubUnread() }
         lastRefresh = Date()
-        // Members' names decide which @ are drawn as mentions (the chat may have loaded them).
-        if MemberDirectory.shared.isEmpty, let m = try? await api.members() { MemberDirectory.shared.set(m) }
         if clubs.isEmpty { await loadClubs() }
         let club = clubFilter
         do {

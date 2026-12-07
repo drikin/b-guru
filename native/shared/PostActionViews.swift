@@ -526,7 +526,6 @@ struct EditPostDialog: View {
             }
         }
         .onAppear {
-            actions.loadMembers()
             focused = true // 「編集」 opens ready to type (the keyboard comes up with the sheet)
         }
         .onDisappear { newAudio?.discard() } // sent or cancelled: the temporary copy goes

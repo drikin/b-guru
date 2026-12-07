@@ -36,8 +36,23 @@ final class ChatStore {
     }
     /// The first full list has arrived (until then "empty" means "loading").
     private(set) var hasLoaded = false
-    /// For @mention autocomplete (loaded once per launch).
-    private(set) var members: [MentionMember] = []
+    /// @mention completion: the members to rank for `query` — the server's few for a typed name
+    /// (MemberSearch, asked as the user types) and the chat's recent speakers; for a bare "@", the
+    /// speakers and those already met. Never everyone (2026-12-07「全員の一覧を最初から出さない」).
+    func mentionPool(_ query: String) -> [MentionMember] {
+        MemberSearchLogic.merged(MemberSearch.shared.members(for: query, api: api), recentAuthorMembers)
+    }
+
+    /// The people who spoke recently (newest first), as members (for completion and 👥 whom to add).
+    var recentAuthorMembers: [MentionMember] {
+        var seen = Set<String>(), out: [MentionMember] = []
+        for r in rows.reversed() where !r.message.isAuthor && !r.message.isNotice {
+            guard let id = r.message.authorId, !id.isEmpty, let n = r.message.authorName, !n.isEmpty,
+                  seen.insert(id).inserted else { continue }
+            out.append(MentionMember(userId: id, name: n, avatar: r.message.avatar))
+        }
+        return out
+    }
 
     /// Names of people who spoke recently (newest first) — ranked first in autocomplete.
     var recentAuthors: [String] {
@@ -223,7 +238,7 @@ final class ChatStore {
         }
         jukebox.voiceBusy = { [weak voice, weak offkai] in (voice?.phase ?? .idle) != .idle || (offkai?.audio ?? .off) != .off }
         offkai.myUserId = { [weak self] in self?.myUserId ?? self?.voice.myUserId }
-        dm.groups.chatMembers = { [weak self] in self?.members ?? [] } // 👥 グループ DM: whom to add
+        dm.groups.chatMembers = { [weak self] in self?.recentAuthorMembers ?? [] } // 👥 グループ DM: whom to add
         dm.groups.myUserId = { [weak self] in self?.myUserId ?? self?.voice.myUserId }
         speaker.nicknamer = { name in await ChatNickname.ask(name) } // 賢い読み方: long names, on this device only
         offkai.readingEnded = { [weak self] in
@@ -244,11 +259,10 @@ final class ChatStore {
         watchNetwork()
         // A return from the background only reconnects: these are loaded once (again only
         // when the first try failed).
-        let first = capabilities == nil, noMembers = members.isEmpty
+        let first = capabilities == nil
         streamTask = Task { [weak self] in
             if first { await self?.loadCapabilities() }
             await EmojiCatalog.shared.load()
-            if noMembers { await self?.loadMembers() }
             await self?.runStream()
         }
     }
@@ -312,10 +326,6 @@ final class ChatStore {
         }
         m.start(queue: .global(qos: .utility))
         pathMonitor = m
-    }
-
-    private func loadMembers() async {
-        if let m = try? await api.members() { members = m; MemberDirectory.shared.set(m) }
     }
 
     private func loadCapabilities() async {
@@ -908,8 +918,9 @@ final class ChatStore {
             rows += [card, mine, msg(9, "mazzo", "よろしくお願いします！")]
             shogi.debugLoadDemo()
         }
-        members = ["ビーグル", "mazzo", "NORIO TAKAHASHI", "takuto", "coban", "ポンコツ散財王ドリキン", "りとる"]
+        let members = ["ビーグル", "mazzo", "NORIO TAKAHASHI", "takuto", "coban", "ポンコツ散財王ドリキン", "りとる"]
             .map { MentionMember(userId: $0, name: $0, avatar: nil) }
+        MemberSearch.shared.demo = members
         MemberDirectory.shared.set(members)
         latestId = rows.map(\.message.id).max() ?? 0
         hasLoaded = true
