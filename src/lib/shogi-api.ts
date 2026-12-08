@@ -9,6 +9,7 @@
  *   POST games/{id}/move { usi, expected_ply, client_move_id }  手数が合わなければ 409 と最新の game
  *   POST games/{id}/watch               観戦中の合図（30 秒ごと）
  *   GET  games/{id}/kif                 棋譜（KIF、text/plain）
+ *   GET  games/{id}/review              🔍 盤で振り返り（終局後・本人だけ。{ review: { side, moments, summary, pending } }）
  * 応答: { apiVersion, game } など。エラーは { error, code, game? }（game は 409 のとき最新の状態）。 */
 import {
   acceptGame,
@@ -75,6 +76,11 @@ export async function handleShogi(
     if (!action) {
       if (method !== "GET") return notFound();
       return { status: 200, body: { apiVersion: AGENT_API_VERSION, game: await getGameDetail(actor, id) } };
+    }
+    if (action === "review" && method === "GET") {
+      // 🔍 盤で振り返り（終わった対局の、自分の分かれ目。本人だけ）
+      const { gameReview } = await import("./shogi-coach/review-run");
+      return { status: 200, body: { apiVersion: AGENT_API_VERSION, review: await gameReview(actor, id) } };
     }
     if (action === "kif" && method === "GET") {
       const k = await gameKif(actor, id);

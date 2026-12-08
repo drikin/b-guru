@@ -291,6 +291,10 @@ final class ShogiStore {
     @ObservationIgnored private(set) lazy var puzzles = ShogiPuzzleStore(api: api, path: { [weak self] in self?.path ?? "/api/agent/shogi" },
                                                                          offline: { [weak self] in self?.offline ?? false })
 
+    /// 🔍 盤で振り返り: my turning points of an ended game (only mine; GET games/{id}/review).
+    @ObservationIgnored private(set) lazy var reviews = ShogiReviewStore(api: api, path: { [weak self] in self?.path ?? "/api/agent/shogi" },
+                                                                         offline: { [weak self] in self?.offline ?? false })
+
     init(api: APIClient) {
         self.api = api
     }
@@ -474,6 +478,7 @@ final class ShogiStore {
     }
 
     func select(_ id: Int?) {
+        if id != selectedId { reviews.close() }
         selectedId = id
         notice = nil
         if let id {
@@ -1010,4 +1015,145 @@ final class ShogiPuzzleStore {
     var commentaryMessage: [String: Any] {
         ["type": "commentary", "text": text.isEmpty ? NSNull() : text, "eval_cp": NSNull(), "source": "coach"]
     }
+}
+
+// MARK: - 🔍 盤で振り返り
+
+struct ShogiReviewMoment: Decodable, Equatable, Sendable {
+    var ply: Int
+    var side: String
+    var loss: Int
+    var played: ShogiGame.LastMove
+    var best: ShogiGame.LastMove?
+    var sfenBefore: String
+    var lastBefore: ShogiGame.LastMove?
+    var sfenPlayed: String
+    var sfenBest: String?
+    var textPlayed: String
+    var textBest: String?
+    var sideColor: ShogiSide { side == "white" ? .white : .black }
+}
+
+struct ShogiReview: Decodable, Equatable, Sendable {
+    var gameId: Int
+    var side: String
+    var moments: [ShogiReviewMoment]
+    var summary: String
+    var pending: Bool
+}
+
+/// My turning points of an ended game on the board (src/components/shogi/ReviewView.tsx on the web):
+/// one moment at a time, the position before / after my move / after the better move. Read only.
+@MainActor
+@Observable
+final class ShogiReviewStore {
+    enum Show: String, CaseIterable { case before, played, best }
+
+    private(set) var open = false
+    private(set) var gameId: Int?
+    private(set) var review: ShogiReview?
+    private(set) var failure: String?
+    private(set) var index = 0
+    var show: Show = .played
+
+    @ObservationIgnored private let api: APIClient
+    @ObservationIgnored private let path: () -> String
+    @ObservationIgnored private let offline: () -> Bool
+
+    init(api: APIClient, path: @escaping () -> String, offline: @escaping () -> Bool) {
+        self.api = api
+        self.path = path
+        self.offline = offline
+    }
+
+    private struct Body: Decodable { var review: ShogiReview?; var error: String? }
+
+    static let demo = ShogiReview(gameId: 0, side: "black", moments: [
+        ShogiReviewMoment(ply: 1, side: "black", loss: 300, played: .init(usi: "5g5f", label: "▲5六歩"), best: .init(usi: "7g7f", label: "▲7六歩"),
+                          sfenBefore: "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1", lastBefore: nil,
+                          sfenPlayed: "lnsgkgsnl/1r5b1/ppppppppp/9/9/4P4/PPPP1PPPP/1B5R1/LNSGKGSNL w - 2",
+                          sfenBest: "lnsgkgsnl/1r5b1/ppppppppp/9/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL w - 2",
+                          textPlayed: "📍 1手目 ▲5六歩（−3.0）。「良かった手」で▲7六歩を見てみよう",
+                          textBest: "💡 1手目は ▲7六歩 が良かったわん（指したのは ▲5六歩）"),
+    ], summary: "分かれ目は 1 か所だわん。「次の場面」で順に見よう", pending: false)
+
+    /// Loads every time it opens (a game between people is reviewed after it ends: 「作っているところ」 changes).
+    func show(gameId id: Int) async {
+        open = true
+        gameId = id
+        review = nil
+        failure = nil
+        index = 0
+        show = .played
+        if offline() { review = Self.demo; return }
+        let (status, data) = await api.minigameRaw("GET", path: "\(path())/games/\(id)/review")
+        let body = try? api.decoder.decode(Body.self, from: data)
+        guard gameId == id else { return }
+        if status == 200, let r = body?.review { review = r } else {
+            failure = status == 0 ? "通信できませんでした" : (body?.error ?? "振り返りを読み込めませんでした")
+        }
+    }
+
+    func close() { open = false }
+
+    var moment: ShogiReviewMoment? {
+        guard let r = review, r.moments.indices.contains(index) else { return nil }
+        return r.moments[index]
+    }
+
+    func go(_ delta: Int) {
+        guard let r = review else { return }
+        index = min(max(0, index + delta), max(0, r.moments.count - 1))
+        show = .played
+    }
+
+    /// The text in the coach band.
+    var text: String {
+        guard let m = moment else { return failure ?? review?.summary ?? "" }
+        switch show {
+        case .before: return "📍 \(m.ply)手目の前の局面だわん。自分ならどう指す？"
+        case .best: return m.textBest ?? m.textPlayed
+        case .played: return m.textPlayed
+        }
+    }
+
+    /// The board's `state` message (read only).
+    func stateMessage(names: (black: String, white: String), maxHeight: CGFloat?, dark: Bool) -> [String: Any] {
+        guard let m = moment else { return ["type": "state"] }
+        let sfen: String
+        let last: ShogiGame.LastMove?
+        switch show {
+        case .before: sfen = m.sfenBefore; last = m.lastBefore
+        case .best: sfen = m.sfenBest ?? m.sfenPlayed; last = m.sfenBest != nil ? m.best : m.played
+        case .played: sfen = m.sfenPlayed; last = m.played
+        }
+        let side = m.sideColor
+        var s: [String: Any] = [
+            "type": "state",
+            "sfen": sfen,
+            "my_color": NSNull(),
+            "can_move": false,
+            "can_hint": false,
+            "legal_moves": [String](),
+            "last_move": last.map { ["usi": $0.usi, "label": $0.label] as [String: Any] } ?? NSNull(),
+            "orientation": side.rawValue,
+            "settings": ["confirm_move": false, "move_hints": false],
+            "compact": false,
+            "theme": dark ? "dark" : "light",
+            "show_close": false,
+            "hide_band": true,
+            "top_label": side == .black ? names.white : names.black,
+            "bottom_label": side == .black ? names.black : names.white,
+        ]
+        if let maxHeight { s["max_height"] = max(160, Int(maxHeight) - 12) }
+        return s
+    }
+
+    var commentaryMessage: [String: Any] {
+        let t = text
+        return ["type": "commentary", "text": t.isEmpty ? NSNull() : t, "eval_cp": NSNull(), "source": "coach"]
+    }
+
+    /// A key that changes whenever the board must be redrawn.
+    var revision: Int { index * 3 + (Show.allCases.firstIndex(of: show) ?? 0) }
 }

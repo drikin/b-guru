@@ -14,6 +14,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.util.UUID
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -38,6 +39,8 @@ class ShogiStore(private val api: ApiClient, context: Context) {
     var basePath = "/api/agent/shogi"; private set
     /** 🧩 練習問題（詰将棋・手筋）. Not a game: open any time. */
     val puzzles by lazy { ShogiPuzzleStore(api, { basePath }, { demo }) }
+    /** 🔍 盤で振り返り: my turning points of an ended game. */
+    val reviews by lazy { ShogiReviewStore(api, { basePath }, { demo }) }
     var boardUrl = "/shogi-board/index.html"; private set
 
     var me by mutableStateOf<String?>(null); private set
@@ -174,6 +177,7 @@ class ShogiStore(private val api: ApiClient, context: Context) {
     // MARK: navigation
 
     fun select(id: Long?) {
+        if (id != selectedId) reviews.open = false
         selectedId = id
         detail = detail?.takeIf { it.id == id }
         if (id != null) {
@@ -570,5 +574,93 @@ class ShogiPuzzleStore(private val api: ApiClient, private val base: () -> Strin
     companion object {
         const val DEMO_SFEN = "4k4/9/4P4/9/9/9/9/9/K8 b G 1"
         val TIER_NAMES = listOf("", "入門", "初級", "中級", "上級")
+    }
+}
+
+// MARK: 🔍 盤で振り返り
+
+data class ShogiReviewMoment(
+    val ply: Int,
+    val side: String,
+    val played: ShogiLastMove,
+    val best: ShogiLastMove?,
+    val sfenBefore: String,
+    val lastBefore: ShogiLastMove?,
+    val sfenPlayed: String,
+    val sfenBest: String?,
+    val textPlayed: String,
+    val textBest: String?,
+)
+
+/** My turning points of an ended game on the board (the web's ReviewView.tsx): one moment at a time, the position
+ *  before / after my move / after the better move. Read only (GET games/{id}/review). */
+class ShogiReviewStore(private val api: ApiClient, private val base: () -> String, private val demo: () -> Boolean) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    enum class Show { BEFORE, PLAYED, BEST }
+
+    var open by mutableStateOf(false)
+    var gameId by mutableStateOf<Long?>(null); private set
+    var moments by mutableStateOf<List<ShogiReviewMoment>?>(null); private set
+    var summary by mutableStateOf(""); private set
+    var failure by mutableStateOf<String?>(null); private set
+    var index by mutableIntStateOf(0); private set
+    var show by mutableStateOf(Show.PLAYED)
+
+    private fun str(o: JsonObject?, k: String) = (o?.get(k) as? JsonPrimitive)?.contentOrNull
+    private fun move(o: JsonObject?, k: String) = (o?.get(k) as? JsonObject)?.let { ShogiLastMove(str(it, "usi") ?: "", str(it, "label") ?: "") }
+
+    /** Loads every time it opens (a game between people is reviewed after it ends: 「作っているところ」 changes). */
+    fun show(id: Long) {
+        open = true
+        gameId = id; moments = null; failure = null; index = 0; show = Show.PLAYED
+        if (demo()) { moments = listOf(DEMO); summary = "分かれ目は 1 か所だわん。「次の場面」で順に見よう"; return }
+        scope.launch {
+            val (status, o) = try { api.shogiReview(id, base()) } catch (e: CancellationException) { throw e } catch (_: Exception) { 0 to null }
+            if (gameId != id) return@launch
+            val r = o?.get("review") as? JsonObject
+            if (status != 200 || r == null) {
+                failure = if (status == 0) "通信できませんでした" else str(o, "error") ?: "振り返りを読み込めませんでした"
+                return@launch
+            }
+            summary = str(r, "summary") ?: ""
+            moments = (r["moments"] as? JsonArray).orEmpty().mapNotNull { e ->
+                val m = e as? JsonObject ?: return@mapNotNull null
+                val played = move(m, "played") ?: return@mapNotNull null
+                ShogiReviewMoment(
+                    ply = (m["ply"] as? JsonPrimitive)?.intOrNull ?: 0, side = str(m, "side") ?: "black", played = played, best = move(m, "best"),
+                    sfenBefore = str(m, "sfen_before") ?: return@mapNotNull null, lastBefore = move(m, "last_before"),
+                    sfenPlayed = str(m, "sfen_played") ?: return@mapNotNull null, sfenBest = str(m, "sfen_best"),
+                    textPlayed = str(m, "text_played") ?: "", textBest = str(m, "text_best"),
+                )
+            }
+        }
+    }
+
+    val moment: ShogiReviewMoment? get() = moments?.getOrNull(index)
+
+    fun go(delta: Int) {
+        val n = moments?.size ?: return
+        index = (index + delta).coerceIn(0, (n - 1).coerceAtLeast(0)); show = Show.PLAYED
+    }
+
+    /** The position, the marked move and the words for what is shown. */
+    fun view(): Triple<String, ShogiLastMove?, String>? {
+        val m = moment ?: return null
+        return when {
+            show == Show.BEFORE -> Triple(m.sfenBefore, m.lastBefore, "📍 ${m.ply}手目の前の局面だわん。自分ならどう指す？")
+            show == Show.BEST && m.sfenBest != null -> Triple(m.sfenBest, m.best, m.textBest ?: m.textPlayed)
+            else -> Triple(m.sfenPlayed, m.played, m.textPlayed)
+        }
+    }
+
+    companion object {
+        val DEMO = ShogiReviewMoment(
+            ply = 1, side = "black", played = ShogiLastMove("5g5f", "▲5六歩"), best = ShogiLastMove("7g7f", "▲7六歩"),
+            sfenBefore = "lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1", lastBefore = null,
+            sfenPlayed = "lnsgkgsnl/1r5b1/ppppppppp/9/9/4P4/PPPP1PPPP/1B5R1/LNSGKGSNL w - 2",
+            sfenBest = "lnsgkgsnl/1r5b1/ppppppppp/9/9/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL w - 2",
+            textPlayed = "📍 1手目 ▲5六歩（−3.0）。「良かった手」で▲7六歩を見てみよう",
+            textBest = "💡 1手目は ▲7六歩 が良かったわん（指したのは ▲5六歩）",
+        )
     }
 }

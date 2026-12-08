@@ -241,7 +241,7 @@ async function runCoach(gameId: number, ply: number): Promise<void> {
 /** 感想戦を作る最小の手数（短すぎる対局は送らない）。 */
 export const REVIEW_MIN_PLY = 16;
 /** 人どうしの対局で読む局面の上限（それより長い対局は最初の分だけ）。 */
-const REVIEW_MAX_POSITIONS = 200;
+export const REVIEW_MAX_POSITIONS = 200;
 
 function queueReview(gameId: number): void {
   const next = (coachChains.get(gameId) ?? Promise.resolve())
@@ -343,8 +343,9 @@ async function runReview(gameId: number): Promise<void> {
         missedMate: (vb ?? 0) >= 9000 && (va ?? 0) < 9000,
       });
       await pool.query(
-        `INSERT INTO shogi_coach_moves (game_id, ply, uid, loss, best_usi, best_label) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (game_id, ply) DO NOTHING`,
-        [gameId, m.ply, uid, loss, before.best, moves.at(-1)?.bestLabel ?? null]
+        `INSERT INTO shogi_coach_moves (game_id, ply, uid, loss, kind, best_usi, best_label) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (game_id, ply) DO NOTHING`,
+        // kind は 🔍 盤で振り返りの一言に使う（詰み逃し・タダで取られる形）
+        [gameId, m.ply, uid, loss, moves.at(-1)?.missedMate ? "missed_mate" : moves.at(-1)?.hung ? "hung" : null, before.best, moves.at(-1)?.bestLabel ?? null]
       );
     }
     const lv = bSide ? (await pool.query(`SELECT level_before, level_after FROM shogi_coach_games WHERE game_id = $1`, [gameId])).rows[0] : null;

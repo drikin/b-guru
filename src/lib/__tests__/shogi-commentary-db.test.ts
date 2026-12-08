@@ -459,6 +459,60 @@ d("☗ ビーグルの実況（DB）", () => {
     expect((await sql(`SELECT count(*)::int AS n FROM shogi_coach_reviews WHERE game_id = $1`, [id])).rows[0].n).toBe(2);
   });
 
+  it("🔍 盤で振り返り: 終わった対局の自分の分かれ目だけ（本人だけ・終局後だけ）", async () => {
+    m.cmt._setCommentaryAiForTest(async () => "いい勝負だわん");
+    const { id, black, white } = await startGame();
+    const rules = await import("../shogi-rules");
+    let g = gameOf(await call(black, "GET", `games/${id}`));
+    for (let i = 0; i < 16; i++) {
+      const who = g.ply % 2 === 0 ? black : white;
+      const usi = rules.legalUsi(g.sfen).find((u) => !u.includes("*"))!;
+      await play(id, who, usi, g.ply);
+      g = gameOf(await call(black, "GET", `games/${id}`));
+    }
+    await settle();
+    // 対局中は使えない
+    expect((await call(black, "GET", `games/${id}/review`)).status).toBe(409);
+    expect((await call(black, "POST", `games/${id}/resign`)).status).toBe(200);
+    await settle();
+    await settle();
+    // 先手の 3 手目を「大きな損・ほかに良い手があった」にする（読みの結果に頼らない）
+    const mv3 = (await sql(`SELECT usi, sfen_after FROM shogi_moves WHERE game_id = $1 AND ply = 2`, [id])).rows[0];
+    const played3 = (await sql(`SELECT usi FROM shogi_moves WHERE game_id = $1 AND ply = 3`, [id])).rows[0].usi as string;
+    const alt = rules.legalUsi(mv3.sfen_after as string).find((u) => u !== played3 && !u.includes("*"))!;
+    await sql(`UPDATE shogi_coach_moves SET loss = 900, best_usi = $2, best_label = '☗テスト' WHERE game_id = $1 AND ply = 3`, [id, alt]);
+    await sql(`UPDATE shogi_coach_moves SET loss = 0 WHERE game_id = $1 AND ply <> 3`, [id]);
+
+    const out = (await call(black, "GET", `games/${id}/review`)) as { status: number; body: { review: Record<string, any> } }; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(out.status).toBe(200);
+    const rv = out.body.review;
+    expect(rv.side).toBe("black");
+    expect(rv.pending).toBe(false);
+    expect(rv.moments.map((x: { ply: number }) => x.ply)).toEqual([3]);
+    expect(rv.moments[0].best.usi).toBe(alt);
+    expect(rv.moments[0].sfen_before).toBe(mv3.sfen_after);
+    expect(rv.summary).toContain("1 か所");
+    // 後手の分かれ目は先手には見えない・後手は自分の手だけ（ここでは損なし）
+    const w = (await call(white, "GET", `games/${id}/review`)) as { status: number; body: { review: Record<string, any> } }; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(w.body.review.side).toBe("white");
+    expect(w.body.review.moments).toEqual([]);
+    expect(w.body.review.summary).toContain("大きなミスはなかった");
+    // 対局していない人は見られない
+    expect((await call(c, "GET", `games/${id}/review`)).status).toBe(403);
+
+    // 人どうしの対局で感想戦の記録がまだ揃っていなければ「作っているところ」。読めなかった行（損なし）は「ミスなし」と言わない
+    await sql(`DELETE FROM shogi_coach_moves WHERE game_id = $1 AND uid = $2 AND ply > 5`, [id, black.userId]);
+    const p1 = (await call(black, "GET", `games/${id}/review`)) as { body: { review: Record<string, any> } }; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(p1.body.review.pending).toBe(true);
+    expect(p1.body.review.summary).toContain("作っている");
+    await sql(`UPDATE shogi_games SET ended_at = now() - interval '2 hours' WHERE id = $1`, [id]);
+    await sql(`UPDATE shogi_coach_moves SET loss = NULL WHERE game_id = $1`, [id]);
+    const p2 = (await call(black, "GET", `games/${id}/review`)) as { body: { review: Record<string, any> } }; // eslint-disable-line @typescript-eslint/no-explicit-any
+    expect(p2.body.review.pending).toBe(false);
+    expect(p2.body.review.moments).toEqual([]);
+    expect(p2.body.review.summary).toContain("記録がない");
+  });
+
   it("公開前: 見せる人（オーナー）が対局者でも観戦中でもない対局は AI を呼ばない（ひな形だけ）。観戦を始めたら呼ぶ", async () => {
     let calls = 0;
     m.cmt._setCommentaryAiForTest(async () => {

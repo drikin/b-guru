@@ -3457,6 +3457,38 @@ console.log("\nS3. 🧩 練習問題（詰将棋・手筋）");
   }
 }
 
+// ------------------------------------------------------------ 🔍 盤で振り返り
+// 2026-12-07: 終わった自分の対局の分かれ目を盤で見る（GET games/{id}/review、本人だけ・終局後）。本番では対局しない:
+// 最近終わった対局で、自分の対局なら形（side・moments・summary）を、人の対局なら 403 を、ない番号なら 404 を見る。
+console.log("\nS4. 🔍 盤で振り返り（本人だけ）");
+{
+  const rv = await page
+    .evaluate(`(async () => {
+      const l = await fetch('/api/shogi/games?status=ended', { cache: 'no-store' }).catch(() => null);
+      if (!l || l.status !== 200) return { list: l ? l.status : 0 };
+      const b = await l.json();
+      const me = b.me && b.me.user_id;
+      const mine = (b.games || []).find((g) => g.black && g.white && (g.black.user_id === me || g.white.user_id === me));
+      const other = (b.games || []).find((g) => g.black && g.white && g.black.user_id !== me && g.white.user_id !== me);
+      const get = async (id) => {
+        const r = await fetch('/api/shogi/games/' + id + '/review', { cache: 'no-store' });
+        const j = await r.json().catch(() => null);
+        return { status: r.status, side: j && j.review && j.review.side, moments: j && j.review ? Array.isArray(j.review.moments) : null, summary: !!(j && j.review && j.review.summary) };
+      };
+      return { list: 200, mine: mine ? await get(mine.id) : null, other: other ? await get(other.id) : null, missing: (await get(999999999)).status };
+    })()`)
+    .catch((e) => ({ error: String(e) }));
+  if (rv.list === 404) {
+    console.log("  [skip] shogi is off");
+  } else {
+    check("GET games/{id}/review: 404 for a game that does not exist", rv.missing === 404, JSON.stringify(rv));
+    if (rv.other) check("GET games/{id}/review: 403 for someone else's game (only the players see it)", rv.other.status === 403, JSON.stringify(rv.other));
+    else console.log("  [skip] no ended game of other members in the list");
+    if (rv.mine) check("GET games/{id}/review: my ended game answers side, moments and a summary", rv.mine.status === 200 && !!rv.mine.side && rv.mine.moments === true && rv.mine.summary, JSON.stringify(rv.mine));
+    else console.log("  [skip] the E2E member has no ended game");
+  }
+}
+
 // ------------------------------------------------------------ 🎮 散財ダッシュ（MINIGAME_ENABLED）
 // 2026-10-21: ミニゲームは MINIGAME_ENABLED で切り替える（未設定 = 誰にも出さない）。無効の間は 🎮 が出ず、
 // API は 404。ゲームの静的ファイル（アプリの WebView 用）はフラグに関係なく配られる。有効なら 🎮 はアイコンだけで、

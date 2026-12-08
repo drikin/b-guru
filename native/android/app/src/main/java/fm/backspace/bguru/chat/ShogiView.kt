@@ -166,6 +166,7 @@ fun ShogiSegmentLabel(shogi: ShogiStore) {
 fun ShogiBackHandler(shogi: ShogiStore) {
     BackHandler(enabled = shogi.open) {
         when {
+            shogi.selectedId != null && shogi.reviews.open && shogi.reviews.gameId == shogi.selectedId -> shogi.reviews.open = false
             shogi.selectedId != null -> shogi.select(null)
             shogi.puzzles.open -> shogi.puzzles.open = false
             else -> shogi.open = false
@@ -192,6 +193,8 @@ fun ShogiPanel(store: ChatStore, visible: Boolean, maxHeight: androidx.compose.u
                     }
                     g == null -> { GameTabs(shogi); Text("読み込み中…", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     g.status == "open" || g.status == "offered" -> { GameTabs(shogi); PendingGame(shogi, g) }
+                    g.isEnded && shogi.reviews.open && shogi.reviews.gameId == g.id ->
+                        ReviewView(shogi, g, boardMax = (maxHeight - GAME_BAND - 44.dp).coerceAtLeast(160.dp))
                     // A board (and its WebView) per game: switching games starts a fresh page.
                     else -> androidx.compose.runtime.key(g.id) { GameView(store, g, visible, onScreen, boardMax = (maxHeight - GAME_BAND).coerceAtLeast(160.dp)) }
                 }
@@ -423,6 +426,11 @@ private fun GameView(store: ChatStore, g: ShogiGame, visible: Boolean, onScreen:
             } else if (again) {
                 Button(enabled = !shogi.busy, onClick = { focus.clearFocus(true); shogi.create("blitz", rematchOf = g.id) }, contentPadding = PaddingValues(horizontal = 10.dp), modifier = Modifier.height(32.dp)) {
                     Text("再戦", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            if (my != null && g.ply >= 2) {
+                TextButton(onClick = { focus.clearFocus(true); shogi.reviews.show(g.id) }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(32.dp)) {
+                    Text("🔍 振り返り", style = MaterialTheme.typography.labelMedium)
                 }
             }
             TextButton(onClick = { focus.clearFocus(true); shogi.select(null) }, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.height(32.dp)) { Text("閉じる", style = MaterialTheme.typography.labelMedium) }
@@ -803,6 +811,68 @@ private const val BOARD_BODY_PADDING = 12
 
 /** Hidden for now (drikin 2026-10-21「最近の結果は一旦非表示」); the server keeps them. */
 private const val SHOW_RECENT = false
+
+// MARK: 🔍 盤で振り返り
+
+/** My turning points of an ended game (the web's ReviewView.tsx): 指す前 / 指した手 / 良かった手 on a read-only
+ *  board, the words in the coach band, ◀ 前の場面 / 次の場面 ▶ under it. */
+@Composable
+private fun ReviewView(shogi: ShogiStore, g: ShogiGame, boardMax: androidx.compose.ui.unit.Dp) {
+    val rv = shogi.reviews
+    val dark = isSystemInDarkTheme()
+    val board = remember { BoardHost() }
+    val list = rv.moments
+    val m = rv.moment
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TabChip("‹ 対局に戻る", selected = false) { rv.open = false }
+            val title = if (list.isNullOrEmpty()) "🔍 振り返り" else "🔍 振り返り・分かれ目 ${rv.index + 1} / ${list.size}"
+            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+        val v = rv.view()
+        if (m != null && v != null) {
+            val (sfen, last, text) = v
+            val names = g.black?.name.orEmpty() to g.white?.name.orEmpty()
+            val top = if (m.side == "black") names.second else names.first
+            val bottom = if (m.side == "black") names.first else names.second
+            val state = ShogiLogic.stateMessage(
+                sfen = sfen, myColor = null, canMove = false, lastMove = last, orientation = m.side,
+                confirmMove = false, moveHints = false, compact = false, theme = if (dark) "dark" else "light",
+                topLabel = null, bottomLabel = null, hideBand = true,
+            )
+            val room = boardMax.value.toInt()
+            ShogiBoardWeb(
+                host = board,
+                maxHeight = (room - BOARD_BODY_PADDING).coerceAtLeast(120),
+                available = room,
+                boardUrl = shogi.boardUrl,
+                demo = shogi.demo,
+                theme = if (dark) "dark" else "light",
+                compact = false,
+                state = state,
+                stateEpoch = rv.index * 3 + rv.show.ordinal,
+                topLabel = top,
+                bottomLabel = bottom,
+                commentary = ShogiCommentary(gameId = g.id, ply = m.ply, moveLabel = "", text = text, evalCp = null, source = "coach", at = ""),
+                onMove = { _, _ -> },
+                onHint = {},
+                onFlip = {},
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                for ((s, label) in listOf(ShogiReviewStore.Show.BEFORE to "指す前", ShogiReviewStore.Show.PLAYED to "指した手", ShogiReviewStore.Show.BEST to "良かった手")) {
+                    TabChip(label, selected = rv.show == s) { if (s != ShogiReviewStore.Show.BEST || m.sfenBest != null) rv.show = s }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                OutlinedButton(enabled = rv.index > 0, onClick = { rv.go(-1) }) { Text("◀ 前の場面") }
+                OutlinedButton(enabled = rv.index < (list?.size ?: 1) - 1, onClick = { rv.go(1) }) { Text("次の場面 ▶") }
+            }
+        } else {
+            Text(rv.failure ?: if (list == null) "読み込み中…" else rv.summary, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
 
 // MARK: 🧩 練習問題
 

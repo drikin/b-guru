@@ -343,6 +343,38 @@ export async function shogiPuzzleApi<T>(path: string, body?: unknown): Promise<{
   }
 }
 
+/** 🔍 盤で振り返り（GET games/{id}/review の review。本人だけ・終局後）。 */
+export type ShogiReviewMoment = {
+  ply: number;
+  side: Side;
+  loss: number;
+  why: "missed_mate" | "hung" | null;
+  played: { usi: string; label: string };
+  best: { usi: string; label: string } | null;
+  sfen_before: string;
+  last_before: { usi: string; label: string } | null;
+  sfen_played: string;
+  sfen_best: string | null;
+  text_played: string;
+  text_best: string | null;
+};
+export type ShogiReview = { game_id: number; side: Side; moments: ShogiReviewMoment[]; summary: string; pending: boolean };
+
+export async function shogiReviewApi(id: number): Promise<{ status: number; body: { review?: ShogiReview; error?: string } | null }> {
+  try {
+    const r = await fetch(`/api/shogi/games/${id}/review`, { cache: "no-store" });
+    let b: { review?: ShogiReview; error?: string } | null = null;
+    try {
+      b = (await r.json()) as { review?: ShogiReview; error?: string };
+    } catch {
+      /* not json */
+    }
+    return { status: r.status, body: b };
+  } catch {
+    return { status: 0, body: null };
+  }
+}
+
 /** 指す。手数が合わない（409）ときは最新の状態に戻す（配信と同じ扱い）。 */
 /** ☗ コーチの 💡 ヒント（ビーグル戦の自分の番）。答えは実況の帯に coach で届く（配信）。失敗だけ知らせる。 */
 export async function requestShogiHint(id: number): Promise<void> {

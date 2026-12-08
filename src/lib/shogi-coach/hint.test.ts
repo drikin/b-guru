@@ -81,6 +81,7 @@ describe("感想戦", () => {
     expect(pins.map((l) => l.split(" ")[1])).toEqual(["11手目", "21手目", "31手目"]);
     expect(t).toContain("☗2四飛（駒をタダで取られる形） → ☗2八飛が良かった（−9.0）");
     expect(t).toContain("タダで取られないか");
+    expect(t).toContain("🔍 対局の画面の「振り返り」");
   });
 
   it("とがめた手・戦法・囲い・段階", () => {
@@ -90,6 +91,7 @@ describe("感想戦", () => {
     expect(t).toContain("25手目 ☗3三角成");
     expect(t).toContain("3 → 5 に上がった");
     expect(t).toContain("大きなミスなし");
+    expect(t).not.toContain("🔍");
   });
 
   it("言うことがなければ送らない", () => {

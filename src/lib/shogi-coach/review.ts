@@ -60,6 +60,7 @@ export function buildReview(i: ReviewInput): string | null {
       const why = m.missedMate ? "（詰みを逃した）" : m.hung ? "（駒をタダで取られる形）" : "";
       lines.push(`📍 ${m.ply}手目 ${m.label}${why}${fix}（−${pawns(m.loss as number)}）`);
     }
+    if (bad.some((m) => m.bestLabel)) lines.push("🔍 対局の画面の「振り返り」で、盤に並べて見られるわん");
   }
   if (good) {
     lines.push("");

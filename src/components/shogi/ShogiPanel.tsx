@@ -11,6 +11,7 @@ import { ActionIcon, Badge, Button, CloseButton, Group, Switch, Text, useCompute
 import { bigViewHeight, setBigView, useBigHost, useBigView } from "@/lib/big-view";
 import ShogiBoard from "./ShogiBoard";
 import PuzzleView from "./PuzzleView";
+import ReviewView from "./ReviewView";
 import {
   acceptShogiGame,
   cancelShogiGame,
@@ -401,7 +402,9 @@ function resultText(g: ShogiGameDto): string {
 // ─────────────────────────── 盤（対局・観戦・再生）
 
 function GameView({ s }: { s: ShogiSnapshot }) {
-  // 盤に渡す高さ: 上の行・ボタンを除いた残り（実際に測る）。
+  // 🔍 盤で振り返り（終わった自分の対局）。開いている間は盤の代わりに出す。
+  const [review, setReview] = useState(false);
+  // 盤に渡す高さ: 上の行・ボタンを除いた残り（実際に測る）。振り返りから戻ると盤の箱が作り直されるので測り直す。
   const boardBox = useRef<HTMLDivElement>(null);
   const [boardMax, setBoardMax] = useState<number | undefined>(undefined);
   useEffect(() => {
@@ -412,7 +415,7 @@ function GameView({ s }: { s: ShogiSnapshot }) {
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [review]);
   const listed = s.games.find((g) => g.id === s.selectedId) ?? null;
   const d = s.detail && s.detail.id === s.selectedId ? s.detail : null;
   const g: ShogiGameDto | null = d ?? listed;
@@ -470,6 +473,10 @@ function GameView({ s }: { s: ShogiSnapshot }) {
   const boardCommentary = cm ? { text: cm.text, evalCp: cm.eval_cp, mate: cm.mate, ply: cm.ply, moveLabel: cm.move_label, coach: cm.source === "coach" } : null;
   const opponent = my === "black" ? g.white : my === "white" ? g.black : null;
   const vsBeagle = opponent?.name === BEAGLE_NAME;
+
+  if (review && ended && my) {
+    return <ReviewView key={g.id} gameId={g.id} names={{ black: g.black?.name ?? "先手", white: g.white?.name ?? "後手" }} onClose={() => setReview(false)} />;
+  }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, flex: 1, minHeight: 0 }}>
@@ -563,6 +570,11 @@ function GameView({ s }: { s: ShogiSnapshot }) {
         {ended && my && vsBeagle && (
           <Button size="compact-xs" variant="light" color="orange" disabled={s.busy} onClick={() => void startBeagleGame(g.mode, g.id)}>
             🐶 もう一局（先後交代）
+          </Button>
+        )}
+        {ended && my && g.ply >= 2 && (
+          <Button size="compact-xs" variant="light" color="teal" onClick={() => setReview(true)}>
+            🔍 振り返り
           </Button>
         )}
         {(ended || moves.length > 0) && g.black && (

@@ -25,7 +25,9 @@ struct ShogiScreen: View {
                         .accessibilityLabel("お知らせを閉じる")
                 }
             }
-            if let g = shogi.selected {
+            if let g = shogi.selected, g.isEnded, shogi.reviews.open, shogi.reviews.gameId == g.id {
+                ShogiReviewView(shogi: shogi, rv: shogi.reviews, game: g)
+            } else if let g = shogi.selected {
                 if g.status == "open" || g.status == "offered" {
                     ShogiOfferView(shogi: shogi, game: g)
                 } else {
@@ -394,6 +396,11 @@ struct ShogiGameView: View {
                             .buttonStyle(.borderedProminent).tint(Color.accentGreen)
                     }
                 }
+                if my != nil, g.ply >= 2 {
+                    Button("🔍 振り返り") { Task { await shogi.reviews.show(gameId: g.id) } }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("shogiReview")
+                }
                 Button("閉じる") { shogi.select(nil) }.buttonStyle(.bordered)
             }
             .controlSize(.small)
@@ -527,6 +534,85 @@ struct ShogiExpandButton: View {
         .buttonStyle(.borderless)
         .help(expanded ? "元の大きさに戻す" : "大きく表示")
         .accessibilityLabel(expanded ? "元の大きさに戻す" : "大きく表示")
+    }
+}
+
+// MARK: - 🔍 盤で振り返り
+
+/// My turning points of an ended game (src/components/shogi/ReviewView.tsx on the web): one moment at a time,
+/// 指す前 / 指した手 / 良かった手 on a read-only board, the words in the coach band.
+struct ShogiReviewView: View {
+    let shogi: ShogiStore
+    @Bindable var rv: ShogiReviewStore
+    let game: ShogiGame
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.featureFillsPage) private var fillsPage
+    @State private var boardHeight: CGFloat = 0
+
+    private var boardMax: CGFloat? {
+        guard shogi.areaHeight > 0 else { return nil }
+        if fillsPage { return max(220, shogi.areaHeight - 150) }
+        let share: CGFloat = shogi.expanded ? RoomZoom.expandedHeight : shogi.areaHeight < 760 ? 0.52 : 0.6
+        return max(220, shogi.areaHeight * share - 60)
+    }
+
+    private var title: String {
+        guard let r = rv.review, !r.moments.isEmpty else { return "🔍 振り返り" }
+        return "🔍 振り返り・分かれ目 \(rv.index + 1) / \(r.moments.count)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(title).font(.app(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("対局に戻る") { rv.close() }.buttonStyle(.borderless).font(.app(.caption))
+            }
+            if let m = rv.moment {
+                let names = (black: game.black?.name ?? "先手", white: game.white?.name ?? "後手")
+                let state = rv.stateMessage(names: names, maxHeight: boardMax, dark: scheme == .dark)
+                ShogiBoardWebView(
+                    url: boardURL,
+                    state: ShogiPuzzleView.json(state),
+                    stateKey: ShogiPuzzleView.json(state),
+                    revision: rv.revision,
+                    labels: ShogiPuzzleView.json(["type": "labels", "top_label": state["top_label"] ?? "", "bottom_label": state["bottom_label"] ?? ""]),
+                    commentary: ShogiPuzzleView.json(rv.commentaryMessage),
+                    onMove: { _, _ in },
+                    onFlip: { _ in },
+                    onHint: {},
+                    height: $boardHeight
+                )
+                .frame(height: boardHeight > 0 ? boardHeight : (boardMax ?? 360))
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel("振り返りの将棋盤")
+                Picker("局面", selection: $rv.show) {
+                    Text("指す前").tag(ShogiReviewStore.Show.before)
+                    Text("指した手").tag(ShogiReviewStore.Show.played)
+                    Text("良かった手").tag(ShogiReviewStore.Show.best).disabled(m.sfenBest == nil)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityIdentifier("shogiReviewShow")
+                HStack(spacing: 8) {
+                    Button("◀ 前の場面") { rv.go(-1) }.buttonStyle(.bordered).disabled(rv.index == 0)
+                    Button("次の場面 ▶") { rv.go(1) }.buttonStyle(.bordered)
+                        .disabled(rv.index >= (rv.review?.moments.count ?? 1) - 1)
+                }
+                .controlSize(.small)
+                .frame(maxWidth: .infinity)
+            } else {
+                Text(rv.review == nil && rv.failure == nil ? "読み込み中…" : rv.text)
+                    .font(.app(.callout)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity).padding(.vertical, 20)
+            }
+        }
+    }
+
+    private var boardURL: URL {
+        var c = URLComponents(url: shogi.boardURL, resolvingAgainstBaseURL: false)
+        c?.queryItems = [URLQueryItem(name: "theme", value: scheme == .dark ? "dark" : "light")]
+        return c?.url ?? shogi.boardURL
     }
 }
 
