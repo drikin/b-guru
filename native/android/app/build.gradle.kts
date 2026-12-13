@@ -28,7 +28,11 @@ tasks.named("preBuild") { dependsOn(demoWebAssets) }
 
 android {
     namespace = "fm.backspace.bguru.chat"
-    compileSdk = 37
+    // 37.1: Compose 1.13 (BOM 2026.12.00) needs it — 1.13 fixes the pager crash 「LayoutNode not found in RectList」
+    // (b/556335791; 部室 → 台本 → レコード棚 のスワイプで落ちる, 2026-12-13). Only the SDK compiled against; targetSdk stays.
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "fm.backspace.bguru.chat"
@@ -106,7 +110,7 @@ android {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2026.08.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
