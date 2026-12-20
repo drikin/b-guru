@@ -14,7 +14,7 @@ const LOCKED: { key: string; icon: string; label: string; about: string }[] = [
   { key: "bookmarks", icon: "🔖", label: "ブックマーク", about: "投稿を自分用にとっておけます。" },
   { key: "chat", icon: "💬", label: "チャット", about: "番組を聞きながら、リアルタイムにおしゃべりできます。" },
   { key: "dm", icon: "✉️", label: "DM", about: "会員どうしで 1 対 1 やグループで話せます。" },
-  { key: "drinews", icon: "📮", label: "ドリニュース", about: "ドリキンのニュースレターを読めます。" },
+  { key: "drinews", icon: "📮", label: "ドリ日記", about: "ドリキンの日記を読めます。" },
   { key: "clubs", icon: "🏷", label: "部活", about: "好きな話題ごとの部活で集まれます。" },
 ];
 

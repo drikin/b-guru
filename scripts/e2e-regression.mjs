@@ -1086,7 +1086,7 @@ check(
 // every non-feed view, not just that the panel renders.
 console.log("\n6i. Every nav view loads its own data");
 const navViews = [
-  { label: "ドリニュース", api: "/api/drinews", emptyText: "まだドリニュースがありません" },
+  { label: "ドリ日記", api: "/api/drinews", emptyText: "まだドリ日記がありません" },
 ];
 for (const v of navViews) {
   const calls = [];

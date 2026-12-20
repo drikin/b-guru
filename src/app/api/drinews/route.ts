@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
   const email = await getSessionEmail();
   if (!email) return NextResponse.json({ error: "ログインが必要です" }, { status: 401 });
   if (!isDrikin(email)) {
-    return NextResponse.json({ error: "ドリニュースの投稿はドリキンのみ可能です" }, { status: 403 });
+    return NextResponse.json({ error: "ドリ日記の投稿はドリキンのみ可能です" }, { status: 403 });
   }
 
   let body: { title?: string; bodyMd?: string; bodyHtml?: string; headerImage?: string | null };

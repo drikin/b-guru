@@ -200,10 +200,10 @@ function nextJst18Date(): { y: number; mo: number; d: number } {
   };
 }
 
-/** Auto title for the next episode: "2026年8月10日号". */
+/** Auto title for the next entry: "ドリ日記 2026年12月22日"（2026-12 にドリニュースから改名。過去の号の題名はそのまま）. */
 function drinewsNextTitle(): string {
   const { y, mo, d } = nextJst18Date();
-  return `${y}年${mo}月${d}日号`;
+  return `ドリ日記 ${y}年${mo}月${d}日`;
 }
 
 
@@ -242,7 +242,7 @@ const NAV_ITEMS: { key: string; label: string; icon: string }[] = [
   { key: "feed", label: "タイムライン", icon: "🏠" },
   // エピソード / ギャラリー / 記事 のメニューは drikin 指定で削除（2026-08-27）。
   // 各ビュー（?filter=images/links/episodes 等）自体は残る。
-  { key: "drinews", label: "ドリニュース", icon: "📮" },
+  { key: "drinews", label: "ドリ日記", icon: "📮" },
 ];
 
 // External-link menu bookmarks are DB-backed (admins manage them from the UI).
@@ -14142,7 +14142,7 @@ export default function Home() {
                 <Paper p="md" radius="md" withBorder shadow="sm">
                   <Group justify="space-between" align="center" mb="sm">
                     <Text fw={700} size="lg" c="inherit">
-                      {dnEditing.id ? "ドリニュース編集" : "新規ドリニュース"}
+                      {dnEditing.id ? "ドリ日記を編集" : "新しいドリ日記"}
                     </Text>
                     <Button variant="subtle" size="xs" color="gray" onClick={dnCloseEditor}>
                       ← 一覧へ戻る
@@ -14150,7 +14150,7 @@ export default function Home() {
                   </Group>
                   <TextInput
                     label="タイトル"
-                    placeholder="ドリニュースのタイトル"
+                    placeholder="ドリ日記のタイトル"
                     value={dnEditorTitle}
                     onChange={(e) => setDnEditorTitle(e.currentTarget.value)}
                     mb="sm"
@@ -14216,7 +14216,7 @@ export default function Home() {
                   </Box>
                   <Textarea
                     label="本文（マークダウン）"
-                    placeholder="今日のドリニュース…（通勤電車でサクッと読める 2,000字 前後が目安 / 上限 5,000字）"
+                    placeholder="今日のドリ日記…（上限 5,000字）"
                     autosize
                     minRows={14}
                     maxRows={28}
@@ -14415,7 +14415,7 @@ export default function Home() {
                 <>
                   <Group justify="space-between" align="center">
                     <Title order={3} c="inherit">
-                      📮 ドリニュース
+                      📮 ドリ日記
                     </Title>
                     {dnIsDrikin && (
                       <Button size="sm" color="green" onClick={dnStartNew} leftSection={<span style={{ fontSize: "1rem" }}>＋</span>}>
@@ -14431,7 +14431,7 @@ export default function Home() {
                   {dnLoading ? (
                     <Text c="dimmed">読み込み中…</Text>
                   ) : dnArticles.length === 0 ? (
-                    <Text c="dimmed">まだドリニュースがありません。</Text>
+                    <Text c="dimmed">まだドリ日記がありません。</Text>
                   ) : (
                     dnArticles.map((a) => (
                       <Paper

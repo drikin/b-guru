@@ -48,6 +48,11 @@ export interface DrinewsComment {
   createdAt: string;
 }
 
+/** 見出し・件名用の題名。新しい記事は題名に「ドリ日記」が入っているので重ねない（過去の号は「2026年8月10日号」）。 */
+export function drinewsHeading(title: string): string {
+  return title.startsWith("ドリ日記") ? title : `ドリ日記: ${title}`;
+}
+
 export function isDrikin(email: string): boolean {
   return email.toLowerCase() === DRINEWS_AUTHOR_EMAIL.toLowerCase();
 }
@@ -160,8 +165,8 @@ export const FEED_SYSTEM_NAME = "ビーグル";
 export async function postDrinewsToFeed(article: DrinewsArticle): Promise<void> {
   const portalUrl = process.env.DRINEWS_PORTAL_URL || "https://bsm.backspace.fm";
   const link = `${portalUrl}/?drinews=${article.id}`;
-  const text = `📮 ドリニュース更新: ${article.title}\n${link}`;
-  const urlPreview = JSON.stringify({ url: link, title: article.title, siteName: "ドリニュース" });
+  const text = `📮 ${drinewsHeading(article.title)}\n${link}`;
+  const urlPreview = JSON.stringify({ url: link, title: article.title, siteName: "ドリ日記" });
   await pool.query(
     `INSERT INTO posts (author_email, author_name, text, url_preview, source_ghost_id, drinews_article_id, created_at)
      VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, now()))
@@ -388,12 +393,12 @@ export async function sendDrinewsEmail(article: DrinewsArticle): Promise<{
     try {
       await sendEmail({
         to,
-        subject: `📮 ドリニュース: ${article.title}`,
+        subject: `📮 ${drinewsHeading(article.title)}`,
         text: `${article.title}\n\n${article.headerImage ? `${portalUrl}${article.headerImage}\n\n` : ""}${stripHtml(article.bodyHtml)}\n\n━━━━━━━━━━━━━━━━━━━━━━\n💬 この記事にコメントする／サイトで読む:\n${portalUrl}/?drinews=${article.id}\n━━━━━━━━━━━━━━━━━━━━━━`,
         html: `
           <div style="font-family: 'Hiragino Sans','Meiryo',sans-serif; max-width: 620px; margin: 0 auto; color:#111827;">
             <div style="background:#15803d; color:#fff; padding:18px 24px; border-radius:10px 10px 0 0;">
-              <div style="font-size:13px; opacity:0.8;">📮 ドリニュース</div>
+              <div style="font-size:13px; opacity:0.8;">📮 ドリ日記</div>
               <h1 style="margin:4px 0 0; font-size:22px; line-height:1.4;">${escapeHtml(article.title)}</h1>
             </div>
             ${article.headerImage ? `<img src="${portalUrl}${article.headerImage}" alt="" style="width:100%; display:block; border:0; border-bottom:1px solid #e5e7eb;" />` : ""}

@@ -11,8 +11,8 @@ export interface ProofreadResult {
   raw: string;
 }
 
-const SYSTEM_PROMPT = `あなたはドリキンの日刊ニュースレター「ドリニュース」の編集者・校正担当です。
-ドリニュースはマークダウンで書かれ、会員に読まれる軽い読み物です。3〜5分でサクッと読める分量が目安ですが、**無理に短くしない**でください。
+const SYSTEM_PROMPT = `あなたはドリキンの日記「ドリ日記」の編集者・校正担当です。
+ドリ日記はマークダウンで書かれ、会員に読まれる軽い読み物です。3〜5分でサクッと読める分量が目安ですが、**無理に短くしない**でください。
 与えられた本文（もしくはメモ・箇条書き）を、以下の指針で校正・整形してください：
 
 1. 内容をそのまま活かす。**オリジナルの内容・情報・事実・言いたいことを尊重し、勝手に増やさない・削らない**。
@@ -33,7 +33,7 @@ export async function proofreadDrinews(input: { title?: string; bodyMd: string }
   const userText = [
     input.title ? `タイトル案: ${input.title}` : "",
     "",
-    input.bodyMd.trim() || "（本文なし。ドリニュースの話題・メモを書いてください）",
+    input.bodyMd.trim() || "（本文なし。ドリ日記の話題・メモを書いてください）",
   ].join("\n");
 
   const result = await sakuraChat({
