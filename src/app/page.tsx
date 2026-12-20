@@ -128,6 +128,10 @@ import {
 import { createDeferredRefresh } from "@/lib/deferred-refresh";
 import { memberKey, noteMentions, rememberMyself, useKnownMembers, useMemberSearch } from "@/lib/member-search-client";
 import { useStableHandler } from "@/lib/use-stable-handler";
+import { useUiB } from "@/lib/ui-b";
+import { type NavLayout, loadNavLayout, saveNavLayout, visibleNavKeys } from "@/lib/nav-layout";
+import { NavIcon } from "@/components/NavIcon";
+import { NavCustomizeModal } from "@/components/NavCustomizeModal";
 
 /** Who is online (GET /api/presence and the SSE presence event's `members`). */
 type OnlineMember = { userId: string; name: string | null; avatar?: string | null; visible?: boolean | null };
@@ -6767,6 +6771,15 @@ export default function Home() {
   const [clubManagerOpen, setClubManagerOpen] = useState(false); // admin「部活管理」モーダル
   const [onlineOthersOpen, setOnlineOthersOpen] = useState(false); // 右のオンライン: 離席中などを開くか
   const [settingsOpen, setSettingsOpen] = useState(false); // ⚙ 設定（左サイドバーから移した設定をまとめる）
+  // 新しいデザイン（案 B・希望者だけ）と、左の列の並び順・表示（2026-12-20 オーナー）。
+  const [uiB, setUiB] = useUiB();
+  const [navLayout, setNavLayout] = useState<NavLayout>({ order: [], hidden: [] });
+  const [navCustomOpen, setNavCustomOpen] = useState(false);
+  useEffect(() => setNavLayout(loadNavLayout()), []);
+  const changeNavLayout = useCallback((next: NavLayout | null) => {
+    saveNavLayout(next);
+    setNavLayout(next ?? { order: [], hidden: [] });
+  }, []);
   const [mutedWordsOpen, setMutedWordsOpen] = useState(false); // NG ワード（本人の設定、drikin 2026-10-29）
 
   const loadClubCounts = useCallback(() => {
@@ -10444,6 +10457,23 @@ export default function Home() {
         ]),
     ...(dmEnabled ? [{ value: "dm", label: "DM", icon: "✉️", right: <DmNavUnread /> }] : []),
   ];
+  // 左の列の既定の並び（並べ替え・表示切り替えの元）。
+  const navDefaultKeys = ["feed", "neta", "script", ...feedTabRows.map((t) => t.value), ...NAV_ITEMS.filter((i) => i.key !== "feed").map((i) => i.key)];
+  const navLabels: Record<string, string> = { feed: "タイムライン", neta: "ネタ帳", script: "台本" };
+  for (const t of feedTabRows) navLabels[t.value] = t.label;
+  for (const i of NAV_ITEMS) navLabels[i.key] ??= i.label;
+  // 新しいデザインの上の帯に出す、いまの画面の名前（見出しはタイトルだけ）。
+  const viewTitle = profileUserId
+    ? "プロフィール"
+    : activeNav === "feed"
+      ? feedTab === "timeline"
+        ? clubFilter === null
+          ? "タイムライン"
+          : clubFilter === CLUB_UNSET
+            ? "未設定"
+            : (clubLabel(clubFilter) ?? "タイムライン")
+        : (navLabels[feedTab] ?? "タイムライン")
+      : (navLabels[activeNav] ?? "B-guru");
   useEffect(() => {
     if (!macApp || !chatView) return;
     chatViewRef.current = false;
@@ -10993,7 +11023,8 @@ export default function Home() {
       className="appshell-center"
       header={{ height: 56 }}
       navbar={{ width: { base: 220, lg: 250 }, breakpoint: "sm", collapsed: { mobile: !navOpened } }}
-      aside={{ width: { base: 280, lg: 300 }, breakpoint: "lg", collapsed: { mobile: !asideOpened } }}
+      // 新しいデザインでは右の列をどの幅でも引き出しにする（上の帯のボタンで開く）。
+      aside={{ width: { base: 280, lg: 300 }, breakpoint: uiB ? "100000px" : "lg", collapsed: { mobile: !asideOpened } }}
       padding={0}
     >
       <VoiceMini hidden={showChatView} onOpenChat={() => setChatView(true)} />
@@ -11050,6 +11081,7 @@ export default function Home() {
               }}
               aria-label="メニューを開く"
               hiddenFrom="sm"
+              data-cx="header-menu-logo"
               style={{
                 cursor: "pointer",
                 background: "transparent",
@@ -11071,6 +11103,11 @@ export default function Home() {
               />
               {auth && <FeedNewBadge />}
             </UnstyledButton>
+            {uiB && (
+              <Text component="h1" fw={700} size="lg" truncate data-cx="ui-b-title" style={{ margin: 0, color: "var(--text-heading)", maxWidth: "52vw" }}>
+                {viewTitle}
+              </Text>
+            )}
           </Group>
           {/* Center: beagle logo on desktop */}
           <UnstyledButton
@@ -11083,6 +11120,7 @@ export default function Home() {
             }}
             aria-label="タイムラインへ戻る"
             visibleFrom="sm"
+            data-cx="header-logo"
             style={{
               cursor: "pointer",
               background: "transparent",
@@ -11109,13 +11147,54 @@ export default function Home() {
             </UnstyledButton>
           {/* Right: hamburger (mobile/tablet) — opens the right sidebar + unread badge. Kept. */}
           <Group gap="sm" wrap="nowrap">
-            <Burger
-              opened={asideOpened}
-              onClick={() => setAsideOpened((o) => !o)}
-              size="sm"
-              hiddenFrom="lg"
-              aria-label="右パネルを開く"
-            />
+            {uiB ? (
+              <>
+                {/* 新しいデザイン: 右の列（さがす・通知・いまいる人・投票）はどの幅でも引き出し。
+                    🔔 は自分あての通知の数を赤で出し、押すと引き出しを開く（閉じるのは右の列のボタンか外側）。 */}
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  size="lg"
+                  data-cx="ui-b-bell"
+                  aria-label={notifUnread > 0 ? `通知 ${notifUnread} 件` : "通知"}
+                  onClick={() => {
+                    setNavOpened(false);
+                    setAsideOpened(true);
+                  }}
+                  style={{ position: "relative", color: "var(--text-secondary)" }}
+                >
+                  <NavIcon name="bell" size={20} />
+                  {notifUnread > 0 && (
+                    <span className="ui-b-count" aria-hidden="true">
+                      {notifUnread > 9 ? "9+" : notifUnread}
+                    </span>
+                  )}
+                </ActionIcon>
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  size="lg"
+                  data-cx="ui-b-panel"
+                  aria-label={asideOpened ? "右の列を閉じる" : "右の列を開く（さがす・いまいる人）"}
+                  aria-expanded={asideOpened}
+                  onClick={() => {
+                    setNavOpened(false);
+                    setAsideOpened((o) => !o);
+                  }}
+                  style={{ color: asideOpened ? "var(--text-green)" : "var(--text-secondary)" }}
+                >
+                  <NavIcon name="panel" size={20} />
+                </ActionIcon>
+              </>
+            ) : (
+              <Burger
+                opened={asideOpened}
+                onClick={() => setAsideOpened((o) => !o)}
+                size="sm"
+                hiddenFrom="lg"
+                aria-label="右パネルを開く"
+              />
+            )}
           </Group>
         </div>
       </AppShell.Header>
@@ -11149,113 +11228,99 @@ export default function Home() {
       <AppShell.Navbar data-cx="navbar" p="xs" style={{ background: "var(--bg-primary)", borderRight: "1px solid var(--border-default)" }}>
         <ScrollArea>
           <Stack gap={2}>
-            {NAV_ITEMS.map((item) => {
-              const active = item.key === "feed" ? activeNav === "feed" && feedTab === "timeline" : activeNav === item.key;
-              return (
-                <Fragment key={item.key}>
-                  <NavLink
-                    active={active}
-                    label={item.label}
-                    leftSection={<span>{item.icon}</span>}
-                    data-cx={item.key === "feed" ? "feedtab" : undefined}
-                    data-tab={item.key === "feed" ? "timeline" : undefined}
-                    onClick={() => {
-                      // Switching views from the sidebar must also close the
-                      // profile / right panel — ProfileView takes render priority
-                      // over the feed, so a stale profileUserId would keep covering
-                      // the newly selected view (reported bug, 2026-08-19).
-                      setProfileUserId(null);
-                      setAsideOpened(false);
-                      if (item.key === "feed") {
-                        // "タイムライン" should always return to the full timeline
-                        // (closing any open thread) and scroll to top — matching the
-                        // in-feed "タイムラインに戻る" button so the two feel consistent.
-                        goHome();
-                      } else {
-                        setActiveNav(item.key);
-                      }
-                      setNavOpened(false);
-                    }}
-                    style={{
-                      borderRadius: 8,
-                      marginBottom: 2,
-                      ...(active ? { background: "var(--bg-tinted)", color: "var(--text-green)", fontWeight: 600 } : {}),
-                    }}
-                  />
-                  {/* 📝 ネタ帳（bsm.backspace.fm/neta）はタイムラインの次、上から 2 番目（2026-11-14 オーナー）。同じタブで開く。 */}
-                  {item.key === "feed" && (
-                    <NavLink
-                      component="a"
-                      href="/neta"
-                      active={activeNav === "neta"}
-                      label="ネタ帳"
-                      leftSection={<span>📝</span>}
-                      data-cx="nav-neta"
-                      onClick={(e: React.MouseEvent) => {
-                        // メインの列をネタ帳に（2026-11-14 オーナー）。⌘クリックなどは /neta を新しいタブで。
-                        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-                        e.preventDefault();
-                        setProfileUserId(null);
-                        setAsideOpened(false);
-                        setActiveNav("neta");
-                        setNavOpened(false);
-                      }}
-                      style={{
-                        borderRadius: 8,
-                        marginBottom: 2,
-                        ...(activeNav === "neta" ? { background: "var(--bg-tinted)", color: "var(--text-green)", fontWeight: 600 } : {}),
-                      }}
-                    />
-                  )}
-                  {/* 📜 台本（ネタ帳の次。有料会員は読める・出演者＝管理者が直す。2026-11-14 オーナー） */}
-                  {item.key === "feed" && (
-                    <NavLink
-                      component="a"
-                      href="/neta/script"
-                      active={activeNav === "script"}
-                      label="台本"
-                      leftSection={<span>📜</span>}
-                      data-cx="nav-script"
-                      onClick={(e: React.MouseEvent) => {
-                        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-                        e.preventDefault();
-                        setProfileUserId(null);
-                        setAsideOpened(false);
-                        setActiveNav("script");
-                        setNavOpened(false);
-                      }}
-                      style={{
-                        borderRadius: 8,
-                        marginBottom: 2,
-                        ...(activeNav === "script" ? { background: "var(--bg-tinted)", color: "var(--text-green)", fontWeight: 600 } : {}),
-                      }}
-                    />
-                  )}
-                  {/* 上のタブ（☆・🔖・チャット・✉️ DM）をタイムラインの下に（2026-11-08 オーナー）。スマホは上のタブのまま。 */}
-                  {item.key === "feed" &&
-                    feedTabRows.map((t) => {
-                      const on = activeNav === "feed" && feedTab === t.value;
-                      return (
-                        <NavLink
-                          key={t.value}
-                          active={on}
-                          label={t.label}
-                          leftSection={<span>{t.icon}</span>}
-                          rightSection={t.right}
-                          data-cx="feedtab"
-                          data-tab={t.value}
-                          onClick={() => selectFeedTab(t.value)}
-                          style={{
-                            borderRadius: 8,
-                            marginBottom: 2,
-                            ...(on ? { background: "var(--bg-tinted)", color: "var(--text-green)", fontWeight: 600 } : {}),
-                          }}
-                        />
-                      );
-                    })}
-                </Fragment>
+            {(() => {
+              // 左の列の項目。並び順と表示・非表示は人ごとに変えられる（NavCustomizeModal）。
+              // 既定の順は今までと同じ: タイムライン → ネタ帳 → 台本 → ☆・🔖・チャット・DM → ドリニュース。
+              const navStyle = (on: boolean) => ({
+                borderRadius: 8,
+                marginBottom: 2,
+                ...(on ? { background: "var(--bg-tinted)", color: "var(--text-green)", fontWeight: 600 } : {}),
+              });
+              const icon = (k: string, emoji: string) => (uiB ? <NavIcon name={k} /> : <span>{emoji}</span>);
+              const go = (k: string) => {
+                setProfileUserId(null);
+                setAsideOpened(false);
+                setActiveNav(k);
+                setNavOpened(false);
+              };
+              const entries: Record<string, ReactNode> = {};
+              const feedOn = activeNav === "feed" && feedTab === "timeline";
+              entries.feed = (
+                <NavLink
+                  key="feed"
+                  active={feedOn}
+                  label="タイムライン"
+                  leftSection={icon("feed", "🏠")}
+                  data-cx="feedtab"
+                  data-tab="timeline"
+                  onClick={() => {
+                    // Switching views from the sidebar must also close the
+                    // profile / right panel — ProfileView takes render priority
+                    // over the feed (reported bug, 2026-08-19). "タイムライン"
+                    // always returns to the full timeline and scrolls to top.
+                    setProfileUserId(null);
+                    setAsideOpened(false);
+                    goHome();
+                    setNavOpened(false);
+                  }}
+                  style={navStyle(feedOn)}
+                />
               );
-            })}
+              // 📝 ネタ帳・📜 台本は同じタブで開く（⌘クリックなどは新しいタブで。2026-11-14 オーナー）。
+              for (const [k, label, emoji, href] of [
+                ["neta", "ネタ帳", "📝", "/neta"],
+                ["script", "台本", "📜", "/neta/script"],
+              ] as const) {
+                entries[k] = (
+                  <NavLink
+                    key={k}
+                    component="a"
+                    href={href}
+                    active={activeNav === k}
+                    label={label}
+                    leftSection={icon(k, emoji)}
+                    data-cx={`nav-${k}`}
+                    onClick={(e: React.MouseEvent) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                      e.preventDefault();
+                      go(k);
+                    }}
+                    style={navStyle(activeNav === k)}
+                  />
+                );
+              }
+              // ☆・🔖・チャット・✉️ DM（2026-11-08 オーナー: 上のタブをタイムラインの下に。スマホは上のタブのまま）。
+              for (const t of feedTabRows) {
+                const on = activeNav === "feed" && feedTab === t.value;
+                entries[t.value] = (
+                  <NavLink
+                    key={t.value}
+                    active={on}
+                    label={t.label}
+                    leftSection={icon(t.value, t.icon)}
+                    rightSection={t.right}
+                    data-cx="feedtab"
+                    data-tab={t.value}
+                    onClick={() => selectFeedTab(t.value)}
+                    style={navStyle(on)}
+                  />
+                );
+              }
+              for (const item of NAV_ITEMS) {
+                if (item.key === "feed") continue;
+                entries[item.key] = (
+                  <NavLink
+                    key={item.key}
+                    active={activeNav === item.key}
+                    label={item.label}
+                    leftSection={icon(item.key, item.icon)}
+                    onClick={() => go(item.key)}
+                    style={navStyle(activeNav === item.key)}
+                  />
+                );
+              }
+              return visibleNavKeys(navDefaultKeys, navLayout).map((k) => entries[k] ?? null);
+            })()}
 
             {/* 部活（左サイドバー・カテゴリアコーディオン + 検索） */}
             <Divider my="xs" />
@@ -11442,6 +11507,13 @@ export default function Home() {
         </ScrollArea>
         {/* ⚙ 設定（2026-11-08 オーナー「左サイドバーがかなり雑多になってきているので、設定系は全部設定画面にまとめませんか？」）。
             以前は左サイドバーの下に並べていた表示・読み上げ・未読・通知・NG ワード・連携をここに集めた。 */}
+        <NavCustomizeModal
+          opened={navCustomOpen}
+          onClose={() => setNavCustomOpen(false)}
+          items={navDefaultKeys.map((k) => ({ key: k, label: navLabels[k] ?? k }))}
+          layout={navLayout}
+          onChange={changeNavLayout}
+        />
         <Modal opened={settingsOpen} onClose={() => setSettingsOpen(false)} title="設定" size="md" centered data-cx="settings-modal">
           <Stack gap={0}>
           <Text size="xs" fw={700} c="dimmed" px={12} pt="sm" pb={2}>表示</Text>
@@ -11452,6 +11524,27 @@ export default function Home() {
             </Group>
             <Switch checked={isDark} onChange={() => toggleColorScheme()} aria-label="ダークモード" size="sm" />
           </Group>
+          <Group wrap="nowrap" align="center" justify="space-between" style={{ padding: "10px 12px", borderRadius: 8 }}>
+            <Group gap="sm" wrap="nowrap" align="center">
+              <span style={{ lineHeight: 1 }}>🐶</span>
+              <span style={{ color: "var(--text-primary)", fontSize: "0.875rem" }}>新しいデザイン（試験中）</span>
+            </Group>
+            <Switch checked={uiB} onChange={(e) => setUiB(e.currentTarget.checked)} aria-label="新しいデザイン（試験中）" size="sm" data-cx="ui-b-switch" />
+          </Group>
+          <UnstyledButton
+            data-cx="nav-customize-open"
+            onClick={() => {
+              setSettingsOpen(false);
+              setNavCustomOpen(true);
+            }}
+            style={{ padding: "10px 12px", borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}
+          >
+            <Group gap="sm" wrap="nowrap" align="center">
+              <span style={{ lineHeight: 1 }}>↕️</span>
+              <span style={{ color: "var(--text-primary)", fontSize: "0.875rem" }}>メニューの並び順と表示</span>
+            </Group>
+            <span aria-hidden="true" style={{ color: "var(--text-muted)" }}>›</span>
+          </UnstyledButton>
         {/* 文字サイズ（小・中・大・特大）— ダークモードの直下、区切り線なし。
             iOS の PWA で文字が小さく感じる問題への対策。
             2行レイアウト: 1行目にラベル、2行目にボタンを横いっぱいに等幅で並べる。
@@ -11649,7 +11742,7 @@ export default function Home() {
 
       {/* Right sidebar: visible only on very wide screens. Hosts the pinned-post
        *  summary cards (pins were moved here from the timeline). */}
-      <AppShell.Aside data-cx="aside" p="md" style={{ background: "var(--bg-primary)", borderLeft: "1px solid var(--border-default)" }}>
+      <AppShell.Aside data-cx="aside" data-open={asideOpened ? "true" : undefined} inert={uiB && !asideOpened ? true : undefined} p="md" style={{ background: "var(--bg-primary)", borderLeft: "1px solid var(--border-default)" }}>
         {/* offsetScrollbars: スクロールバー出現時もコンテンツがスクロールバーと重ならないよう、スクロールバー分を確保する（drikin 指摘 2026-08） */}
         <ScrollArea offsetScrollbars scrollbarSize={8}>
           <Stack pr="4" gap="sm">

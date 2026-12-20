@@ -1,3 +1,4 @@
+import { UI_EARLY_SCRIPT } from "@/lib/ui-b-early";
 import type { Metadata, Viewport } from "next";
 import { MantineProvider, createTheme } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
@@ -98,6 +99,7 @@ export default function RootLayout({
         {/* Start /api/auth/me + the default feed while the JS downloads
             (see lib/early-fetch.ts for the measurements and the fallbacks). */}
         <script dangerouslySetInnerHTML={{ __html: EARLY_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: UI_EARLY_SCRIPT }} />
         {/*
          * The two stylesheets are render-blocking. Preloading them lets the
          * browser start the download in parallel with the JS chunks instead of

@@ -541,3 +541,74 @@ body {
    チャット全体が横スクロールした。2026-10-22。e2e の「chat never scrolls sideways」で見張る） */
 .bguru-chat-view .mantine-ScrollArea-viewport { overflow-x: hidden !important; }
 .bguru-chat-view .mantine-ScrollArea-content { display: block !important; min-width: 0 !important; width: 100% !important; }
+
+/* ===== 新しいデザイン（案 B「二列と引き出し」・緑と犬、2026-12-20 オーナーが選択） =====
+ * <html data-ui="b"> のときだけ効く（設定の「新しいデザイン（試験中）」または ?ui=b）。
+ * 今の見た目には何も足さない。動きは控えめ（毎日使う画面）で、端末の「動きを減らす」に従う。 */
+html[data-ui="b"] .appshell-center {
+  /* 右の列がない分、全体を少し狭めて中央に寄せる */
+  --shell-w: 1080px;
+}
+@media (min-width: 75em) {
+  html[data-ui="b"] .appshell-center [data-cx="main"] {
+    padding-inline-end: var(--shell-m) !important;
+  }
+}
+/* 右の列はどの幅でも画面の右端から出る引き出し（中央寄せの余白ぶん内側に出さない） */
+html[data-ui="b"] .appshell-center [data-cx="aside"] {
+  inset-inline-end: 0 !important;
+  box-shadow: -6px 0 20px rgba(15, 23, 42, 0.12);
+  transition-duration: 160ms !important;
+}
+/* 読み込み直後（切り替え幅が効く前）にも右の列を出さない。開いたときだけ出す。 */
+html[data-ui="b"] .appshell-center [data-cx="aside"]:not([data-open]) {
+  transform: translateX(100%) !important;
+}
+/* 左の列: 地の色を少しだけ変え、項目の高さをそろえる */
+html[data-ui="b"] [data-cx="navbar"] {
+  background: var(--bg-subtle) !important;
+}
+html[data-ui="b"] [data-cx="navbar"] .mantine-NavLink-root {
+  min-height: 36px;
+  padding-block: 6px;
+}
+html[data-ui="b"] [data-cx="navbar"] .mantine-NavLink-section[data-position="left"] {
+  color: var(--text-secondary);
+}
+html[data-ui="b"] [data-cx="navbar"] .mantine-NavLink-root[data-active] .mantine-NavLink-section[data-position="left"] {
+  color: var(--text-green);
+}
+/* 上の帯: 左に犬とタイトル、右に 🔔 と右の列のボタン（中央の犬は左へ） */
+@media (min-width: 48em) {
+  html[data-ui="b"] [data-cx="header"] [data-cx="header-logo"] {
+    left: calc(var(--shell-m) + 16px) !important;
+    transform: translateY(-50%) !important;
+  }
+  html[data-ui="b"] [data-cx="header"] [data-cx="ui-b-title"] {
+    margin-inline-start: calc(var(--shell-m) + 28px + 10px) !important;
+  }
+}
+html[data-ui="b"] [data-cx="header"] {
+  box-shadow: none;
+}
+.ui-b-count {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="b"] .appshell-center [data-cx="aside"],
+  html[data-ui="b"] [data-cx="header"] {
+    transition: none !important;
+  }
+}

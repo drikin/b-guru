@@ -3646,6 +3646,43 @@ console.log("\nV. 📺 YouTube 共同鑑賞（WATCH_ENABLED）");
   }
 }
 
+// 新しいデザイン（案 B・試験中、2026-12-20）。?ui=b で切り替わり、右の列は 🔔 / 右の列のボタンで開く引き出しになる。
+// 読むだけ（投稿・既読・設定の保存はしない）。この context の localStorage だけが変わる。
+console.log("\nUI-B. 新しいデザイン（試験中）");
+{
+  const bctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await bctx.addCookies([{ name: "bsm_session", value: SESSION, domain: new URL(BASE_URL).hostname, path: "/", secure: BASE_URL.startsWith("https"), httpOnly: true }]);
+  const bp = await bctx.newPage();
+  const bErrs = [];
+  bp.on("pageerror", (e) => bErrs.push(e.message));
+  await bp.goto(BASE_URL + "/?ui=b", { waitUntil: "networkidle", timeout: 60000 });
+  await bp.waitForTimeout(2500);
+  const st = await bp.evaluate(() => {
+    const a = document.querySelector('[data-cx="aside"]')?.getBoundingClientRect();
+    return {
+      ui: document.documentElement.dataset.ui || "",
+      title: document.querySelector('[data-cx="ui-b-title"]')?.textContent || "",
+      asideLeft: a ? Math.round(a.left) : -1,
+      bell: !!document.querySelector('[data-cx="ui-b-bell"]'),
+      posts: document.querySelectorAll("[data-post-id]").length,
+      overflow: document.documentElement.scrollWidth > innerWidth,
+    };
+  });
+  check("UI-B: ?ui=b で新しいデザインになる", st.ui === "b" && st.title === "タイムライン" && st.bell, JSON.stringify(st));
+  check("UI-B: 右の列は閉じていて、タイムラインが出る", st.asideLeft >= 1279 && st.posts > 0, `asideLeft=${st.asideLeft} posts=${st.posts}`);
+  check("UI-B: 横にはみ出さない", !st.overflow);
+  await bp.click('[data-cx="ui-b-panel"]');
+  await bp.waitForTimeout(600);
+  const open = await bp.evaluate(() => Math.round(document.querySelector('[data-cx="aside"]').getBoundingClientRect().left));
+  check("UI-B: ボタンで右の列が開く", open < 1100 && open > 900, `left=${open}`);
+  await bp.goto(BASE_URL + "/?ui=old", { waitUntil: "networkidle", timeout: 60000 });
+  await bp.waitForTimeout(1500);
+  const back = await bp.evaluate(() => ({ ui: document.documentElement.dataset.ui || "", asideLeft: Math.round(document.querySelector('[data-cx="aside"]').getBoundingClientRect().left) }));
+  check("UI-B: ?ui=old で今のデザインに戻る（右の列がいつも出る）", back.ui === "" && back.asideLeft < 1279, JSON.stringify(back));
+  check("UI-B: ページのエラーなし", bErrs.length === 0, bErrs.slice(0, 2).join(" | "));
+  await bctx.close();
+}
+
 await browser.close();
 
 console.log(`\n=== ${results.length - failed}/${results.length} passed ===\n`);
