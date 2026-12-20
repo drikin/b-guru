@@ -612,3 +612,70 @@ html[data-ui="b"] [data-cx="header"] {
     transition: none !important;
   }
 }
+
+/* 新しいデザイン: チャットを横に並べる（広い画面だけ。html[data-chat-side] は page.tsx が付ける）。
+ * タイムラインの右に 400px のチャットの列。右の引き出し（さがす・通知）はこの上に重なる。 */
+.ui-b-chat-side {
+  display: none;
+}
+@media (min-width: 75em) {
+  html[data-ui="b"][data-chat-side] .appshell-center {
+    --shell-w: 1480px;
+    --chat-side-w: 400px;
+  }
+  html[data-ui="b"][data-chat-side] .appshell-center [data-cx="main"] {
+    padding-inline-end: calc(var(--shell-m) + var(--chat-side-w)) !important;
+  }
+  html[data-ui="b"][data-chat-side] .ui-b-chat-side {
+    position: fixed;
+    top: var(--app-shell-header-height, 56px);
+    bottom: 0;
+    right: var(--shell-m);
+    width: var(--chat-side-w);
+    z-index: 99;
+    display: flex;
+    flex-direction: column;
+    padding-inline: 12px;
+    background: var(--mantine-color-body);
+    border-inline-start: 1px solid var(--border-default);
+  }
+}
+.ui-b-chat-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  font-weight: 700;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+.ui-b-chat-side .bguru-chat-view {
+  min-height: 0;
+}
+/* 上の帯はスクロールで隠れる（2026-09-27 の決まり）。新しいデザインでは左の列と横のチャットに地の色があり、
+ * 帯の抜けた 56px が空いた帯として目立つ（2026-12-20 オーナー「スクロールした時のサイドバーの動きが変」）。
+ * 帯と同じ速さで上に詰める。 */
+@media (min-width: 48em) {
+  html[data-ui="b"] .appshell-center [data-cx="navbar"],
+  html[data-ui="b"][data-chat-side] .ui-b-chat-side {
+    transition: top 180ms ease, height 180ms ease;
+  }
+  html[data-ui="b"] .appshell-center:has([data-cx="header"][data-hidden]) [data-cx="navbar"] {
+    top: 0 !important;
+    height: 100dvh !important;
+  }
+  html[data-ui="b"][data-chat-side] .appshell-center:has([data-cx="header"][data-hidden]) .ui-b-chat-side {
+    top: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="b"] .appshell-center [data-cx="navbar"],
+  html[data-ui="b"][data-chat-side] .ui-b-chat-side {
+    transition: none !important;
+  }
+}
+/* 横のチャットは 400px なので、機能のボタン（部室・将棋…）は折り返して全部見せる */
+.ui-b-chat-side [data-cx="overlay-switches"] {
+  flex-wrap: wrap;
+  padding-inline: 0 !important;
+}

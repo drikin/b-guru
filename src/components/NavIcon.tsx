@@ -14,6 +14,8 @@ const P: Record<string, string> = {
   sort: "M8 5v14M8 5L5 8M8 5l3 3M16 19V5M16 19l-3-3M16 19l3-3",
   up: "M6 15l6-6 6 6",
   down: "M6 9l6 6 6-6",
+  chatside: "M3 5h7v14H3zM13 6h8v9h-4l-4 3z",
+  close: "M6 6l12 12M18 6L6 18",
 };
 
 export function NavIcon({ name, size = 18 }: { name: string; size?: number }) {

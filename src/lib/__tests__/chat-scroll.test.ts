@@ -30,18 +30,18 @@ import path from "path";
 const ROOT = path.resolve(__dirname, "../../..");
 const page = readFileSync(path.join(ROOT, "src/app/page.tsx"), "utf8");
 
-/** The dedicated open-transition effect (deps: [chatView]). */
+/** The dedicated open-transition effect (deps: [chatPlace] — where the chat is shown: main column or the side column). */
 function openEffect(): string {
   const start = page.indexOf("// The open-transition pin lives in its OWN effect");
   expect(start).toBeGreaterThan(-1);
-  const end = page.indexOf("}, [chatView]);", start);
+  const end = page.indexOf("}, [chatPlace]);", start);
   expect(end).toBeGreaterThan(start);
   return page.slice(start, end);
 }
 
-/** The follow-on-new-message effect (deps: [chatMessages, chatView]). */
+/** The follow-on-new-message effect (deps: [chatMessages, chatPlace]). */
 function followEffect(): string {
-  const start = page.indexOf("const chatWasOpenRef = useRef(false);");
+  const start = page.indexOf("const chatWasOpenRef = useRef<");
   expect(start).toBeGreaterThan(-1);
   const end = page.indexOf("// Track whether the chat list is currently scrolled", start);
   expect(end).toBeGreaterThan(start);
@@ -49,7 +49,7 @@ function followEffect(): string {
 }
 
 describe("chat opens at the bottom", () => {
-  it("has a dedicated effect keyed only on chatView", () => {
+  it("has a dedicated effect keyed only on chatPlace", () => {
     const body = openEffect();
     // Keyed on chatView alone — NOT on chatMessages, or loading the messages
     // tears the observer down before late content arrives. Strip comments
@@ -58,7 +58,7 @@ describe("chat opens at the bottom", () => {
       .split("\n")
       .filter((l) => !l.trim().startsWith("//"))
       .join("\n");
-    expect(code).toContain("if (!chatView) return;");
+    expect(code).toContain("if (!chatPlace) return;");
     expect(code).not.toContain("chatMessages");
   });
 

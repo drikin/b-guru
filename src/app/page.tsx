@@ -128,7 +128,7 @@ import {
 import { createDeferredRefresh } from "@/lib/deferred-refresh";
 import { memberKey, noteMentions, rememberMyself, useKnownMembers, useMemberSearch } from "@/lib/member-search-client";
 import { useStableHandler } from "@/lib/use-stable-handler";
-import { useUiB } from "@/lib/ui-b";
+import { useChatSidePref, useChatSideWide, useUiB } from "@/lib/ui-b";
 import { type NavLayout, loadNavLayout, saveNavLayout, visibleNavKeys } from "@/lib/nav-layout";
 import { NavIcon } from "@/components/NavIcon";
 import { NavCustomizeModal } from "@/components/NavCustomizeModal";
@@ -5797,6 +5797,23 @@ export default function Home() {
   // replaces the old "wave" (👋) feature: the bubble sits where the wave
   // animation used to float, and clicking an online member opens the chat.
   const [chatView, setChatView] = useState(false);
+  // 新しいデザイン（案 B）と「チャットを横に並べる」（広い画面だけ・中央がチャットのときは出さない）。
+  const [uiB, setUiB] = useUiB();
+  const [chatSidePref, setChatSidePref] = useChatSidePref();
+  const chatSideWide = useChatSideWide();
+  // ログインの確認が済んでから（それまではチャットの中身が描かれず、スクロールの追従などが空振りする）。
+  const chatSideOn = uiB && chatSideWide && chatSidePref && !chatView && !!auth && !checking;
+  // チャットがどこに見えているか（中央・右の列・なし）。置き場所が変わると中身が作り直されるので、
+  // スクロールの追従などはこれで掛け直す。
+  const chatPlace: "main" | "side" | null = chatView ? "main" : chatSideOn ? "side" : null;
+  const chatVisibleRef = useRef(false);
+  useEffect(() => {
+    chatVisibleRef.current = chatPlace !== null;
+  }, [chatPlace]);
+  useEffect(() => {
+    if (chatSideOn) document.documentElement.dataset.chatSide = "1";
+    else delete document.documentElement.dataset.chatSide;
+  }, [chatSideOn]);
   // ✉️ DM を上のタブに並べるか（rbtnn さん 2026-11-08）
   const dmEnabled = useDmEnabled();
   // Mac アプリの中の Web 版タイムライン（試験的、ドリキン 2026-10-31）: チャットはアプリのものを使う。
@@ -5978,6 +5995,19 @@ export default function Home() {
       setChatLoading(false);
     }
   }, []);
+
+  // 右の列にチャットを出したら、最新を読み込んで既読にする（中央で開くときの loadChat(true) と同じ）。
+  // 横の列は入れっぱなしの設定なので、裏に回ったタブでは既読にしない（他の端末の知らせを消さない）。
+  // 表に戻ったら読み込み直して既読にする。
+  useEffect(() => {
+    if (!chatSideOn) return;
+    if (document.visibilityState === "visible") loadChat(true);
+    const onVis = () => {
+      if (document.visibilityState === "visible") loadChat(true);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [chatSideOn, loadChat]);
 
   // Open the chat window (fresh history + mark read).
   const openChat = useCallback(() => {
@@ -6337,7 +6367,7 @@ export default function Home() {
   //     しちゃいます」). Only follow when already near the bottom.
   //  3. The delayed callbacks re-check, because the user may scroll during the
   //     60/240ms settle window.
-  const chatWasOpenRef = useRef(false);
+  const chatWasOpenRef = useRef<"main" | "side" | null>(null);
   // Whether the user was at (or near) the bottom *before* this render's content
   // grew. Captured during render so the effect can tell "was following" from
   // "scrolled up to read history" even though the DOM has already grown by the
@@ -6383,7 +6413,8 @@ export default function Home() {
       sameEl: chatBoundElRef.current === chatListRef.current,
     });
   }, []);
-  // The open-transition pin lives in its OWN effect, keyed only on `chatView`.
+  // The open-transition pin lives in its OWN effect, keyed only on `chatPlace`
+  // (where the chat is shown: the main column or the new design's side column; 2026-12-20).
   //
   // It used to live inside the auto-scroll effect, whose deps include
   // `chatMessages`. Loading the messages re-ran that effect, `justOpened` was
@@ -6391,7 +6422,7 @@ export default function Home() {
   // ResizeObserver — so late-arriving content was never followed (measured:
   // 3 creates, 1 disconnect, list left 376px short of the bottom).
   useEffect(() => {
-    if (!chatView) return;
+    if (!chatPlace) return;
     const el = chatListRef.current;
     if (!el) return;
     chatAtBottomRef.current = true;
@@ -6446,13 +6477,13 @@ export default function Home() {
       window.clearTimeout(t3);
       ro?.disconnect();
     };
-  }, [chatView]);
+  }, [chatPlace]);
 
   useEffect(() => {
     const el = chatListRef.current;
-    const justOpened = chatView && !chatWasOpenRef.current;
-    chatWasOpenRef.current = chatView;
-    if (!chatViewRef.current || !el) return;
+    const justOpened = chatPlace !== null && chatWasOpenRef.current !== chatPlace;
+    chatWasOpenRef.current = chatPlace;
+    if (!chatPlace || !el) return;
 
     // (1) Opening the tab is handled by the dedicated effect above.
     if (justOpened) return;
@@ -6475,7 +6506,7 @@ export default function Home() {
       window.clearTimeout(to1);
       window.clearTimeout(to2);
     };
-  }, [chatMessages, chatView]);
+  }, [chatMessages, chatPlace]);
 
   // Track whether the chat list is currently scrolled to (near) the bottom.
   // Updated on every scroll so the auto-follow effect above can decide whether
@@ -6528,21 +6559,21 @@ export default function Home() {
     onScroll();
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
-  }, [chatView]);
+  }, [chatPlace]);
 
   // Re-pin to the bottom when an image (e.g. an avatar) inside the chat list
   // loads later and grows the list — but only if the user is already at/near
   // the bottom, so scrolling up to read history is preserved.
   useEffect(() => {
     const el = chatListRef.current;
-    if (!chatViewRef.current || !el) return;
+    if (!chatPlace || !el) return;
     const onImgLoad = () => {
       const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
       if (dist < 120) el.scrollTop = el.scrollHeight;
     };
     el.addEventListener("load", onImgLoad, true);
     return () => el.removeEventListener("load", onImgLoad, true);
-  }, [chatView, chatMessages]);
+  }, [chatPlace, chatMessages]);
 
   // Remember the last timeline scroll position so we can restore it after the
   // chat view closes. We track it continuously while OUTSIDE the chat view: the
@@ -6631,7 +6662,7 @@ export default function Home() {
   // container regrows to the real bottom with no leftover gap.
   useEffect(() => {
     const el = chatViewportRef.current;
-    if (!el || !chatViewRef.current) return;
+    if (!el || !chatPlace) return;
     const vv = typeof window !== "undefined" ? window.visualViewport : null;
     const apply = () => {
       const c = chatViewportRef.current;
@@ -6658,7 +6689,7 @@ export default function Home() {
       ro.disconnect();
       window.clearTimeout(settle);
     };
-  }, [chatView]);
+  }, [chatPlace]);
 
   // Load initial chat history + unread badge on login (before opening).
   useEffect(() => {
@@ -6772,7 +6803,6 @@ export default function Home() {
   const [onlineOthersOpen, setOnlineOthersOpen] = useState(false); // 右のオンライン: 離席中などを開くか
   const [settingsOpen, setSettingsOpen] = useState(false); // ⚙ 設定（左サイドバーから移した設定をまとめる）
   // 新しいデザイン（案 B・希望者だけ）と、左の列の並び順・表示（2026-12-20 オーナー）。
-  const [uiB, setUiB] = useUiB();
   const [navLayout, setNavLayout] = useState<NavLayout>({ order: [], hidden: [] });
   const [navCustomOpen, setNavCustomOpen] = useState(false);
   useEffect(() => setNavLayout(loadNavLayout()), []);
@@ -7313,7 +7343,7 @@ export default function Home() {
         // 🍻 オフ会の音声に入っていれば読み上げる（自分の発言は読まない）。
         // チャットの読み上げ（🍻 を聞いているとき・チャット欄の 🔈 がオンのとき。自分と 🐶 の回答は読まない）。
         if (!isMine && msg.kind !== "beagle_ai") speakChat(msg);
-        if (chatViewRef.current) {
+        if (chatViewRef.current || (chatVisibleRef.current && document.visibilityState === "visible")) {
           setChatUnread(0);
           fetch("/api/chat/read", { method: "POST" }).catch(() => {});
         } else if (msg.authorId !== authRef.current.userId) {
@@ -7457,7 +7487,7 @@ export default function Home() {
       L.loadClubCatalog();
       // No loadOnline(): the stream's first presence event carries the list.
       L.loadPollWidget();
-      L.loadChat(chatViewRef.current); // recover chat missed during a disconnect
+      L.loadChat(chatViewRef.current || (chatVisibleRef.current && document.visibilityState === "visible")); // recover chat missed during a disconnect
       void loadVoice(); // and who is in the voice room
       reloadRoomIfOn(); // and the club room
       reloadShogi(); // and ☗ 将棋 (missed moves while disconnected)
@@ -11018,6 +11048,520 @@ export default function Home() {
   const topDateKey = composerGroups.length > 0 ? composerGroups[0].dateKey : null;
 
 
+  // チャットの中身。中央（チャットのタブ）か、新しいデザインの「横に並べる」右の列のどちらか一方にだけ出す
+  // （同時に 2 つ出さない: chatListRef などは 1 つの表示を前提にしている）。
+  const chatPaneEl = (
+    <div
+      key="chat-main"
+      ref={chatViewportRef}
+      className="bguru-chat-view bguru-main-fade"
+      // Drag & drop photos anywhere on the chat to attach them.
+      onDragOver={(e) => {
+        if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        if (!chatDragOver) setChatDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        const next = e.relatedTarget as Node | null;
+        if (!next || !e.currentTarget.contains(next)) setChatDragOver(false);
+      }}
+      onDrop={(e) => {
+        if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+        e.preventDefault();
+        setChatDragOver(false);
+        void addChatPhotos(Array.from(e.dataTransfer.files));
+      }}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        overflow: "hidden",
+        // Kill the browser's native pull-to-refresh inside the chat.
+        // The window is frozen at scrollY=0 here, so a downward drag
+        // at the top of the message list is exactly the gesture
+        // Android Chrome reads as "reload the page" — drikin
+        // 2026-09-23. `contain` stops the overscroll from chaining to
+        // the document, so the drag scrolls the list (or does
+        // nothing) instead of reloading. The iOS custom gesture is
+        // disabled separately via PullToRefresh's `active` prop.
+        overscrollBehavior: "contain",
+      }}
+    >
+      {/* Club room on: テキスト｜ルーム switch + map; off: the voice bar as before.
+          ☗ 将棋 and 🎮 散財ダッシュ (icons only) sit next to the switch (their own line
+          without the room); open = the board / the game above the chat log (one at a time). */}
+      {chatOverlay ? (
+        <>
+          {/* 新しい形: 2 段目はスイッチだけ、機能はログの上に重ねる（下の OverlayLayer）。 */}
+          <OverlayVoiceFallback fallback={<VoiceBar />} />
+          <OverlaySwitches />
+        </>
+      ) : (
+        <>
+          <RoomPanel fallback={<VoiceBar />} extra={(row) => <GameToggles row={row} />} />
+          <ShogiPanel />
+          <MinigamePanel />
+          <WatchPanel />
+          <OffkaiPanel />
+        </>
+      )}
+      {/* Message list (the overlay's layer sits on top of it) */}
+      <div style={{ position: "relative", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+      {chatOverlay && <OverlayLayer />}
+      <ScrollArea.Autosize
+        type="auto"
+        scrollbarSize={8}
+        offsetScrollbars
+        style={{ flex: 1, minHeight: 0 }}
+        viewportRef={chatListRef}
+      >
+        <div style={{ padding: "8px 10px", display: "flex", flexDirection: "column", gap: 6 }}>
+          {chatMessages.length === 0 && chatLoading ? (
+            <Stack align="center" gap="xs" py="lg">
+              <Loader size="sm" />
+              <Text size="sm" c="dimmed" ta="center">
+                チャットを読み込んでいます…
+              </Text>
+            </Stack>
+          ) : chatMessages.length === 0 ? (
+            <Text size="sm" c="dimmed" ta="center" py="lg">
+              まだメッセージはありません。さっそく話しかけてみましょう。
+            </Text>
+          ) : (
+            chatMessages.map((m) => {
+              // A quiet note from B-guru (who came into / left the room): one small grey line.
+              if (m.kind === "notice") {
+                return (
+                  <Text key={m.id} size="xs" c="dimmed" ta="center" py={2} style={{ lineHeight: 1.4 }}>
+                    {m.body}
+                  </Text>
+                );
+              }
+              // ☗ 将棋の対局中カード（盤の小さな絵・観戦する）。
+              if (m.kind === "shogi" && m.shogiGameId) {
+                return <ShogiChatCard key={m.id} gameId={m.shogiGameId} body={m.body} />;
+              }
+              const mine = !!auth && m.isAuthor;
+              const editing = chatEditingId === m.id;
+              const name = m.authorName ?? "";
+              // Slack-like: emoji-only messages render big.
+              const emojiOnly = !editing && isEmojiOnly(m.body);
+              const bubbleStyle = {
+                background: mine ? "var(--bg-surface)" : "var(--bg-subtle)",
+                border: mine ? "1px solid var(--border-green)" : "1px solid transparent",
+                borderRadius: mine ? "14px 14px 2px 14px" : "14px 14px 14px 2px",
+                padding: emojiOnly ? "2px 8px" : "6px 10px",
+                fontSize: emojiOnly ? 38 : "0.8125rem",
+                lineHeight: emojiOnly ? 1.15 : 1.45,
+                whiteSpace: "pre-wrap" as const,
+                wordBreak: "break-word",
+              } as const;
+              // Actions to the right of the bubble (drikin 2026-09-25).
+              // Hidden until hover so the chat stays clean, but always
+              // shown when the message already has reactions — those are
+              // content, not chrome, and must not disappear.
+              // ★ モバイルでは常時表示（hover が使えず出現条件が不明瞭という
+              //   フィードバック 2026-10-11）。hover 有無の media query は
+              //   iPhone Safari で不安定なので、JS でタッチ対応を検出して
+              //   CSS の hover 非表示ルールが適用されないようにクラスを外す。
+              const hasReactions = (chatReactions[m.id]?.length ?? 0) > 0;
+              // タッチデバイス判定: maxTouchPoints > 0（実機 Mac は 0）。
+              //   SSR 中は window が無いので false（デスクトップ扱い → hover 挙動）。
+              const touchDevice =
+                typeof window !== "undefined" &&
+                (navigator.maxTouchPoints > 0 || matchMedia("(hover: none)").matches);
+              const chatActions = m.id < 0 ? null : (
+                <Box
+                  data-cx="chat-actions"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 2,
+                    // タッチデバイスでは常時表示（hover が使えないため）。
+                    //   デスクトップは inline opacity を使わず CSS の hover
+                    //   ルールに任せる（inline が勝つと hover 表示が壊れる）。
+                    opacity: touchDevice ? 1 : hasReactions ? 1 : undefined,
+                    transition: "opacity 0.12s ease",
+                  }}
+                  className={touchDevice ? undefined : "bguru-chat-actions"}
+                >
+                  {renderChatReactionBar(m.id)}
+                  {!mine && name && (
+                    <ActionIcon
+                      size="xs"
+                      variant="subtle"
+                      color="gray"
+                      aria-label={`${name} さんに返信`}
+                      title={`${name} さんに返信（@メンション）`}
+                      onClick={() => replyChatTo(name, m)}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M9 14 4 9l5-5" />
+                        <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+                      </svg>
+                    </ActionIcon>
+                  )}
+                  {mine && (
+                    <ActionIcon
+                      size="xs"
+                      variant="subtle"
+                      color="gray"
+                      aria-label="編集"
+                      title="タイポを修正"
+                      onClick={() => startEditChat(m.id, m.body)}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 20h9" />
+                        <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                      </svg>
+                    </ActionIcon>
+                  )}
+                </Box>
+              );
+              return (
+                <div
+                  key={m.clientId ?? m.id}
+                  id={m.id > 0 ? `chat-msg-${m.id}` : undefined}
+                  style={{
+                    display: "flex",
+                    justifyContent: mine ? "flex-end" : "flex-start",
+                    // 送信中は少し薄く。確定したらすぐ通常表示（遅延の体感を出さない）。
+                    opacity: m.pending ? 0.6 : 1,
+                    transition: "opacity 0.15s ease",
+                  }}
+                >
+                  <div style={{ maxWidth: "82%", display: "flex", flexDirection: "column", alignItems: mine ? "flex-end" : "flex-start" }}>
+                    {!mine && (
+                      <Group gap={5} align="center" wrap="nowrap" mb={2}>
+                        {/* ✉️ 名前・アイコンを押すと「DM を送る」（DM が使える人だけ） */}
+                        <DmNameMenu peer={m.authorId && m.id > 0 ? { user_id: m.authorId, name: name || null, avatar: m.avatar } : null}>
+                          <Group gap={5} align="center" wrap="nowrap">
+                            <SafeAvatar src={m.avatar} initial={name} size="xs" />
+                            <Text size="xs" c="dimmed">{name}</Text>
+                          </Group>
+                        </DmNameMenu>
+                        <Text size="xs" c="dimmed" style={{ opacity: 0.7 }}>{chatTimeStr(m.createdAt)}</Text>
+                        {m.edited && <Text size="xs" c="green.7">編集済み</Text>}
+                      </Group>
+                    )}
+                    {editing ? (
+                      <Box
+                        style={{
+                          background: "var(--bg-surface)",
+                          border: "1px solid var(--border-green)",
+                          borderRadius: 14,
+                          padding: 6,
+                          width: "100%",
+                        }}
+                      >
+                        {/* Editing changes the text only; the photos stay. */}
+                        {m.images?.length ? (
+                          <div style={{ marginBottom: 6 }}>
+                            <ChatImageGrid urls={m.images} onOpen={openPreview} />
+                          </div>
+                        ) : null}
+                        <Textarea
+                          ref={chatEditInputRef}
+                          value={chatEditText}
+                          onChange={(e) => setChatEditText(e.currentTarget.value)}
+                          maxLength={1000}
+                          autosize
+                          minRows={1}
+                          maxRows={4}
+                          placeholder={enterSends ? `編集内容（${EDIT_HINT}）` : "編集内容"}
+                          onKeyDown={(e) => {
+                            handleComposerKeyDown(e, {
+                              onSend: () => void saveChatEdit(),
+                              onCancel: cancelEditChat,
+                            });
+                          }}
+                        />
+                        <Group justify="flex-end" gap={6} mt={6} wrap="nowrap">
+                          <Button size="xs" variant="subtle" color="gray" onClick={cancelEditChat}>
+                            キャンセル
+                          </Button>
+                          <Button size="xs" onClick={saveChatEdit} disabled={!chatEditText.trim()}>
+                            保存
+                          </Button>
+                        </Group>
+                      </Box>
+                    ) : (
+                      <>
+                        {mine && (
+                          <Group gap={4} align="center" wrap="nowrap" mb={2}>
+                            {m.failed && (
+                              <>
+                                <Text size="xs" c="red.7">送信できませんでした</Text>
+                                <UnstyledButton onClick={() => retryChat(m)} style={{ fontSize: "0.75rem", color: "var(--mantine-color-green-7)" }}>
+                                  再送
+                                </UnstyledButton>
+                                <UnstyledButton onClick={() => discardChat(m)} style={{ fontSize: "0.75rem", color: "var(--mantine-color-dimmed)" }}>
+                                  取り消す
+                                </UnstyledButton>
+                              </>
+                            )}
+                            {m.edited && <Text size="xs" c="green.7">編集済み</Text>}
+                            <Text size="xs" c="dimmed" style={{ opacity: 0.7 }}>{chatTimeStr(m.createdAt)}</Text>
+                          </Group>
+                        )}
+                        {/* Bubble + actions. drikin 2026-09-25:
+                         * 「チャットの場合はチャットバブルの右側にあった
+                         * 方がスペース的に効率良さそうです。編集も同じかな？」
+                         * So the reaction trigger and 編集 sit in a column to
+                         * the RIGHT of the bubble, vertically centred, and
+                         * only appear on hover (or when the message already
+                         * has reactions, which must stay visible). */}
+                        {m.replyTo && <ChatReplyQuote reply={m.replyTo} mine={mine} />}
+                        <Group gap={4} align="center" wrap="nowrap" justify={mine ? "flex-end" : "flex-start"}>
+                          {mine && chatActions}
+                          {m.images?.length ? (
+                            // Photo message: the photos sit inside the bubble above
+                            // the text; with no text, only the photos are shown.
+                            <div
+                              style={
+                                m.body
+                                  ? { ...bubbleStyle, display: "flex", flexDirection: "column", gap: 6, alignItems: mine ? "flex-end" : "flex-start" }
+                                  : { minWidth: 0 }
+                              }
+                            >
+                              <ChatImageGrid urls={m.images} onOpen={openPreview} />
+                              {m.body && <div>{renderChatBody(m.body, mentionMembers, auth?.userId || "", openPostFromChat)}</div>}
+                            </div>
+                          ) : (
+                            <div style={bubbleStyle}>
+                              {renderChatBody(m.body, mentionMembers, auth?.userId || "", openPostFromChat)}
+                            </div>
+                          )}
+                          {!mine && chatActions}
+                        </Group>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </ScrollArea.Autosize>
+      </div>
+      {/* Composer */}
+      <div
+        style={{
+          borderTop: chatDragOver ? "1px dashed var(--mantine-color-green-6)" : "1px solid var(--border-green)",
+          flexShrink: 0,
+          background: chatDragOver ? "var(--bg-subtle)" : "var(--bg-surface)",
+          borderBottomLeftRadius: 12,
+          borderBottomRightRadius: 12,
+        }}
+      >
+      {chatReplyTarget && (
+        <div style={{ padding: "8px 10px 0" }}>
+          <div
+            style={{ display: "flex", alignItems: "center", gap: 8, borderLeft: "3px solid var(--mantine-color-green-6)", background: "var(--bg-subtle)", borderRadius: 6, padding: "4px 6px 4px 8px" }}
+          >
+            <div style={{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 1.35 }}>
+              <div style={{ color: "var(--mantine-color-green-7)", fontWeight: 600 }}>↩︎ {chatReplyTarget.authorName ?? ""} さんへの返信</div>
+              <div style={{ color: "var(--mantine-color-dimmed)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{chatReplyTarget.excerpt}</div>
+            </div>
+            <ActionIcon size="sm" variant="subtle" color="gray" aria-label="返信をやめる" onMouseDown={(e) => e.preventDefault()} onClick={() => setChatReplyTarget(null)}>
+              ×
+            </ActionIcon>
+          </div>
+        </div>
+      )}
+      {(chatPhotos.length > 0 || chatPhotoBusy > 0 || chatPhotoError || chatDragOver) && (
+        <div style={{ padding: "8px 10px 0" }}>
+          {chatDragOver && (
+            <Text size="xs" c="green.7" mb={4}>ここにドロップして写真を添付（{CHAT_MAX_PHOTOS}枚まで）</Text>
+          )}
+          {(chatPhotos.length > 0 || chatPhotoBusy > 0) && (
+            <Group gap={6} wrap="nowrap">
+              {chatPhotos.map((p) => (
+                <Box key={p.id} style={{ position: "relative", flexShrink: 0 }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={p.preview}
+                    alt="添付する写真"
+                    style={{ width: 52, height: 52, objectFit: "cover", borderRadius: 8, display: "block", border: "1px solid var(--border-green-soft)" }}
+                  />
+                  <ActionIcon
+                    size={18}
+                    variant="filled"
+                    color="dark"
+                    radius="xl"
+                    aria-label="写真を外す"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => removeChatPhoto(p.id)}
+                    style={{ position: "absolute", top: -6, right: -6, fontSize: 11 }}
+                  >
+                    ×
+                  </ActionIcon>
+                </Box>
+              ))}
+              {Array.from({ length: chatPhotoBusy }, (_, i) => (
+                <Box
+                  key={`busy-${i}`}
+                  style={{ width: 52, height: 52, borderRadius: 8, border: "1px dashed var(--border-green)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+                >
+                  <Loader size="xs" />
+                </Box>
+              ))}
+            </Group>
+          )}
+          {chatPhotoError && (
+            <Text size="xs" c="red.7" mt={4}>{chatPhotoError}</Text>
+          )}
+        </div>
+      )}
+      <Group
+        align="flex-end"
+        gap={8}
+        wrap="nowrap"
+        p="xs"
+      >
+        <input
+          ref={chatFileRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            void addChatPhotos(e.currentTarget.files ? Array.from(e.currentTarget.files) : null);
+            e.currentTarget.value = "";
+          }}
+        />
+        <ActionIcon
+          variant="subtle"
+          color="gray"
+          size="md"
+          aria-label="写真を添付"
+          title={`写真を添付（${CHAT_MAX_PHOTOS}枚まで・貼り付け／ドロップも可）`}
+          disabled={chatPhotos.length + chatPhotoBusy >= CHAT_MAX_PHOTOS}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => chatFileRef.current?.click()}
+          style={{ flexShrink: 0, marginBottom: 4 }}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+            <circle cx="12" cy="13" r="4" />
+          </svg>
+        </ActionIcon>
+        {/* 🐶 カメラの隣: 先頭に @ビーグル を入れる（1 回だけ）。サーバのビーグル（さくらの AI Engine）が答える
+            （lib/beagle-server.ts、BEAGLE_SERVER_ENABLED。2026-10-24 全員に公開）。 */}
+        <ActionIcon
+          variant="subtle"
+          color="gray"
+          size="md"
+          aria-label="ビーグルに聞く"
+          title="ビーグルに聞く（AI が答えて、チャットの全員に見えます）"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            setChatText((cur) => (/@ビーグル(?![\p{L}\p{N}])/u.test(cur) ? cur : `@ビーグル ${cur.trimStart()}`));
+            requestAnimationFrame(() => {
+              const ta = chatInputRef.current;
+              if (ta) {
+                ta.focus();
+                ta.setSelectionRange(ta.value.length, ta.value.length);
+              }
+            });
+          }}
+          style={{ flexShrink: 0, marginBottom: 4, fontSize: 15 }}
+        >
+          🐶
+        </ActionIcon>
+        <ChatDraftInput
+          draftRef={chatDraftRef}
+          sinkRef={chatDraftSinkRef}
+          onHasText={setChatHasText}
+          inputRef={chatInputRef}
+          maxLength={CHAT_BODY_LIMIT}
+          initialMention={chatMention}
+          onPaste={(e) => {
+            // ⌘V / Ctrl+V of an image (e.g. a screenshot) attaches it.
+            const files = imagesFromPaste(e);
+            if (files) {
+              e.preventDefault();
+              void addChatPhotos(Array.from(files));
+            }
+          }}
+          onSend={sendChat}
+          placeholder={enterSends ? `メッセージ（@名前 でメンション・${SEND_HINT}）` : "メッセージ（@名前 でメンション）"}
+          autosize
+          minRows={1}
+          maxRows={4}
+          suggestUp
+          wrapperStyle={{ flex: 1 }}
+          ariaLabel="チャットメッセージ"
+        />
+        <Popover
+          opened={chatEmojiOpen}
+          onChange={setChatEmojiOpen}
+          position="top"
+          withArrow
+          offset={6}
+        >
+          <Popover.Target>
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="md"
+              aria-label="絵文字"
+              title="絵文字"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setChatEmojiOpen((o) => !o)}
+              style={{ flexShrink: 0, marginBottom: 4 }}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+                <line x1="9" y1="9" x2="9.01" y2="9" />
+                <line x1="15" y1="9" x2="15.01" y2="9" />
+              </svg>
+            </ActionIcon>
+          </Popover.Target>
+          <Popover.Dropdown>
+            <ScrollArea type="auto" h={200} offsetScrollbars scrollbarSize={6}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(8, 28px)", gap: 2, padding: 6 }}>
+                {CHAT_EMOJIS.map((em, i) => (
+                  <UnstyledButton
+                    key={i}
+                    style={{ fontSize: 20, textAlign: "center", lineHeight: "28px", borderRadius: 6 }}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      insertEmoji(em);
+                      setChatEmojiOpen(false);
+                    }}
+                  >
+                    {em}
+                  </UnstyledButton>
+                ))}
+              </div>
+            </ScrollArea>
+          </Popover.Dropdown>
+        </Popover>
+        <ActionIcon
+          variant="filled"
+          color="green"
+          size="md"
+          onClick={sendChat}
+          onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => {
+            if (e.pointerType !== "mouse") e.preventDefault();
+          }}
+          disabled={(!chatHasText && chatPhotos.length === 0) || chatPhotoBusy > 0}
+          aria-label="送信"
+          style={{ flexShrink: 0, marginBottom: 4 }}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m22 2-7 20-4-9-9-4Z" />
+            <path d="M22 2 11 13" />
+          </svg>
+        </ActionIcon>
+      </Group>
+      </div>
+    </div>
+  );
+
   return (
     <AppShell
       className="appshell-center"
@@ -11027,7 +11571,26 @@ export default function Home() {
       aside={{ width: { base: 280, lg: 300 }, breakpoint: uiB ? "100000px" : "lg", collapsed: { mobile: !asideOpened } }}
       padding={0}
     >
-      <VoiceMini hidden={showChatView} onOpenChat={() => setChatView(true)} />
+      <VoiceMini hidden={showChatView || chatSideOn} onOpenChat={() => setChatView(true)} />
+      {chatSideOn && (
+        // 新しいデザイン: タイムラインの右にチャットの列（右上の「チャットを横に並べる」で入・切）
+        <section className="ui-b-chat-side" data-cx="chat-side" aria-label="チャット">
+          <div className="ui-b-chat-side-head">
+            <span>チャット</span>
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              size="md"
+              data-cx="chat-side-close"
+              aria-label="横のチャットを閉じる"
+              onClick={() => setChatSidePref(false)}
+            >
+              <NavIcon name="close" size={16} />
+            </ActionIcon>
+          </div>
+          {chatPaneEl}
+        </section>
+      )}
       {/* Header */}
       <AppShell.Header
         data-cx="header"
@@ -11151,6 +11714,35 @@ export default function Home() {
               <>
                 {/* 新しいデザイン: 右の列（さがす・通知・いまいる人・投票）はどの幅でも引き出し。
                     🔔 は自分あての通知の数を赤で出し、押すと引き出しを開く（閉じるのは右の列のボタンか外側）。 */}
+                {/* 試作 B の右上: チャットを横に並べる（広い画面）。狭い画面では中央のチャットとの切り替え。 */}
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  size="lg"
+                  data-cx="ui-b-chat-side"
+                  aria-label={chatSideWide ? (chatSideOn ? "横のチャットを閉じる" : "チャットを横に並べる") : chatView ? "タイムラインに戻る" : "チャットを開く"}
+                  aria-pressed={chatSideWide ? chatSideOn : chatView}
+                  onClick={() => {
+                    if (!chatSideWide) {
+                      switchFeedTab(chatView ? "timeline" : "chat");
+                      return;
+                    }
+                    if (chatSideOn) {
+                      setChatSidePref(false);
+                      return;
+                    }
+                    if (chatView) showTimeline(); // 中央のチャットを横へ移す
+                    setChatSidePref(true);
+                  }}
+                  style={{ position: "relative", color: (chatSideWide ? chatSideOn : chatView) ? "var(--text-green)" : "var(--text-secondary)" }}
+                >
+                  <NavIcon name="chatside" size={20} />
+                  {!chatSideOn && !chatView && chatUnread > 0 && (
+                    <span className="ui-b-count" aria-hidden="true">
+                      {chatUnread > 9 ? "9+" : chatUnread}
+                    </span>
+                  )}
+                </ActionIcon>
                 <ActionIcon
                   variant="subtle"
                   color="gray"
@@ -12638,515 +13230,7 @@ export default function Home() {
                   </DmChatKitProvider>
                 </div>
               ) : showChatView ? (
-                <div
-                  key="chat-main"
-                  ref={chatViewportRef}
-                  className="bguru-chat-view bguru-main-fade"
-                  // Drag & drop photos anywhere on the chat to attach them.
-                  onDragOver={(e) => {
-                    if (!Array.from(e.dataTransfer.types).includes("Files")) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "copy";
-                    if (!chatDragOver) setChatDragOver(true);
-                  }}
-                  onDragLeave={(e) => {
-                    const next = e.relatedTarget as Node | null;
-                    if (!next || !e.currentTarget.contains(next)) setChatDragOver(false);
-                  }}
-                  onDrop={(e) => {
-                    if (!Array.from(e.dataTransfer.types).includes("Files")) return;
-                    e.preventDefault();
-                    setChatDragOver(false);
-                    void addChatPhotos(Array.from(e.dataTransfer.files));
-                  }}
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    overflow: "hidden",
-                    // Kill the browser's native pull-to-refresh inside the chat.
-                    // The window is frozen at scrollY=0 here, so a downward drag
-                    // at the top of the message list is exactly the gesture
-                    // Android Chrome reads as "reload the page" — drikin
-                    // 2026-09-23. `contain` stops the overscroll from chaining to
-                    // the document, so the drag scrolls the list (or does
-                    // nothing) instead of reloading. The iOS custom gesture is
-                    // disabled separately via PullToRefresh's `active` prop.
-                    overscrollBehavior: "contain",
-                  }}
-                >
-                  {/* Club room on: テキスト｜ルーム switch + map; off: the voice bar as before.
-                      ☗ 将棋 and 🎮 散財ダッシュ (icons only) sit next to the switch (their own line
-                      without the room); open = the board / the game above the chat log (one at a time). */}
-                  {chatOverlay ? (
-                    <>
-                      {/* 新しい形: 2 段目はスイッチだけ、機能はログの上に重ねる（下の OverlayLayer）。 */}
-                      <OverlayVoiceFallback fallback={<VoiceBar />} />
-                      <OverlaySwitches />
-                    </>
-                  ) : (
-                    <>
-                      <RoomPanel fallback={<VoiceBar />} extra={(row) => <GameToggles row={row} />} />
-                      <ShogiPanel />
-                      <MinigamePanel />
-                      <WatchPanel />
-                      <OffkaiPanel />
-                    </>
-                  )}
-                  {/* Message list (the overlay's layer sits on top of it) */}
-                  <div style={{ position: "relative", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-                  {chatOverlay && <OverlayLayer />}
-                  <ScrollArea.Autosize
-                    type="auto"
-                    scrollbarSize={8}
-                    offsetScrollbars
-                    style={{ flex: 1, minHeight: 0 }}
-                    viewportRef={chatListRef}
-                  >
-                    <div style={{ padding: "8px 10px", display: "flex", flexDirection: "column", gap: 6 }}>
-                      {chatMessages.length === 0 && chatLoading ? (
-                        <Stack align="center" gap="xs" py="lg">
-                          <Loader size="sm" />
-                          <Text size="sm" c="dimmed" ta="center">
-                            チャットを読み込んでいます…
-                          </Text>
-                        </Stack>
-                      ) : chatMessages.length === 0 ? (
-                        <Text size="sm" c="dimmed" ta="center" py="lg">
-                          まだメッセージはありません。さっそく話しかけてみましょう。
-                        </Text>
-                      ) : (
-                        chatMessages.map((m) => {
-                          // A quiet note from B-guru (who came into / left the room): one small grey line.
-                          if (m.kind === "notice") {
-                            return (
-                              <Text key={m.id} size="xs" c="dimmed" ta="center" py={2} style={{ lineHeight: 1.4 }}>
-                                {m.body}
-                              </Text>
-                            );
-                          }
-                          // ☗ 将棋の対局中カード（盤の小さな絵・観戦する）。
-                          if (m.kind === "shogi" && m.shogiGameId) {
-                            return <ShogiChatCard key={m.id} gameId={m.shogiGameId} body={m.body} />;
-                          }
-                          const mine = !!auth && m.isAuthor;
-                          const editing = chatEditingId === m.id;
-                          const name = m.authorName ?? "";
-                          // Slack-like: emoji-only messages render big.
-                          const emojiOnly = !editing && isEmojiOnly(m.body);
-                          const bubbleStyle = {
-                            background: mine ? "var(--bg-surface)" : "var(--bg-subtle)",
-                            border: mine ? "1px solid var(--border-green)" : "1px solid transparent",
-                            borderRadius: mine ? "14px 14px 2px 14px" : "14px 14px 14px 2px",
-                            padding: emojiOnly ? "2px 8px" : "6px 10px",
-                            fontSize: emojiOnly ? 38 : "0.8125rem",
-                            lineHeight: emojiOnly ? 1.15 : 1.45,
-                            whiteSpace: "pre-wrap" as const,
-                            wordBreak: "break-word",
-                          } as const;
-                          // Actions to the right of the bubble (drikin 2026-09-25).
-                          // Hidden until hover so the chat stays clean, but always
-                          // shown when the message already has reactions — those are
-                          // content, not chrome, and must not disappear.
-                          // ★ モバイルでは常時表示（hover が使えず出現条件が不明瞭という
-                          //   フィードバック 2026-10-11）。hover 有無の media query は
-                          //   iPhone Safari で不安定なので、JS でタッチ対応を検出して
-                          //   CSS の hover 非表示ルールが適用されないようにクラスを外す。
-                          const hasReactions = (chatReactions[m.id]?.length ?? 0) > 0;
-                          // タッチデバイス判定: maxTouchPoints > 0（実機 Mac は 0）。
-                          //   SSR 中は window が無いので false（デスクトップ扱い → hover 挙動）。
-                          const touchDevice =
-                            typeof window !== "undefined" &&
-                            (navigator.maxTouchPoints > 0 || matchMedia("(hover: none)").matches);
-                          const chatActions = m.id < 0 ? null : (
-                            <Box
-                              data-cx="chat-actions"
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 2,
-                                // タッチデバイスでは常時表示（hover が使えないため）。
-                                //   デスクトップは inline opacity を使わず CSS の hover
-                                //   ルールに任せる（inline が勝つと hover 表示が壊れる）。
-                                opacity: touchDevice ? 1 : hasReactions ? 1 : undefined,
-                                transition: "opacity 0.12s ease",
-                              }}
-                              className={touchDevice ? undefined : "bguru-chat-actions"}
-                            >
-                              {renderChatReactionBar(m.id)}
-                              {!mine && name && (
-                                <ActionIcon
-                                  size="xs"
-                                  variant="subtle"
-                                  color="gray"
-                                  aria-label={`${name} さんに返信`}
-                                  title={`${name} さんに返信（@メンション）`}
-                                  onClick={() => replyChatTo(name, m)}
-                                >
-                                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M9 14 4 9l5-5" />
-                                    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
-                                  </svg>
-                                </ActionIcon>
-                              )}
-                              {mine && (
-                                <ActionIcon
-                                  size="xs"
-                                  variant="subtle"
-                                  color="gray"
-                                  aria-label="編集"
-                                  title="タイポを修正"
-                                  onClick={() => startEditChat(m.id, m.body)}
-                                >
-                                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                    <path d="M12 20h9" />
-                                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-                                  </svg>
-                                </ActionIcon>
-                              )}
-                            </Box>
-                          );
-                          return (
-                            <div
-                              key={m.clientId ?? m.id}
-                              id={m.id > 0 ? `chat-msg-${m.id}` : undefined}
-                              style={{
-                                display: "flex",
-                                justifyContent: mine ? "flex-end" : "flex-start",
-                                // 送信中は少し薄く。確定したらすぐ通常表示（遅延の体感を出さない）。
-                                opacity: m.pending ? 0.6 : 1,
-                                transition: "opacity 0.15s ease",
-                              }}
-                            >
-                              <div style={{ maxWidth: "82%", display: "flex", flexDirection: "column", alignItems: mine ? "flex-end" : "flex-start" }}>
-                                {!mine && (
-                                  <Group gap={5} align="center" wrap="nowrap" mb={2}>
-                                    {/* ✉️ 名前・アイコンを押すと「DM を送る」（DM が使える人だけ） */}
-                                    <DmNameMenu peer={m.authorId && m.id > 0 ? { user_id: m.authorId, name: name || null, avatar: m.avatar } : null}>
-                                      <Group gap={5} align="center" wrap="nowrap">
-                                        <SafeAvatar src={m.avatar} initial={name} size="xs" />
-                                        <Text size="xs" c="dimmed">{name}</Text>
-                                      </Group>
-                                    </DmNameMenu>
-                                    <Text size="xs" c="dimmed" style={{ opacity: 0.7 }}>{chatTimeStr(m.createdAt)}</Text>
-                                    {m.edited && <Text size="xs" c="green.7">編集済み</Text>}
-                                  </Group>
-                                )}
-                                {editing ? (
-                                  <Box
-                                    style={{
-                                      background: "var(--bg-surface)",
-                                      border: "1px solid var(--border-green)",
-                                      borderRadius: 14,
-                                      padding: 6,
-                                      width: "100%",
-                                    }}
-                                  >
-                                    {/* Editing changes the text only; the photos stay. */}
-                                    {m.images?.length ? (
-                                      <div style={{ marginBottom: 6 }}>
-                                        <ChatImageGrid urls={m.images} onOpen={openPreview} />
-                                      </div>
-                                    ) : null}
-                                    <Textarea
-                                      ref={chatEditInputRef}
-                                      value={chatEditText}
-                                      onChange={(e) => setChatEditText(e.currentTarget.value)}
-                                      maxLength={1000}
-                                      autosize
-                                      minRows={1}
-                                      maxRows={4}
-                                      placeholder={enterSends ? `編集内容（${EDIT_HINT}）` : "編集内容"}
-                                      onKeyDown={(e) => {
-                                        handleComposerKeyDown(e, {
-                                          onSend: () => void saveChatEdit(),
-                                          onCancel: cancelEditChat,
-                                        });
-                                      }}
-                                    />
-                                    <Group justify="flex-end" gap={6} mt={6} wrap="nowrap">
-                                      <Button size="xs" variant="subtle" color="gray" onClick={cancelEditChat}>
-                                        キャンセル
-                                      </Button>
-                                      <Button size="xs" onClick={saveChatEdit} disabled={!chatEditText.trim()}>
-                                        保存
-                                      </Button>
-                                    </Group>
-                                  </Box>
-                                ) : (
-                                  <>
-                                    {mine && (
-                                      <Group gap={4} align="center" wrap="nowrap" mb={2}>
-                                        {m.failed && (
-                                          <>
-                                            <Text size="xs" c="red.7">送信できませんでした</Text>
-                                            <UnstyledButton onClick={() => retryChat(m)} style={{ fontSize: "0.75rem", color: "var(--mantine-color-green-7)" }}>
-                                              再送
-                                            </UnstyledButton>
-                                            <UnstyledButton onClick={() => discardChat(m)} style={{ fontSize: "0.75rem", color: "var(--mantine-color-dimmed)" }}>
-                                              取り消す
-                                            </UnstyledButton>
-                                          </>
-                                        )}
-                                        {m.edited && <Text size="xs" c="green.7">編集済み</Text>}
-                                        <Text size="xs" c="dimmed" style={{ opacity: 0.7 }}>{chatTimeStr(m.createdAt)}</Text>
-                                      </Group>
-                                    )}
-                                    {/* Bubble + actions. drikin 2026-09-25:
-                                     * 「チャットの場合はチャットバブルの右側にあった
-                                     * 方がスペース的に効率良さそうです。編集も同じかな？」
-                                     * So the reaction trigger and 編集 sit in a column to
-                                     * the RIGHT of the bubble, vertically centred, and
-                                     * only appear on hover (or when the message already
-                                     * has reactions, which must stay visible). */}
-                                    {m.replyTo && <ChatReplyQuote reply={m.replyTo} mine={mine} />}
-                                    <Group gap={4} align="center" wrap="nowrap" justify={mine ? "flex-end" : "flex-start"}>
-                                      {mine && chatActions}
-                                      {m.images?.length ? (
-                                        // Photo message: the photos sit inside the bubble above
-                                        // the text; with no text, only the photos are shown.
-                                        <div
-                                          style={
-                                            m.body
-                                              ? { ...bubbleStyle, display: "flex", flexDirection: "column", gap: 6, alignItems: mine ? "flex-end" : "flex-start" }
-                                              : { minWidth: 0 }
-                                          }
-                                        >
-                                          <ChatImageGrid urls={m.images} onOpen={openPreview} />
-                                          {m.body && <div>{renderChatBody(m.body, mentionMembers, auth?.userId || "", openPostFromChat)}</div>}
-                                        </div>
-                                      ) : (
-                                        <div style={bubbleStyle}>
-                                          {renderChatBody(m.body, mentionMembers, auth?.userId || "", openPostFromChat)}
-                                        </div>
-                                      )}
-                                      {!mine && chatActions}
-                                    </Group>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  </ScrollArea.Autosize>
-                  </div>
-                  {/* Composer */}
-                  <div
-                    style={{
-                      borderTop: chatDragOver ? "1px dashed var(--mantine-color-green-6)" : "1px solid var(--border-green)",
-                      flexShrink: 0,
-                      background: chatDragOver ? "var(--bg-subtle)" : "var(--bg-surface)",
-                      borderBottomLeftRadius: 12,
-                      borderBottomRightRadius: 12,
-                    }}
-                  >
-                  {chatReplyTarget && (
-                    <div style={{ padding: "8px 10px 0" }}>
-                      <div
-                        style={{ display: "flex", alignItems: "center", gap: 8, borderLeft: "3px solid var(--mantine-color-green-6)", background: "var(--bg-subtle)", borderRadius: 6, padding: "4px 6px 4px 8px" }}
-                      >
-                        <div style={{ flex: 1, minWidth: 0, fontSize: 12, lineHeight: 1.35 }}>
-                          <div style={{ color: "var(--mantine-color-green-7)", fontWeight: 600 }}>↩︎ {chatReplyTarget.authorName ?? ""} さんへの返信</div>
-                          <div style={{ color: "var(--mantine-color-dimmed)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{chatReplyTarget.excerpt}</div>
-                        </div>
-                        <ActionIcon size="sm" variant="subtle" color="gray" aria-label="返信をやめる" onMouseDown={(e) => e.preventDefault()} onClick={() => setChatReplyTarget(null)}>
-                          ×
-                        </ActionIcon>
-                      </div>
-                    </div>
-                  )}
-                  {(chatPhotos.length > 0 || chatPhotoBusy > 0 || chatPhotoError || chatDragOver) && (
-                    <div style={{ padding: "8px 10px 0" }}>
-                      {chatDragOver && (
-                        <Text size="xs" c="green.7" mb={4}>ここにドロップして写真を添付（{CHAT_MAX_PHOTOS}枚まで）</Text>
-                      )}
-                      {(chatPhotos.length > 0 || chatPhotoBusy > 0) && (
-                        <Group gap={6} wrap="nowrap">
-                          {chatPhotos.map((p) => (
-                            <Box key={p.id} style={{ position: "relative", flexShrink: 0 }}>
-                              {/* eslint-disable-next-line @next/next/no-img-element */}
-                              <img
-                                src={p.preview}
-                                alt="添付する写真"
-                                style={{ width: 52, height: 52, objectFit: "cover", borderRadius: 8, display: "block", border: "1px solid var(--border-green-soft)" }}
-                              />
-                              <ActionIcon
-                                size={18}
-                                variant="filled"
-                                color="dark"
-                                radius="xl"
-                                aria-label="写真を外す"
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => removeChatPhoto(p.id)}
-                                style={{ position: "absolute", top: -6, right: -6, fontSize: 11 }}
-                              >
-                                ×
-                              </ActionIcon>
-                            </Box>
-                          ))}
-                          {Array.from({ length: chatPhotoBusy }, (_, i) => (
-                            <Box
-                              key={`busy-${i}`}
-                              style={{ width: 52, height: 52, borderRadius: 8, border: "1px dashed var(--border-green)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
-                            >
-                              <Loader size="xs" />
-                            </Box>
-                          ))}
-                        </Group>
-                      )}
-                      {chatPhotoError && (
-                        <Text size="xs" c="red.7" mt={4}>{chatPhotoError}</Text>
-                      )}
-                    </div>
-                  )}
-                  <Group
-                    align="flex-end"
-                    gap={8}
-                    wrap="nowrap"
-                    p="xs"
-                  >
-                    <input
-                      ref={chatFileRef}
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      hidden
-                      onChange={(e) => {
-                        void addChatPhotos(e.currentTarget.files ? Array.from(e.currentTarget.files) : null);
-                        e.currentTarget.value = "";
-                      }}
-                    />
-                    <ActionIcon
-                      variant="subtle"
-                      color="gray"
-                      size="md"
-                      aria-label="写真を添付"
-                      title={`写真を添付（${CHAT_MAX_PHOTOS}枚まで・貼り付け／ドロップも可）`}
-                      disabled={chatPhotos.length + chatPhotoBusy >= CHAT_MAX_PHOTOS}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => chatFileRef.current?.click()}
-                      style={{ flexShrink: 0, marginBottom: 4 }}
-                    >
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                        <circle cx="12" cy="13" r="4" />
-                      </svg>
-                    </ActionIcon>
-                    {/* 🐶 カメラの隣: 先頭に @ビーグル を入れる（1 回だけ）。サーバのビーグル（さくらの AI Engine）が答える
-                        （lib/beagle-server.ts、BEAGLE_SERVER_ENABLED。2026-10-24 全員に公開）。 */}
-                    <ActionIcon
-                      variant="subtle"
-                      color="gray"
-                      size="md"
-                      aria-label="ビーグルに聞く"
-                      title="ビーグルに聞く（AI が答えて、チャットの全員に見えます）"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        setChatText((cur) => (/@ビーグル(?![\p{L}\p{N}])/u.test(cur) ? cur : `@ビーグル ${cur.trimStart()}`));
-                        requestAnimationFrame(() => {
-                          const ta = chatInputRef.current;
-                          if (ta) {
-                            ta.focus();
-                            ta.setSelectionRange(ta.value.length, ta.value.length);
-                          }
-                        });
-                      }}
-                      style={{ flexShrink: 0, marginBottom: 4, fontSize: 15 }}
-                    >
-                      🐶
-                    </ActionIcon>
-                    <ChatDraftInput
-                      draftRef={chatDraftRef}
-                      sinkRef={chatDraftSinkRef}
-                      onHasText={setChatHasText}
-                      inputRef={chatInputRef}
-                      maxLength={CHAT_BODY_LIMIT}
-                      initialMention={chatMention}
-                      onPaste={(e) => {
-                        // ⌘V / Ctrl+V of an image (e.g. a screenshot) attaches it.
-                        const files = imagesFromPaste(e);
-                        if (files) {
-                          e.preventDefault();
-                          void addChatPhotos(Array.from(files));
-                        }
-                      }}
-                      onSend={sendChat}
-                      placeholder={enterSends ? `メッセージ（@名前 でメンション・${SEND_HINT}）` : "メッセージ（@名前 でメンション）"}
-                      autosize
-                      minRows={1}
-                      maxRows={4}
-                      suggestUp
-                      wrapperStyle={{ flex: 1 }}
-                      ariaLabel="チャットメッセージ"
-                    />
-                    <Popover
-                      opened={chatEmojiOpen}
-                      onChange={setChatEmojiOpen}
-                      position="top"
-                      withArrow
-                      offset={6}
-                    >
-                      <Popover.Target>
-                        <ActionIcon
-                          variant="subtle"
-                          color="gray"
-                          size="md"
-                          aria-label="絵文字"
-                          title="絵文字"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => setChatEmojiOpen((o) => !o)}
-                          style={{ flexShrink: 0, marginBottom: 4 }}
-                        >
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <circle cx="12" cy="12" r="10" />
-                            <path d="M8 14s1.5 2 4 2 4-2 4-2" />
-                            <line x1="9" y1="9" x2="9.01" y2="9" />
-                            <line x1="15" y1="9" x2="15.01" y2="9" />
-                          </svg>
-                        </ActionIcon>
-                      </Popover.Target>
-                      <Popover.Dropdown>
-                        <ScrollArea type="auto" h={200} offsetScrollbars scrollbarSize={6}>
-                          <div style={{ display: "grid", gridTemplateColumns: "repeat(8, 28px)", gap: 2, padding: 6 }}>
-                            {CHAT_EMOJIS.map((em, i) => (
-                              <UnstyledButton
-                                key={i}
-                                style={{ fontSize: 20, textAlign: "center", lineHeight: "28px", borderRadius: 6 }}
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => {
-                                  insertEmoji(em);
-                                  setChatEmojiOpen(false);
-                                }}
-                              >
-                                {em}
-                              </UnstyledButton>
-                            ))}
-                          </div>
-                        </ScrollArea>
-                      </Popover.Dropdown>
-                    </Popover>
-                    <ActionIcon
-                      variant="filled"
-                      color="green"
-                      size="md"
-                      onClick={sendChat}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onPointerDown={(e) => {
-                        if (e.pointerType !== "mouse") e.preventDefault();
-                      }}
-                      disabled={(!chatHasText && chatPhotos.length === 0) || chatPhotoBusy > 0}
-                      aria-label="送信"
-                      style={{ flexShrink: 0, marginBottom: 4 }}
-                    >
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="m22 2-7 20-4-9-9-4Z" />
-                        <path d="M22 2 11 13" />
-                      </svg>
-                    </ActionIcon>
-                  </Group>
-                  </div>
-                </div>
+                chatPaneEl
               ) : (
               <>
               {/* Topmost date separator — rendered above the "+" composer so the

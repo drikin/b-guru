@@ -3694,6 +3694,37 @@ console.log("\nUI-B. 新しいデザイン（試験中）");
   await bp.waitForTimeout(600);
   const open = await bp.evaluate(() => Math.round(document.querySelector('[data-cx="aside"]').getBoundingClientRect().left));
   check("UI-B: ボタンで右の列が開く", open < 1100 && open > 900, `left=${open}`);
+  // チャットを横に並べる（広い画面）。見るだけで書き込まない。
+  await bp.click('[data-cx="ui-b-panel"]');
+  await bp.waitForTimeout(400);
+  await bp.click('[data-cx="ui-b-chat-side"]');
+  await bp.waitForSelector('[data-cx="chat-side"] .bguru-chat-view', { timeout: 15000 }).catch(() => {});
+  await bp.waitForTimeout(1500);
+  const cs = await bp.evaluate(() => {
+    const s = document.querySelector('[data-cx="chat-side"]');
+    const sr = s?.getBoundingClientRect();
+    const post = document.querySelector('[data-cx="main"] [data-post-id]')?.getBoundingClientRect();
+    const ta = s?.querySelector("textarea")?.getBoundingClientRect();
+    return { side: sr ? [Math.round(sr.left), Math.round(sr.width)] : null, postRight: post ? Math.round(post.right) : null, composerBottom: ta ? Math.round(ta.bottom) : null, h: innerHeight, overflow: document.documentElement.scrollWidth > innerWidth + 1 };
+  });
+  check("UI-B: チャットを横に並べると、タイムラインの右にチャットが出る", !!cs.side && cs.side[1] >= 380 && cs.postRight !== null && cs.postRight <= cs.side[0] + 1 && !cs.overflow, JSON.stringify(cs));
+  check("UI-B: 横のチャットの入力欄が画面の中", cs.composerBottom !== null && cs.composerBottom <= cs.h + 1, JSON.stringify(cs));
+  await bp.mouse.move(500, 500);
+  await bp.mouse.wheel(0, 900);
+  await bp.waitForTimeout(700);
+  const sc = await bp.evaluate(() => ({ y: Math.round(scrollY), navTop: Math.round(document.querySelector('[data-cx="navbar"]').getBoundingClientRect().top), sideTop: Math.round(document.querySelector('[data-cx="chat-side"]')?.getBoundingClientRect().top ?? -1), hidden: !!document.querySelector('[data-cx="header"][data-hidden]') }));
+  check("UI-B: 横に並べたままタイムラインをスクロールでき、帯が隠れたら左の列と横のチャットも上に詰まる", sc.y > 300 && sc.hidden && sc.navTop === 0 && sc.sideTop === 0, JSON.stringify(sc));
+  // 入れたまま再読み込み: 横のチャットは最新（いちばん下）が見えている
+  await bp.reload({ waitUntil: "networkidle", timeout: 60000 });
+  await bp.waitForSelector('[data-cx="chat-side"] .bguru-chat-view', { timeout: 15000 }).catch(() => {});
+  await bp.waitForTimeout(2500);
+  const rl = await bp.evaluate(() => {
+    const v = document.querySelector('[data-cx="chat-side"] .mantine-ScrollArea-viewport');
+    const ta = document.querySelector('[data-cx="chat-side"] textarea')?.getBoundingClientRect();
+    return { gap: v ? Math.round(v.scrollHeight - v.scrollTop - v.clientHeight) : null, composerBottom: ta ? Math.round(ta.bottom) : null, h: innerHeight };
+  });
+  check("UI-B: 横に並べたまま再読み込みしても最新が見え、入力欄が下にある", rl.gap !== null && rl.gap < 130 && rl.composerBottom !== null && rl.composerBottom <= rl.h + 1 && rl.composerBottom > rl.h - 80, JSON.stringify(rl));
+  await bp.click('[data-cx="chat-side-close"]');
   await bp.goto(BASE_URL + "/?ui=old", { waitUntil: "networkidle", timeout: 60000 });
   await bp.waitForTimeout(1500);
   const back = await bp.evaluate(() => ({ ui: document.documentElement.dataset.ui || "", asideLeft: Math.round(document.querySelector('[data-cx="aside"]').getBoundingClientRect().left) }));
