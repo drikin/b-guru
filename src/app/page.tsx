@@ -11527,9 +11527,9 @@ export default function Home() {
           <Group wrap="nowrap" align="center" justify="space-between" style={{ padding: "10px 12px", borderRadius: 8 }}>
             <Group gap="sm" wrap="nowrap" align="center">
               <span style={{ lineHeight: 1 }}>🐶</span>
-              <span style={{ color: "var(--text-primary)", fontSize: "0.875rem" }}>新しいデザイン（試験中）</span>
+              <span style={{ color: "var(--text-primary)", fontSize: "0.875rem" }}>新しいデザイン</span>
             </Group>
-            <Switch checked={uiB} onChange={(e) => setUiB(e.currentTarget.checked)} aria-label="新しいデザイン（試験中）" size="sm" data-cx="ui-b-switch" />
+            <Switch checked={uiB} onChange={(e) => setUiB(e.currentTarget.checked)} aria-label="新しいデザイン" size="sm" data-cx="ui-b-switch" />
           </Group>
           <UnstyledButton
             data-cx="nav-customize-open"

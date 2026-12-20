@@ -2,21 +2,21 @@
 /**
  * 新しいデザイン（案 B「二列と引き出し」、2026-12-20 オーナーが選択）の切り替え。
  *
- * まずは希望者だけ（設定の「新しいデザイン（試験中）」、または ?ui=b / ?ui=old）。
+ * 2026-12-20 から全員の既定（Mac アプリの中を除く）。設定の「新しいデザイン（試験中）」か ?ui=old で今のデザインに戻せる。
  * この端末のブラウザに覚える。<html data-ui="b"> を付け、見た目は globals.css の
  * html[data-ui="b"] で、組み立て（右の列を引き出しにする等）は page.tsx で切り替える。
  */
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 
-import { UI_KEY } from "./ui-b-early";
+import { UI_KEY, uiBFrom } from "./ui-b-early";
 
 export { UI_KEY };
 
 export function readUiB(): boolean {
   try {
-    return localStorage.getItem(UI_KEY) === "b";
+    return uiBFrom(localStorage.getItem(UI_KEY), navigator.userAgent);
   } catch {
-    return false;
+    return uiBFrom(null, navigator.userAgent);
   }
 }
 

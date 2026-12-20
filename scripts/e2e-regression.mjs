@@ -75,6 +75,24 @@ const clickTab = (label) => `(() => {
 })()`;
 
 const browser = await chromium.launch({ headless: HEADLESS });
+// 新しいデザインが全員の既定になった（2026-12-20）。この下の確認の多くは今のデザインの組み立て
+// （右の列がいつも出る等）を前提にしているので、UI-B の節（uiDefault: true）以外は今のデザインで開く。
+// 中の機能（投稿・チャット・未読など）は同じコードなので、どちらのデザインでも同じ確認になる。
+{
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (opts = {}) => {
+    const { uiDefault, ...rest } = opts;
+    const ctx = await newContext(rest);
+    if (!uiDefault) {
+      await ctx.addInitScript(() => {
+        try {
+          if (!localStorage.getItem("bguru-ui")) localStorage.setItem("bguru-ui", "old");
+        } catch {}
+      });
+    }
+    return ctx;
+  };
+}
 const context = await browser.newContext({
   viewport: { width: 1280, height: 900 },
 });
@@ -3650,12 +3668,13 @@ console.log("\nV. 📺 YouTube 共同鑑賞（WATCH_ENABLED）");
 // 読むだけ（投稿・既読・設定の保存はしない）。この context の localStorage だけが変わる。
 console.log("\nUI-B. 新しいデザイン（試験中）");
 {
-  const bctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const bctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, uiDefault: true });
   await bctx.addCookies([{ name: "bsm_session", value: SESSION, domain: new URL(BASE_URL).hostname, path: "/", secure: BASE_URL.startsWith("https"), httpOnly: true }]);
   const bp = await bctx.newPage();
   const bErrs = [];
   bp.on("pageerror", (e) => bErrs.push(e.message));
-  await bp.goto(BASE_URL + "/?ui=b", { waitUntil: "networkidle", timeout: 60000 });
+  // 何も選んでいない人は新しいデザイン（全員の既定）。
+  await bp.goto(BASE_URL, { waitUntil: "networkidle", timeout: 60000 });
   await bp.waitForTimeout(2500);
   const st = await bp.evaluate(() => {
     const a = document.querySelector('[data-cx="aside"]')?.getBoundingClientRect();
@@ -3668,7 +3687,7 @@ console.log("\nUI-B. 新しいデザイン（試験中）");
       overflow: document.documentElement.scrollWidth > innerWidth,
     };
   });
-  check("UI-B: ?ui=b で新しいデザインになる", st.ui === "b" && st.title === "タイムライン" && st.bell, JSON.stringify(st));
+  check("UI-B: 何も選んでいない人は新しいデザイン", st.ui === "b" && st.title === "タイムライン" && st.bell, JSON.stringify(st));
   check("UI-B: 右の列は閉じていて、タイムラインが出る", st.asideLeft >= 1279 && st.posts > 0, `asideLeft=${st.asideLeft} posts=${st.posts}`);
   check("UI-B: 横にはみ出さない", !st.overflow);
   await bp.click('[data-cx="ui-b-panel"]');
@@ -3681,6 +3700,20 @@ console.log("\nUI-B. 新しいデザイン（試験中）");
   check("UI-B: ?ui=old で今のデザインに戻る（右の列がいつも出る）", back.ui === "" && back.asideLeft < 1279, JSON.stringify(back));
   check("UI-B: ページのエラーなし", bErrs.length === 0, bErrs.slice(0, 2).join(" | "));
   await bctx.close();
+  // スマホの幅（新しいデザイン・既定）
+  const sctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, uiDefault: true });
+  await sctx.addCookies([{ name: "bsm_session", value: SESSION, domain: new URL(BASE_URL).hostname, path: "/", secure: BASE_URL.startsWith("https"), httpOnly: true }]);
+  const sp = await sctx.newPage();
+  await sp.goto(BASE_URL, { waitUntil: "networkidle", timeout: 60000 });
+  await sp.waitForTimeout(2500);
+  const s2 = await sp.evaluate(() => ({
+    ui: document.documentElement.dataset.ui || "",
+    bell: !!document.querySelector('[data-cx="ui-b-bell"]'),
+    posts: document.querySelectorAll("[data-post-id]").length,
+    overflow: document.documentElement.scrollWidth > innerWidth,
+  }));
+  check("UI-B: スマホでも新しいデザインで、はみ出さない", s2.ui === "b" && s2.bell && s2.posts > 0 && !s2.overflow, JSON.stringify(s2));
+  await sctx.close();
 }
 
 await browser.close();
