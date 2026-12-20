@@ -251,6 +251,16 @@ export async function fetchUrlPreview(rawUrl: string): Promise<UrlPreview> {
     // oEmbed が失敗しても OGP フォールバックへ進む
   }
 
+  // X（x.com / twitter.com）のポスト: ページは JS で組み立てるので OGP に中身がなく、題名が「X」だけになる
+  // （2026-12-20 オーナー「X のリンクが正しくパースできてない」）。ネタ帳と同じく FxTwitter の API、
+  // だめなら公式の oEmbed から、名前・本文・写真を取る。
+  const xs = parseXStatusUrl(url);
+  if (xs) {
+    const xp = await fetchXPreview(url, xs).catch(() => null);
+    // X のページそのものからは「X」しか取れないので、読めなければリンクだけにする（編集で待たせない）。
+    return xp ?? { url, siteName: "X" };
+  }
+
   try {
     const parsed = new URL(url);
     // Only HTTP(S)
@@ -333,4 +343,59 @@ function decodeEntities(s: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'");
+}
+
+/** x.com / twitter.com のポストの URL なら投稿者と ID。 */
+export function parseXStatusUrl(raw: string): { user: string; id: string } | null {
+  try {
+    const u = new URL(raw.trim());
+    if (!/^(www\.|mobile\.)?(x|twitter)\.com$/i.test(u.hostname)) return null;
+    const m = u.pathname.match(/^\/([A-Za-z0-9_]{1,30})\/status(?:es)?\/(\d{1,25})/);
+    return m ? { user: m[1], id: m[2] } : null;
+  } catch {
+    return null;
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- 外部 API の JSON をその場で読む
+async function getJsonGuarded(url: string, timeoutMs: number): Promise<any> {
+  const r = await guardedGet(url, { Accept: "application/json" }, timeoutMs);
+  if (!r.ok) return null;
+  try {
+    return JSON.parse(r.body.toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** 本文から t.co の短縮 URL を落とし、長すぎれば切る。 */
+function xText(raw: string): string {
+  const t = raw.replace(/https?:\/\/t\.co\/\S+/g, "").replace(/\s+\n/g, "\n").trim();
+  return t.length > 300 ? t.slice(0, 299) + "…" : t;
+}
+
+async function fetchXPreview(url: string, st: { user: string; id: string }): Promise<UrlPreview | null> {
+  const d = await getJsonGuarded(`https://api.fxtwitter.com/${st.user}/status/${st.id}`, 5000).catch(() => null);
+  const tw = d?.tweet;
+  if (tw) {
+    const name = String(tw.author?.name || tw.author?.screen_name || st.user);
+    const handle = String(tw.author?.screen_name || st.user);
+    const text = tw.article?.title
+      ? xText(`${tw.article.title}\n${tw.article.preview_text || ""}`)
+      : xText(String(tw.raw_text?.text || tw.text || ""));
+    const photo = tw.media?.photos?.[0]?.url || tw.media?.videos?.[0]?.thumbnail_url || tw.article?.cover_media?.media_info?.original_img_url;
+    const image = typeof photo === "string" && /^https:\/\//.test(photo) ? photo : undefined;
+    return { url, title: `${name}（@${handle}）`, description: text || undefined, image, siteName: "X" };
+  }
+  const o = await getJsonGuarded(
+    // 追跡用のクエリ（?s= など）は送らない
+    `https://publish.twitter.com/oembed?url=${encodeURIComponent(`https://x.com/${st.user}/status/${st.id}`)}&omit_script=true`,
+    4000
+  ).catch(() => null);
+  if (o?.author_name) {
+    const p = String(o.html || "").match(/<p[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? "";
+    const text = xText(decodeEntities(p.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")));
+    return { url, title: `${o.author_name}（@${st.user}）`, description: text || undefined, siteName: "X" };
+  }
+  return null;
 }

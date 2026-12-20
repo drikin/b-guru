@@ -187,3 +187,19 @@ describe("extractSpotify", () => {
     }
   });
 });
+
+describe("parseXStatusUrl — X のポストの URL", () => {
+  it("x.com / twitter.com / mobile のポストを読む（クエリ付きも）", async () => {
+    const { parseXStatusUrl } = await import("../urlpreview");
+    expect(parseXStatusUrl("https://x.com/itmedia_news/status/2134778415819714887?a=u_P4evvNF&s=61")).toEqual({ user: "itmedia_news", id: "2134778415819714887" });
+    expect(parseXStatusUrl("https://twitter.com/jack/status/20")).toEqual({ user: "jack", id: "20" });
+    expect(parseXStatusUrl("https://mobile.x.com/a_b/statuses/123")).toEqual({ user: "a_b", id: "123" });
+  });
+  it("ポスト以外・ほかのサイトは対象外", async () => {
+    const { parseXStatusUrl } = await import("../urlpreview");
+    expect(parseXStatusUrl("https://x.com/itmedia_news")).toBeNull();
+    expect(parseXStatusUrl("https://notx.com/a/status/1")).toBeNull();
+    expect(parseXStatusUrl("https://example.com/a/status/1")).toBeNull();
+    expect(parseXStatusUrl("not a url")).toBeNull();
+  });
+});
