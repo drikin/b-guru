@@ -61,6 +61,7 @@ import {
   clubLabel,
   setLiveCatalog,
   activeClubDefs,
+  allClubs,
   currentCategories,
 } from "@/lib/club-catalog";
 import type { Profile as ProfileData } from "@/lib/profile";
@@ -9668,7 +9669,7 @@ export default function Home() {
       const targetClub = notifJumpClub(
         clubFilterRef.current,
         rootClub,
-        new Set(currentCategories().flatMap((cat) => cat.keys)),
+        new Set(allClubs().map((c) => c.key)), // 削除済みの部活も含む
         hiddenClubsRef.current,
       );
       if (targetClub !== clubFilterRef.current || favViewRef.current || bmViewRef.current) {
@@ -9685,8 +9686,11 @@ export default function Home() {
     }
 
     // 2) Brief wait for a feed reload right after switching nav.
+    //    一覧を読み込み中（検索の応答待ちなど）なら終わるまで待つ（最大 8 秒）。待たずに遡ると、
+    //    遅れて届いた応答が一覧を丸ごと置き換えて、飛んだ投稿が消える。
     const reloadDeadline = Date.now() + 800;
-    while (Date.now() < reloadDeadline) {
+    const loadingDeadline = Date.now() + 8000;
+    while (Date.now() < reloadDeadline || (feedLoadingRef.current && Date.now() < loadingDeadline)) {
       await new Promise((r) => window.setTimeout(r, 90));
       el = findEl();
       if (el) {
@@ -9701,12 +9705,15 @@ export default function Home() {
     //    attempt the scroll. This is the reliable "jump" that works on the
     //    first click even when the post is buried in older history.
     let guard = 0;
-    let cursor = feedCursorRef.current;
-    while (guard < 80 && cursor) {
+    // 検索中は、一覧の末尾の日時が検索結果のもの（0 件なら null）で起点にならない。先頭から遡る。
+    let fromTop = !!searchQueryRef.current.trim();
+    let cursor = fromTop ? null : feedCursorRef.current;
+    while (guard < 80 && (cursor || fromTop)) {
+      fromTop = false;
       // 今の部活の絞り込みで遡る（1b で投稿が見える部活に揃えてある）。検索語は
       // 付けない: 検索に一致しない投稿でも見つけて飛べるよう、従来どおり遡る。
       const c = clubFilterRef.current;
-      const q = `?limit=${FEED_PAGE}&before=${encodeURIComponent(cursor)}${c ? `&club=${encodeURIComponent(c)}` : ""}`;
+      const q = `?limit=${FEED_PAGE}${cursor ? `&before=${encodeURIComponent(cursor)}` : ""}${c ? `&club=${encodeURIComponent(c)}` : ""}`;
       let d: any = null;
       try {
         d = await fetch(`/api/posts${q}`).then((r) => r.json());

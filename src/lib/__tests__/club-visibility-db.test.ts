@@ -100,6 +100,27 @@ d("部活の表示・非表示（DB）", () => {
     for (const ids of [web, app]) expect(ids).toEqual(expect.arrayContaining([mine, theirs]));
   });
 
+  it("通知ジャンプの行き先には、隠していても必ずその投稿が出る（削除済みの部活も）", async () => {
+    const { notifJumpClub } = await import("../notif-jump");
+    const gone = `cv-gone-${stamp}`;
+    await sql(`INSERT INTO clubs (key, name, category, active) VALUES ('car', '車部', 'x', TRUE), ($1, 'なくした部', 'x', FALSE) ON CONFLICT (key) DO NOTHING`, [gone]);
+    try {
+      const known = new Set((await sql(`SELECT key FROM clubs`)).rows.map((r) => r.key as string));
+      const clubs = [null, "car", gone, "__unset__", `cv-ghost-${stamp}`];
+      const ids = new Map<string | null, number>();
+      for (const c of clubs) ids.set(c, await post(OTHER, `jump ${c}`, c));
+      for (const hide of [[], ["car"], [gone], ["__unset__"], ["car", gone, "__unset__"]]) {
+        for (const c of clubs) for (const current of [null, "car", "__unset__"]) {
+          const to = notifJumpClub(current, c, known, new Set(hide));
+          const list = await m.posts.listPosts({ viewerEmail: ME, club: to ?? undefined, excludeClubs: to ? [] : hide, limit: 200 });
+          expect(list.map((p) => p.id), `hide=${hide} club=${c} current=${current} to=${to}`).toContain(ids.get(c));
+        }
+      }
+    } finally {
+      await sql(`DELETE FROM clubs WHERE key = $1`, [gone]);
+    }
+  });
+
   it("アプリの窓口で読む・隠す・戻す", async () => {
     const ctx = { email: ME } as never;
     expect((await m.api.getVisibilityApi(ctx)).body).toEqual({ apiVersion: 1, hidden: [] });
