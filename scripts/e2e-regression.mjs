@@ -3715,7 +3715,7 @@ console.log("\nUI-B. 新しいデザイン（試験中）");
   const sc = await bp.evaluate(() => ({ y: Math.round(scrollY), navTop: Math.round(document.querySelector('[data-cx="navbar"]').getBoundingClientRect().top), sideTop: Math.round(document.querySelector('[data-cx="chat-side"]')?.getBoundingClientRect().top ?? -1), hidden: !!document.querySelector('[data-cx="header"][data-hidden]') }));
   check("UI-B: 横に並べたままタイムラインをスクロールでき、帯が隠れたら左の列と横のチャットも上に詰まる", sc.y > 300 && sc.hidden && sc.navTop === 0 && sc.sideTop === 0, JSON.stringify(sc));
   // 入れたまま再読み込み: 横のチャットは最新（いちばん下）が見えている
-  await bp.reload({ waitUntil: "networkidle", timeout: 60000 });
+  await bp.reload({ waitUntil: "load", timeout: 60000 });
   await bp.waitForSelector('[data-cx="chat-side"] .bguru-chat-view', { timeout: 15000 }).catch(() => {});
   await bp.waitForTimeout(2500);
   const rl = await bp.evaluate(() => {
@@ -3725,6 +3725,13 @@ console.log("\nUI-B. 新しいデザイン（試験中）");
   });
   check("UI-B: 横に並べたまま再読み込みしても最新が見え、入力欄が下にある", rl.gap !== null && rl.gap < 130 && rl.composerBottom !== null && rl.composerBottom <= rl.h + 1 && rl.composerBottom > rl.h - 80, JSON.stringify(rl));
   await bp.click('[data-cx="chat-side-close"]');
+  // チャットを開いたまま左の列のネタ帳へ移っても、ページのスクロールが止まったままにならない
+  await bp.click('[data-cx="navbar"] [data-tab="chat"]');
+  await bp.waitForTimeout(1000);
+  await bp.locator('[data-cx="navbar"]').getByText("ネタ帳", { exact: true }).first().click();
+  await bp.waitForTimeout(1200);
+  const lock = await bp.evaluate(() => document.documentElement.style.overflow);
+  check("UI-B: チャット → ネタ帳 でページのスクロールが止まらない", lock !== "hidden", `overflow=${lock}`);
   await bp.goto(BASE_URL + "/?ui=old", { waitUntil: "networkidle", timeout: 60000 });
   await bp.waitForTimeout(1500);
   const back = await bp.evaluate(() => ({ ui: document.documentElement.dataset.ui || "", asideLeft: Math.round(document.querySelector('[data-cx="aside"]').getBoundingClientRect().left) }));

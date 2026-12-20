@@ -5057,6 +5057,9 @@ function PullToRefresh({
   );
 }
 
+// 中央の枠（タイムライン・チャットを出す枠）を使う画面。ここ以外ではチャットは描かれない。
+const CENTER_NAVS = ["feed", "gallery", "news", "episodes"];
+
 export default function Home() {
   const [auth, setAuth] = useState<null | {
     userId: string;
@@ -5985,7 +5988,7 @@ export default function Home() {
       setChatMessages((prev) => [...(d.messages ?? []), ...prev.filter((m) => m.id < 0)]);
       if (open) {
         setChatUnread(0);
-        fetch("/api/chat/read", { method: "POST" }).catch(() => {});
+        fetch("/api/chat/read", { method: "POST" }).then((r) => r.text()).catch(() => {}); // 応答を読み切る（読まないと接続が開いたままに見える）
       } else {
         setChatUnread(d.unreadCount ?? 0);
       }
@@ -6011,6 +6014,7 @@ export default function Home() {
 
   // Open the chat window (fresh history + mark read).
   const openChat = useCallback(() => {
+    setActiveNav((n) => (CENTER_NAVS.includes(n) ? n : "feed")); // チャットは中央の枠にだけ出る（ネタ帳などからはタイムラインへ）
     chatViewRef.current = true;
     setChatView(true);
     loadChat(true);
@@ -6037,6 +6041,7 @@ export default function Home() {
       if (askMacApp({ type: "openChat", mention: token })) return; // Mac アプリの中: アプリのチャットの入力欄へ
       setChatText(token);
       setChatMention(name);
+      setActiveNav((n) => (CENTER_NAVS.includes(n) ? n : "feed")); // チャットは中央の枠にだけ出る（ネタ帳などからはタイムラインへ）
       chatViewRef.current = true;
       setChatView(true);
       // Mobile: the online list lives in the right sidebar (overlay drawer), so
@@ -6581,6 +6586,8 @@ export default function Home() {
   // so reading window.scrollY inside the freeze effect gives a wrong (already
   // scrolled) value. A ref updated on scroll keeps the true pre-chat position.
   const chatSavedScrollRef = useRef(0);
+  // チャットを閉じたときタイムラインの位置へ戻さない（ネタ帳などチャットのない画面へ移ったとき）。
+  const chatSkipRestoreRef = useRef(false);
   useEffect(() => {
     if (chatView) return;
     const track = () => { chatSavedScrollRef.current = window.scrollY; };
@@ -6588,6 +6595,16 @@ export default function Home() {
     window.addEventListener("scroll", track, { passive: true });
     return () => window.removeEventListener("scroll", track);
   }, [chatView]);
+
+  // チャットは中央の枠（タイムライン系の画面）の中にだけ描かれる。チャットを開いたまま左の列から
+  // ネタ帳・台本・ドリニュースへ移ると、チャットは見えないのに chatView が残り、下のページ全体の
+  // スクロールを止めたままになっていた（2026-12-20 オーナー「リロードしないとスクロールできない時が多い」）。
+  // その画面へ移ったらチャットを閉じる（タイムラインの位置へ戻す処理は要らないので 0 にしておく）。
+  useEffect(() => {
+    if (!chatView || CENTER_NAVS.includes(activeNav)) return;
+    chatSkipRestoreRef.current = true;
+    closeChat();
+  }, [chatView, activeNav, closeChat]);
 
   // Freeze window scroll while the chat view is actually rendered. The composer
   // is pinned to the visual-viewport bottom by reading the container's top; if
@@ -6598,6 +6615,7 @@ export default function Home() {
   // scroll on close so the feed position is not lost.
   useEffect(() => {
     if (!chatView || !chatViewportRef.current) return;
+    chatSkipRestoreRef.current = false;
     const de = document.documentElement;
     const saved = chatSavedScrollRef.current;
     de.style.overflow = "hidden";
@@ -6650,6 +6668,10 @@ export default function Home() {
       de.style.overflow = "";
       if (poll) window.clearTimeout(poll);
       // run after the timeline re-renders and the chat view unmounts
+      if (chatSkipRestoreRef.current) {
+        chatSkipRestoreRef.current = false;
+        return;
+      }
       requestAnimationFrame(() => requestAnimationFrame(applyRestore));
     };
   }, [chatView]);
@@ -6950,8 +6972,16 @@ export default function Home() {
       filter ? `&filter=${filter}` : ""
     }${c ? `&club=${encodeURIComponent(c)}` : ""}${fv ? "&fav=1" : ""}${bv ? "&bm=1" : ""}${s ? `&search=${encodeURIComponent(s)}` : ""}`;
     const seq = feedSeqRef.current;
-    fetch(`/api/posts${q}`, { cache: "no-store" })
-      .then((r) => r.json())
+    // 失敗（502・回線の切り替え・応答なし）を「これより古い投稿はない」と取り違えない（2026-12-20 オーナー
+    // 「リロードしないとスクロールできない時が多い」）。応答なしは 20 秒で打ち切り、失敗したら 5 秒おいて
+    // 読み込み中を外す（下に居れば見張りがもう一度読む。続けて叩かない）。
+    let failed = false;
+    const timeout = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20000) : undefined;
+    fetch(`/api/posts${q}`, { cache: "no-store", signal: timeout })
+      .then((r) => {
+        if (!r.ok) throw new Error(`posts ${r.status}`);
+        return r.json();
+      })
       .then((d) => {
         // 読み込み中に絞り込みが変わった（loadFeed が走った）なら古い条件のページは捨てる。
         if (seq !== feedSeqRef.current) return;
@@ -6969,8 +6999,13 @@ export default function Home() {
         }
         setFeedHasMore(posts.length === FEED_PAGE);
       })
-      .catch(() => setFeedHasMore(false))
-      .finally(() => setFeedLoadingMore(false));
+      .catch(() => {
+        failed = true;
+      })
+      .finally(() => {
+        if (failed) window.setTimeout(() => setFeedLoadingMore(false), 5000);
+        else setFeedLoadingMore(false);
+      });
   };
 
   // ---- Per-user club pins (snize 2026-10-17) ----
@@ -7345,7 +7380,7 @@ export default function Home() {
         if (!isMine && msg.kind !== "beagle_ai") speakChat(msg);
         if (chatViewRef.current || (chatVisibleRef.current && document.visibilityState === "visible")) {
           setChatUnread(0);
-          fetch("/api/chat/read", { method: "POST" }).catch(() => {});
+          fetch("/api/chat/read", { method: "POST" }).then((r) => r.text()).catch(() => {}); // 応答を読み切る（読まないと接続が開いたままに見える）
         } else if (msg.authorId !== authRef.current.userId) {
           setChatUnread((u) => u + 1);
           // This message @mentions the current user: on top of the unread
@@ -7672,6 +7707,8 @@ export default function Home() {
       loadNotifications();
     }
     if (n.type === "voice_report") {
+      setActiveNav((n) => (CENTER_NAVS.includes(n) ? n : "feed"));
+      chatViewRef.current = true;
       setChatView(true); // the voice room bar (with the member list) lives in the chat
       return;
     }
@@ -11039,7 +11076,7 @@ export default function Home() {
   }
 
   // ---------- Logged-in: 3-column shell ----------
-  const isCenterView = ["feed", "gallery", "news", "episodes"].includes(activeNav);
+  const isCenterView = CENTER_NAVS.includes(activeNav);
 
   // First group's date key on the home feed — used to render the topmost date
   // separator ABOVE the "+" composer (order: 日付 → プラス), and to tell
@@ -11571,7 +11608,7 @@ export default function Home() {
       aside={{ width: { base: 280, lg: 300 }, breakpoint: uiB ? "100000px" : "lg", collapsed: { mobile: !asideOpened } }}
       padding={0}
     >
-      <VoiceMini hidden={showChatView || chatSideOn} onOpenChat={() => setChatView(true)} />
+      <VoiceMini hidden={showChatView || chatSideOn} onOpenChat={openChat} />
       {chatSideOn && (
         // 新しいデザイン: タイムラインの右にチャットの列（右上の「チャットを横に並べる」で入・切）
         <section className="ui-b-chat-side" data-cx="chat-side" aria-label="チャット">
@@ -11724,7 +11761,11 @@ export default function Home() {
                   aria-pressed={chatSideWide ? chatSideOn : chatView}
                   onClick={() => {
                     if (!chatSideWide) {
-                      switchFeedTab(chatView ? "timeline" : "chat");
+                      if (chatView) switchFeedTab("timeline");
+                      else {
+                        if (dmCenter) switchFeedTab("chat"); // 中央の DM を閉じてチャットへ
+                        openChat(); // ネタ帳などにいてもタイムラインの枠へ移って開く
+                      }
                       return;
                     }
                     if (chatSideOn) {
