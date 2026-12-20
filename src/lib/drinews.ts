@@ -183,10 +183,11 @@ export async function postDrinewsToFeed(article: DrinewsArticle): Promise<void> 
   );
 }
 
-/** Revert a published article back to draft (drikin only). Clears published_at. */
+/** Revert a published article back to draft (drikin only). Clears published_at and scheduled_at —
+ *  a past scheduled_at would make the next cron run publish and email it a second time. */
 export async function unpublishDrinews(id: number): Promise<DrinewsArticle> {
   const res = await pool.query(
-    `UPDATE drinews_articles SET status = 'draft', published_at = NULL, updated_at = now()
+    `UPDATE drinews_articles SET status = 'draft', published_at = NULL, scheduled_at = NULL, updated_at = now()
      WHERE id = $1 AND status = 'published'
      RETURNING *`,
     [id]
@@ -511,6 +512,7 @@ export async function processScheduledDrinews(): Promise<{
     try {
       const result = await sendDrinewsEmail(article);
       emailsSent += result.sent;
+      console.log(`drinews email #${article.id}: sent=${result.sent} skipped=${result.skipped}`);
     } catch (e: any) {
       console.error(`drinews schedule email failed for #${article.id}:`, e.message);
     }
