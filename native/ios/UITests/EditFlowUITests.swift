@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// 編集の操作（iPhone、オフラインのデモ。何も送らない）。
 /// 2026-10-27 リュー「長押しして『編集』を選ぶとキーボードが出てこない」: the dialog held two copies of its
@@ -65,6 +66,29 @@ final class EditFlowUITests: XCTestCase {
         assertStaysFocused(text)
         text.typeText("9")
         XCTAssertTrue(((text.value as? String) ?? "").contains("9"))
+    }
+
+    /// のぶさん 2026-12-22「編集などの入力欄に収まらないテキストを入力したときスクロールできない」:
+    /// text taller than the box (12 lines) scrolls inside it, both ways.
+    func testEditPostLongTextScrolls() {
+        UIPasteboard.general.string = (1...25).map { "これは長い投稿の \($0) 行目です。" }.joined(separator: "\n")
+        let app = launch(action: "edit")
+        let text = editSheet(app)
+        waitFocused(text)
+        text.tap() // the edit menu (Paste)
+        let paste = app.menuItems["Paste"].exists ? app.menuItems["Paste"] : app.menuItems["ペースト"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 4), "no Paste in the edit menu")
+        paste.tap()
+        XCTAssertTrue(((text.value as? String) ?? "").contains("25 行目"), "the long text was not pasted")
+        // Pasted at the end: the box shows its last lines, scrolled.
+        XCTAssertTrue(app.textViews["composer.scrolled"].waitForExistence(timeout: 4), "the box did not scroll to the caret at the end")
+        // (the marker changes as it scrolls: swipe the box itself)
+        text.swipeDown(velocity: .slow)
+        if !app.textViews["composer.top"].exists { text.swipeDown(velocity: .slow) }
+        XCTAssertTrue(app.textViews["composer.top"].waitForExistence(timeout: 4), "could not scroll back to the first line")
+        XCTAssertTrue(app.staticTexts["投稿を編集"].exists, "the swipe closed the dialog instead of scrolling the text")
+        text.swipeUp(velocity: .slow)
+        XCTAssertTrue(app.textViews["composer.scrolled"].waitForExistence(timeout: 4), "could not scroll down again")
     }
 
     func testEditPostCancelAndSave() {

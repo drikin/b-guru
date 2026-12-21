@@ -46,6 +46,7 @@ struct ComposerTextView: UIViewRepresentable {
         tv.textContainerInset = .zero
         tv.textContainer.lineFragmentPadding = 0
         tv.isScrollEnabled = false
+        tv.contentInsetAdjustmentBehavior = .never // its scroll origin stays (0, 0): no keyboard / safe-area insets
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tv.placeholder = placeholder
         tv.text = text
@@ -96,6 +97,7 @@ struct ComposerTextView: UIViewRepresentable {
         func textViewDidChange(_ tv: UITextView) {
             parent.text = tv.text
             (tv as? ComposerUITextView)?.updatePlaceholder()
+            (tv as? ComposerUITextView)?.invalidateMeasure()
             tv.setNeedsLayout() // re-decide scrolling at the full height too (the box no longer grows)
         }
 
@@ -143,11 +145,42 @@ final class ComposerUITextView: UITextView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let fitting = super.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
+        let fitting = fittingHeight()
         let scroll = fitting > bounds.height + 1
-        guard isScrollEnabled != scroll else { return }
-        isScrollEnabled = scroll
-        if scroll, isFirstResponder { scrollRangeToVisible(selectedRange) } // keep the caret in view
+        // A text view that did not scroll keeps its content size at its own height, and turning scrolling
+        // on does not bring it up to the text: there was then nothing to scroll (seen on the iPad simulator
+        // 2026-12-21: content 61 pt, text 594 pt). So the content size follows the text while it scrolls.
+        let turnedOn = scroll && !isScrollEnabled
+        if isScrollEnabled != scroll { isScrollEnabled = scroll }
+        if scroll {
+            if abs(contentSize.height - fitting) > 1 { contentSize = CGSize(width: bounds.width, height: fitting) }
+            // A pass later: the box may only be growing to its next line (not yet at its full height).
+            if turnedOn, isFirstResponder {
+                DispatchQueue.main.async { if self.isScrollEnabled { self.scrollRangeToVisible(self.selectedRange) } }
+            }
+        } else if contentOffset != .zero {
+            contentOffset = .zero // fits again (text deleted): nothing left scrolled away
+        }
+        #if DEBUG
+        // For EditFlowUITests (scrolls inside the box): where the text is scrolled to.
+        accessibilityIdentifier = contentOffset.y > 1 ? "composer.scrolled" : "composer.top"
+        #endif
+    }
+
+    /// The text's full height at this width. Layout runs on every frame while scrolling, so the last
+    /// measure is reused until the text, the width or the font size (Dynamic Type too) changes (no re-measuring a long post per frame).
+    private var measured: (width: CGFloat, length: Int, font: CGFloat, height: CGFloat)?
+    func invalidateMeasure() { measured = nil }
+    override var text: String! { didSet { measured = nil } }
+    override var font: UIFont? { didSet { measured = nil } }
+
+    private func fittingHeight() -> CGFloat {
+        let length = (text as NSString?)?.length ?? 0
+        let pt = font?.pointSize ?? 0
+        if let m = measured, m.width == bounds.width, m.length == length, m.font == pt { return m.height }
+        let h = super.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
+        measured = (bounds.width, length, pt, h)
+        return h
     }
 
     func updatePlaceholder() {
