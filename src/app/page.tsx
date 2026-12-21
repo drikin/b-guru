@@ -5410,6 +5410,12 @@ export default function Home() {
   // When the virtual keyboard opens on mobile, visualViewport shrinks.
   // We switch modals from centered to top-aligned so the input stays visible.
   const [kbOpen, setKbOpen] = useState(false);
+  // 新しいデザインのスマホの下のタブは、キーボードが出ている間だけ隠す（globals.css の html[data-kb]）。
+  // 入力欄のフォーカスで決めると、Android の戻るでキーボードだけ閉じたときにタブが戻らない。
+  useEffect(() => {
+    if (kbOpen) document.documentElement.dataset.kb = "1";
+    else delete document.documentElement.dataset.kb;
+  }, [kbOpen]);
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
@@ -6690,7 +6696,10 @@ export default function Home() {
       const c = chatViewportRef.current;
       if (!c) return;
       const top = c.getBoundingClientRect().top;
-      const avail = (vv ? vv.height : window.innerHeight) - top;
+      // 新しいデザインのスマホの下のタブがあれば、その分を空ける（入力中はタブが隠れるので 0）。
+      const tabs = document.querySelector<HTMLElement>('[data-cx="ui-b-tabs"]');
+      const tabsH = tabs && getComputedStyle(tabs).display !== "none" ? tabs.getBoundingClientRect().height : 0;
+      const avail = (vv ? vv.height : window.innerHeight) - top - tabsH;
       c.style.height = Math.max(240, avail) + "px";
     };
     apply();
@@ -6698,6 +6707,10 @@ export default function Home() {
     vv?.addEventListener("resize", onResize);
     vv?.addEventListener("scroll", onResize);
     window.addEventListener("resize", onResize);
+    // 入力欄に入る・出ると下のタブが隠れる・出る（新しいデザインのスマホ）ので測り直す
+    const onFocusMove = () => requestAnimationFrame(apply);
+    document.addEventListener("focusin", onFocusMove);
+    document.addEventListener("focusout", onFocusMove);
     // account for the AppShell header staying taller than 56 on large devices
     const ro = new ResizeObserver(onResize);
     if (el.parentElement) ro.observe(el.parentElement);
@@ -6708,6 +6721,8 @@ export default function Home() {
       vv?.removeEventListener("resize", onResize);
       vv?.removeEventListener("scroll", onResize);
       window.removeEventListener("resize", onResize);
+      document.removeEventListener("focusin", onFocusMove);
+      document.removeEventListener("focusout", onFocusMove);
       ro.disconnect();
       window.clearTimeout(settle);
     };
@@ -10455,6 +10470,31 @@ export default function Home() {
   // ✉️ DM を中央に開いているか（lib/dm-client.ts の状態。チャットと同じ場所に出す）
   const dmSnap = useDm();
   const dmCenter = dmSnap.status === "enabled" && dmSnap.open;
+  // 中央の DM も、新しいデザインのスマホでは下のタブの上で終える（チャットの入力欄と同じ測り方）。
+  useEffect(() => {
+    if (!dmCenter || !uiB) return;
+    const vv = window.visualViewport;
+    const apply = () => {
+      const c = document.querySelector<HTMLElement>('[data-cx="main"] [data-cx="dm-main"]');
+      const tabs = document.querySelector<HTMLElement>('[data-cx="ui-b-tabs"]');
+      if (!c || !tabs || getComputedStyle(tabs).display === "none") {
+        if (c) c.style.height = "";
+        return;
+      }
+      const top = c.getBoundingClientRect().top;
+      c.style.height = Math.max(240, (vv ? vv.height : window.innerHeight) - top - tabs.getBoundingClientRect().height) + "px";
+    };
+    const r = requestAnimationFrame(apply);
+    const settle = window.setTimeout(apply, 260);
+    vv?.addEventListener("resize", apply);
+    window.addEventListener("resize", apply);
+    return () => {
+      cancelAnimationFrame(r);
+      window.clearTimeout(settle);
+      vv?.removeEventListener("resize", apply);
+      window.removeEventListener("resize", apply);
+    };
+  }, [dmCenter, uiB, kbOpen]);
   // 上のタブ（スマホ）と左サイドバーの行（2026-11-08 オーナー「タブの機能を左サイドバーのタイムラインの下に並べた方が使いやすそう」）で同じ切り替え。
   const feedTab = dmCenter ? "dm" : chatView ? "chat" : bmView ? "bm" : favView ? "fav" : "timeline";
   const switchFeedTab = (v: string) => {
@@ -10528,6 +10568,38 @@ export default function Home() {
   const navDefaultKeys = ["feed", "neta", "script", ...feedTabRows.map((t) => t.value), ...NAV_ITEMS.filter((i) => i.key !== "feed").map((i) => i.key)];
   const navLabels: Record<string, string> = { feed: "タイムライン", neta: "ネタ帳", script: "台本" };
   for (const t of feedTabRows) navLabels[t.value] = t.label;
+  // 新しいデザインのスマホの下のタブ（試作 B、2026-12-20 オーナー「どんどん進めて」）。
+  // 並べ替えをした人はその並びの先頭 4 つ、していない人はスマホでよく使う 4 つ。5 つ目の「一覧」で左の列を開く。
+  const tabKeys = (() => {
+    const shown = visibleNavKeys(navDefaultKeys, navLayout);
+    if (navLayout.order.length > 0) {
+      const first = shown.slice(0, 4);
+      // タイムラインはいつも入れる（並べ替えで 5 番目以降にしていても、戻る道がなくならないように）
+      return first.includes("feed") ? first : ["feed", ...first.slice(0, 3)];
+    }
+    return ["feed", "chat", "dm", "neta", ...shown].filter((k, i, a) => shown.includes(k) && a.indexOf(k) === i).slice(0, 4);
+  })();
+  const navIsOn = (k: string) =>
+    k === "feed"
+      ? activeNav === "feed" && feedTab === "timeline" && !profileUserId
+      : feedTabRows.some((t) => t.value === k)
+        ? activeNav === "feed" && feedTab === k
+        : activeNav === k;
+  // 左の列の項目と同じ動き（タイムライン・☆🔖チャットDM・ネタ帳などの画面）。
+  const navActivate = (k: string) => {
+    setNavOpened(false);
+    setAsideOpened(false);
+    setProfileUserId(null);
+    if (k === "feed") {
+      goHome();
+      return;
+    }
+    if (feedTabRows.some((t) => t.value === k)) {
+      selectFeedTab(k);
+      return;
+    }
+    setActiveNav(k);
+  };
   for (const i of NAV_ITEMS) navLabels[i.key] ??= i.label;
   // 新しいデザインの上の帯に出す、いまの画面の名前（見出しはタイトルだけ）。
   const viewTitle = profileUserId
@@ -11627,6 +11699,33 @@ export default function Home() {
           </div>
           {chatPaneEl}
         </section>
+      )}
+      {uiB && auth && (
+        // 新しいデザインのスマホの下のタブ（48em 未満だけ CSS で出す。入力中は隠す）。
+        <nav className="ui-b-tabs" data-cx="ui-b-tabs" aria-label="よく使う画面">
+          {tabKeys.map((k) => (
+            <button
+              key={k}
+              type="button"
+              data-tab={k}
+              aria-current={navIsOn(k) ? "page" : undefined}
+              onClick={() => navActivate(k)}
+            >
+              <span className="ui-b-tab-icon">
+                <NavIcon name={k} size={22} />
+                {k === "chat" && chatUnread > 0 && !chatView && (
+                  <span className="ui-b-count" aria-hidden="true">{chatUnread > 9 ? "9+" : chatUnread}</span>
+                )}
+                {k === "dm" && <DmTabCount />}
+              </span>
+              <span className="ui-b-tab-label">{navLabels[k] ?? k}</span>
+            </button>
+          ))}
+          <button type="button" data-tab="menu" aria-expanded={navOpened} onClick={() => { setAsideOpened(false); setNavOpened((o) => !o); }}>
+            <span className="ui-b-tab-icon"><NavIcon name="menu" size={22} /></span>
+            <span className="ui-b-tab-label">一覧</span>
+          </button>
+        </nav>
       )}
       {/* Header */}
       <AppShell.Header
@@ -13265,7 +13364,7 @@ export default function Home() {
               {/* ✉️ DM はチャットと同じく中央に（2026-11-08 オーナー「DMもチャット欄と同様に、中央に表示してください」）。
                   ✕ で閉じると元の画面（タイムライン・チャット）に戻る。 */}
               {dmCenter ? (
-                <div key="dm-main" className="bguru-chat-view bguru-main-fade" style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
+                <div key="dm-main" data-cx="dm-main" className="bguru-chat-view bguru-main-fade" style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
                   <DmChatKitProvider value={dmChatKit}>
                     <DmPane />
                   </DmChatKitProvider>
@@ -15883,6 +15982,12 @@ function NavUnread({ n }: { n: number }) {
       {n > 99 ? "99+" : n}
     </span>
   );
+}
+
+/** 下のタブの ✉️ DM の未読数（赤い丸）。 */
+function DmTabCount() {
+  const n = useDmUnread();
+  return n > 0 ? <span className="ui-b-count" aria-hidden="true">{n > 9 ? "9+" : n}</span> : null;
 }
 
 function DmNavUnread() {

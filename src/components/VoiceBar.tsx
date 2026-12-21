@@ -469,6 +469,7 @@ export function VoiceMini({ hidden, onOpenChat }: { hidden: boolean; onOpenChat:
     <div
       role="region"
       aria-label="ボイスルーム（通話中）"
+      data-cx="voice-mini"
       style={{
         position: "fixed",
         left: "max(16px, env(safe-area-inset-left, 0px))",

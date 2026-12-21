@@ -16,6 +16,7 @@ const P: Record<string, string> = {
   down: "M6 9l6 6 6-6",
   chatside: "M3 5h7v14H3zM13 6h8v9h-4l-4 3z",
   close: "M6 6l12 12M18 6L6 18",
+  menu: "M4 7h16M4 12h16M4 17h16",
 };
 
 export function NavIcon({ name, size = 18 }: { name: string; size?: number }) {

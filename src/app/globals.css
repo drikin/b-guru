@@ -679,3 +679,93 @@ html[data-ui="b"] [data-cx="header"] {
   flex-wrap: wrap;
   padding-inline: 0 !important;
 }
+
+/* 新しいデザインのスマホの下のタブ（試作 B）。左の列が引き出しになる幅（48em 未満）だけ。
+ * 上のタブ（タイムライン・☆・🔖・チャット・DM の切り替え）はこれに置き換える。
+ * 文字を入力している間はキーボードの上に乗らないよう隠す。 */
+.ui-b-tabs {
+  display: none;
+}
+@media (max-width: 47.99em) {
+  html[data-ui="b"] .ui-b-tabs {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 150;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-default);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+  html[data-ui="b"][data-kb] .ui-b-tabs {
+    display: none;
+  }
+  /* 通話中の小窓はタブの上に置く */
+  html[data-ui="b"] [data-cx="voice-mini"] {
+    bottom: calc(68px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  html[data-ui="b"] .ui-b-tabs button {
+    display: grid;
+    justify-items: center;
+    gap: 2px;
+    padding: 7px 0 6px;
+    min-height: 52px;
+    border: 0;
+    background: none;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 11px;
+    line-height: 1.2;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  html[data-ui="b"] .ui-b-tabs button[aria-current="page"] {
+    color: var(--text-green);
+    font-weight: 700;
+  }
+  html[data-ui="b"] .ui-b-tab-icon {
+    position: relative;
+    display: block;
+  }
+  html[data-ui="b"] .ui-b-tab-icon .ui-b-count {
+    top: -5px;
+    left: 14px;
+    right: auto;
+  }
+  html[data-ui="b"] .ui-b-tab-label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding-inline: 2px;
+  }
+  /* 本文の最後がタブに隠れないように */
+  html[data-ui="b"] .appshell-center [data-cx="main"] {
+    padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  /* 上のタブと、右上の「チャットを開く」は下のタブと同じなので出さない */
+  html[data-ui="b"] [data-cx="navtabs"],
+  html[data-ui="b"] [data-cx="header"] [data-cx="ui-b-chat-side"] {
+    display: none !important;
+  }
+}
+@media (max-width: 47.99em) {
+  /* 左の列・右の列の引き出しは下のタブの上で終える（一番下の設定・ログアウトが隠れない） */
+  html[data-ui="b"] .appshell-center [data-cx="navbar"],
+  html[data-ui="b"] .appshell-center [data-cx="aside"] {
+    height: auto !important;
+    bottom: calc(53px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
+@media (max-width: 47.99em) {
+  /* キーボードでタブが隠れている間は、引き出しを下まで */
+  html[data-ui="b"][data-kb] .appshell-center [data-cx="navbar"],
+  html[data-ui="b"][data-kb] .appshell-center [data-cx="aside"] {
+    bottom: 0 !important;
+  }
+}

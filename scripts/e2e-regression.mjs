@@ -3751,6 +3751,26 @@ console.log("\nUI-B. 新しいデザイン（試験中）");
     overflow: document.documentElement.scrollWidth > innerWidth,
   }));
   check("UI-B: スマホでも新しいデザインで、はみ出さない", s2.ui === "b" && s2.bell && s2.posts > 0 && !s2.overflow, JSON.stringify(s2));
+  // スマホの下のタブ（見るだけで書き込まない）
+  const tb = await sp.evaluate(() => {
+    const n = document.querySelector('[data-cx="ui-b-tabs"]');
+    const r = n?.getBoundingClientRect();
+    return { shown: !!n && getComputedStyle(n).display !== "none", bottom: r ? Math.round(r.bottom) : null, h: innerHeight, keys: [...(n?.querySelectorAll("button") ?? [])].map((x) => x.dataset.tab), cur: n?.querySelector('[aria-current="page"]')?.dataset.tab };
+  });
+  check("UI-B: スマホの下にタブ（タイムラインが選ばれ、最後は一覧）", tb.shown && tb.bottom !== null && tb.bottom <= tb.h + 1 && tb.cur === "feed" && tb.keys.length >= 3 && tb.keys[tb.keys.length - 1] === "menu", JSON.stringify(tb));
+  if (tb.keys.includes("chat")) {
+    await sp.click('[data-cx="ui-b-tabs"] [data-tab="chat"]');
+    await sp.waitForTimeout(2000);
+    const tc = await sp.evaluate(() => {
+      const ta = document.querySelector('[data-cx="main"] textarea')?.getBoundingClientRect();
+      const t = document.querySelector('[data-cx="ui-b-tabs"]').getBoundingClientRect();
+      return { taBottom: ta ? Math.round(ta.bottom) : null, tabsTop: Math.round(t.top), cur: document.querySelector('[data-cx="ui-b-tabs"] [aria-current="page"]')?.dataset.tab };
+    });
+    check("UI-B: 下のタブでチャットへ。入力欄はタブの上", tc.cur === "chat" && tc.taBottom !== null && tc.taBottom <= tc.tabsTop + 1, JSON.stringify(tc));
+    await sp.click('[data-cx="ui-b-tabs"] [data-tab="feed"]');
+    await sp.waitForTimeout(1200);
+    check("UI-B: 下のタブでタイムラインへ戻る", (await sp.locator("[data-post-id]").count()) > 0);
+  }
   await sctx.close();
 }
 
