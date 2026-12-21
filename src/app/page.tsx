@@ -11748,7 +11748,7 @@ export default function Home() {
             }
           }}
           onSend={sendChat}
-          placeholder={enterSends ? `メッセージ（@名前 でメンション・${SEND_HINT}）` : "メッセージ（@名前 でメンション）"}
+          placeholder={enterSends ? `メッセージ（@名前 でメンション・${SEND_HINT}）` : "メッセージ（@で呼ぶ）" /* 画面キーボードの端末＝スマホ幅でも 1 行に収める（drikin 2026-12-22） */}
           autosize
           minRows={1}
           maxRows={4}
