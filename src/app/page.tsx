@@ -129,7 +129,7 @@ import { createDeferredRefresh } from "@/lib/deferred-refresh";
 import { memberKey, noteMentions, rememberMyself, useKnownMembers, useMemberSearch } from "@/lib/member-search-client";
 import { useStableHandler } from "@/lib/use-stable-handler";
 import { useChatSidePref, useChatSideWide, useUiB } from "@/lib/ui-b";
-import { type NavLayout, loadNavLayout, saveNavLayout, visibleNavKeys } from "@/lib/nav-layout";
+import { type NavLayout, loadNavLayout, parseNavLayout, saveNavLayout, visibleNavKeys } from "@/lib/nav-layout";
 import { NavIcon } from "@/components/NavIcon";
 import { NavCustomizeModal } from "@/components/NavCustomizeModal";
 
@@ -6865,11 +6865,89 @@ export default function Home() {
   // 新しいデザイン（案 B・希望者だけ）と、左の列の並び順・表示（2026-12-20 オーナー）。
   const [navLayout, setNavLayout] = useState<NavLayout>({ order: [], hidden: [] });
   const [navCustomOpen, setNavCustomOpen] = useState(false);
-  useEffect(() => setNavLayout(loadNavLayout()), []);
-  const changeNavLayout = useCallback((next: NavLayout | null) => {
-    saveNavLayout(next);
-    setNavLayout(next ?? { order: [], hidden: [] });
+  useEffect(() => {
+    setNavLayout(loadNavLayout());
+    try {
+      navDirtyRef.current = localStorage.getItem("bguru-nav-layout-dirty") === "1";
+    } catch {
+      /* 読めなければ送れていない変更は無いものとする */
+    }
   }, []);
+  // どの端末でも同じ並びに（2026-12-20 オーナー）: 画面はまず端末の保存で出し、サーバの分で合わせる。
+  // 後から保存した方が勝つ。送れていない変更（navDirtyRef）があるあいだはサーバの分で上書きせず、送り直す。
+  const navEditSeqRef = useRef(0);
+  const navDirtyRef = useRef(false);
+  // 「まだ送れていない」印は端末にも残す（送る前にタブを閉じても、次に開いたときサーバの古い並びで消さない）
+  const setNavDirty = useCallback((v: boolean) => {
+    navDirtyRef.current = v;
+    try {
+      if (v) localStorage.setItem("bguru-nav-layout-dirty", "1");
+      else localStorage.removeItem("bguru-nav-layout-dirty");
+    } catch {
+      /* 保存できない環境ではこの画面の間だけ */
+    }
+  }, []);
+  const pushNavLayout = useCallback((layout: NavLayout) => {
+    const seq = navEditSeqRef.current;
+    return fetch("/api/nav-layout", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(layout),
+      keepalive: true, // 並べ替えてすぐタブを閉じても届くように
+    })
+      .then((r) => {
+        if (r.ok && seq === navEditSeqRef.current) setNavDirty(false);
+      })
+      .catch(() => {});
+  }, [setNavDirty]);
+  const changeNavLayout = useCallback(
+    (next: NavLayout | null) => {
+      saveNavLayout(next);
+      const layout = next ?? { order: [], hidden: [] };
+      setNavLayout(layout);
+      navEditSeqRef.current++;
+      setNavDirty(true);
+      void pushNavLayout(layout);
+    },
+    [pushNavLayout, setNavDirty]
+  );
+  useEffect(() => {
+    if (!auth?.email) return;
+    let stop = false;
+    const pull = () => {
+      if (navDirtyRef.current) {
+        void pushNavLayout(loadNavLayout()); // 前に送れなかった変更を先に送る
+        return;
+      }
+      const seq = navEditSeqRef.current;
+      fetch("/api/nav-layout", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (stop || !d || seq !== navEditSeqRef.current) return; // 読んでいるあいだに並べ替えた
+          if (d.layout) {
+            const server = parseNavLayout(JSON.stringify(d.layout));
+            const local = loadNavLayout();
+            if (JSON.stringify(server) === JSON.stringify(local)) return;
+            saveNavLayout(server);
+            setNavLayout(server);
+          } else {
+            // サーバにまだ無い: この端末の並びを最初の 1 回だけ上げる（並べ替えていなければ何もしない）
+            const local = loadNavLayout();
+            if (local.order.length > 0 || local.hidden.length > 0) void pushNavLayout(local);
+          }
+        })
+        .catch(() => {});
+    };
+    pull();
+    const onVis = () => {
+      if (document.visibilityState === "visible") pull();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      stop = true;
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [auth?.email, pushNavLayout]);
   const [mutedWordsOpen, setMutedWordsOpen] = useState(false); // NG ワード（本人の設定、drikin 2026-10-29）
 
   const loadClubCounts = useCallback(() => {
@@ -8243,6 +8321,11 @@ export default function Home() {
     await fetch("/api/auth/logout", { method: "POST" });
     setAuthFailed(false);
     setAuth(null);
+    // メニューの並びはその人の設定なので、共用の端末で次にログインした人へ持ち越さない（既読と同じ考え方）
+    saveNavLayout(null);
+    setNavDirty(false);
+    navEditSeqRef.current++;
+    setNavLayout({ order: [], hidden: [] });
     setFeedPosts([]);
     // ★ 既読キャッシュを消す。共用端末で A がログアウト → B がログインしたとき、
     //   A の既読 Set が B の初回 GET に和集合として POST され、**B のアカウントに

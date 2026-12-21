@@ -3774,6 +3774,50 @@ console.log("\nUI-B. 新しいデザイン（試験中）");
   await sctx.close();
 }
 
+// ------------------------------------- メニューの並び順がどの端末でも同じ（2026-12-20、user_nav_layout）
+// 2 つのブラウザで確かめる。本番の持ち主の並びを汚さないよう、試しに足すのは画面に出ない "e2e-probe" だけ
+// （知らないキーは無視される）。終わったら元に戻す（元が無ければ行を消す）。
+{
+  const mk = async () => {
+    const c = await browser.newContext({ viewport: { width: 1280, height: 900 }, uiDefault: true });
+    await c.addCookies([{ name: "bsm_session", value: SESSION, domain: new URL(BASE_URL).hostname, path: "/", secure: BASE_URL.startsWith("https"), httpOnly: true }]);
+    const p = await c.newPage();
+    await p.goto(BASE_URL + "/", { waitUntil: "load" });
+    await p.waitForSelector('[data-cx="navbar"]', { timeout: 20000 }).catch(() => {});
+    await p.waitForTimeout(1500);
+    return { c, p };
+  };
+  const A = await mk();
+  const B = await mk();
+  const api = (pg, method, body) =>
+    pg.evaluate(
+      async ([m, b]) => {
+        const r = await fetch("/api/nav-layout", { method: m, cache: "no-store", headers: b ? { "Content-Type": "application/json" } : {}, body: b ? JSON.stringify(b) : undefined });
+        return { status: r.status, json: await r.json().catch(() => null) };
+      },
+      [method, body]
+    );
+  const orig = await api(A.p, "GET");
+  check("並び順: サーバから読める", orig.status === 200, JSON.stringify(orig));
+  if (orig.status === 200) {
+    const base = orig.json.layout ?? { order: [], hidden: [] };
+    const probe = { order: base.order, hidden: [...base.hidden.filter((k) => k !== "e2e-probe"), "e2e-probe"] };
+    try {
+      const put = await api(A.p, "PUT", probe);
+      await B.p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await B.p.waitForTimeout(2500);
+      const bLocal = await B.p.evaluate(() => localStorage.getItem("bguru-nav-layout"));
+      check("並び順: 片方で変えるともう片方のブラウザにも届く", put.status === 200 && !!bLocal && JSON.parse(bLocal).hidden.includes("e2e-probe"), JSON.stringify({ put: put.status, bLocal }));
+    } finally {
+      const back = orig.json.layout ? await api(A.p, "PUT", orig.json.layout) : await api(A.p, "DELETE");
+      const now = await api(A.p, "GET");
+      check("並び順: 試したあと元に戻した", back.status === 200 && JSON.stringify(now.json?.layout ?? null) === JSON.stringify(orig.json.layout ?? null), JSON.stringify({ back: back.status, now: now.json }));
+    }
+  }
+  await A.c.close();
+  await B.c.close();
+}
+
 await browser.close();
 
 console.log(`\n=== ${results.length - failed}/${results.length} passed ===\n`);

@@ -477,6 +477,15 @@ export async function initSchema() {
       PRIMARY KEY (email, club_key)
     );
 
+    -- Web の左の列（メニュー）の並び順と非表示（2026-12-20 オーナー: どの端末でも同じに）。1 人 1 行、
+    -- layout = {"order":[...],"hidden":[...]}（lib/nav-layout.ts）。新しい空の表で、ほかの表は読まない・変えない。
+    -- 戻すときはこの表を消すだけでよい（前の版は端末の localStorage だけを使う）。lib/nav-layout-server.ts。
+    CREATE TABLE IF NOT EXISTS user_nav_layout (
+      email TEXT PRIMARY KEY,
+      layout JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
     -- User identity mapping: opaque public user_id <-> internal email.
     -- Canonical public profile URL is #/user/<user_id> (no email exposure).
     -- email is still the internal key everywhere; this table lets any email
