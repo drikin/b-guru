@@ -66,6 +66,7 @@ struct ComposerTextView: UIViewRepresentable {
             if text.isEmpty || tv.markedTextRange == nil {
                 tv.text = text
                 tv.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+                tv.setNeedsLayout()
             }
         }
         tv.updatePlaceholder()
@@ -81,8 +82,10 @@ struct ComposerTextView: UIViewRepresentable {
         let line = tv.font?.lineHeight ?? 20
         let fitting = tv.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         let maxHeight = line * CGFloat(maxLines)
-        let scroll = fitting > maxHeight + 1
-        if tv.isScrollEnabled != scroll { DispatchQueue.main.async { tv.isScrollEnabled = scroll } }
+        // Whether it scrolls is decided in ComposerUITextView.layoutSubviews from its real size:
+        // deciding it here followed the last size SwiftUI asked about, which can be a probe
+        // (a wider width, so the long text "fitted") — the edit dialog's text then could not
+        // scroll (のぶさん 2026-12-22 「編集などの入力欄に収まらないテキストを入力したときスクロールできない」).
         return CGSize(width: width, height: min(max(fitting, line * CGFloat(minLines)), maxHeight))
     }
 
@@ -93,6 +96,7 @@ struct ComposerTextView: UIViewRepresentable {
         func textViewDidChange(_ tv: UITextView) {
             parent.text = tv.text
             (tv as? ComposerUITextView)?.updatePlaceholder()
+            tv.setNeedsLayout() // re-decide scrolling at the full height too (the box no longer grows)
         }
 
         func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText repl: String) -> Bool {
@@ -134,6 +138,17 @@ final class ComposerUITextView: UITextView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Scrolls only when the text is taller than the box it was given (see ComposerTextView.sizeThatFits).
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let fitting = super.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
+        let scroll = fitting > bounds.height + 1
+        guard isScrollEnabled != scroll else { return }
+        isScrollEnabled = scroll
+        if scroll, isFirstResponder { scrollRangeToVisible(selectedRange) } // keep the caret in view
+    }
 
     func updatePlaceholder() {
         placeholderLabel.isHidden = !text.isEmpty || markedTextRange != nil
