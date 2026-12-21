@@ -164,7 +164,7 @@ d("☗ 将棋（DB）", () => {
       [
         "id", "status", "mode", "creator", "invitee", "black", "white", "sfen", "ply", "turn", "last_move", "clocks",
         "turn_started_at", "deadline_at", "server_now", "spectators", "result", "end_reason", "created_at", "started_at",
-        "ended_at", "rematch_of", "card_message_id", "result_post_id",
+        "ended_at", "rematch_of", "card_message_id", "result_post_id", "beagle",
       ].sort()
     );
     expect(JSON.stringify(live)).not.toContain("@test.local");
