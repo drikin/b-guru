@@ -94,7 +94,8 @@ import { DuplicateWarning } from "@/components/DuplicateWarning";
 import VoiceBar, { VoiceMini } from "@/components/VoiceBar";
 import { applyVoiceEvent, loadVoice, type VoiceRoomInfo } from "@/lib/voice-client";
 import RoomPanel from "@/components/RoomView";
-import { OverlayLayer, OverlaySwitches, OverlayVoiceFallback } from "@/components/overlay/ChatOverlay";
+import { ChatTtsToggle, OverlayLayer, OverlaySwitches, OverlayVoiceFallback } from "@/components/overlay/ChatOverlay";
+import { FEATURE_ICONS, FEATURE_LABELS, FeaturePage, FloatingWatch, RoomHereBar, isFeatureKey, useFeatureNav, useFeatures } from "@/components/FeatureTabs";
 import { applyRoomEvent, reloadRoomIfOn, roomChatBubble } from "@/lib/room-client";
 import { ShogiChatCard, ShogiPanel } from "@/components/shogi/ShogiPanel";
 import { GameToggles, MinigamePanel } from "@/components/minigame/MinigamePanel";
@@ -5852,6 +5853,11 @@ export default function Home() {
   //   上部の「チャット」は出さず、チャットを開く操作（将棋・在線の人・ボイスの知らせ等）はアプリに頼む。
   const [macApp, setMacApp] = useState(false);
   useEffect(() => setMacApp(inMacApp()), []);
+  // 🏠 部室・☗・🎮・🍻・📺 をチャットの中から出して、左のメニュー・スマホの「一覧」のページに（アプリと同じ形。
+  // 2026-12-20 オーナー「同じにする方向で進めてほしい」）。新しいデザインだけ。Mac アプリの中はアプリのタブを使う。
+  const featureTabs = uiB && !macApp;
+  const featureTabsRef = useRef(featureTabs);
+  featureTabsRef.current = featureTabs;
   // ---- お気に入り (Instagram-style favorite authors) ----
   //   viewer 個人の状態。Set<authorId(user_id)>。SSE ブロードキャスト対象外
   //   （他ユーザーに影響しない）なので取得は初回 + トグル後のサーバー同期のみ。
@@ -6057,7 +6063,7 @@ export default function Home() {
         /* ignore */
       }
       if (askMacApp({ type: "openChat", shogiGameId: gameId })) return; // Mac アプリの中: アプリの ☗ で開く
-      openChat();
+      if (!featureTabsRef.current) openChat(); // 機能がページのときは ☗ のページへ（useFeatureNav が移す）
       openShogiGame(gameId);
     };
   }, [openChat]);
@@ -8326,6 +8332,7 @@ export default function Home() {
     setNavDirty(false);
     navEditSeqRef.current++;
     setNavLayout({ order: [], hidden: [] });
+    setActiveNav("feed"); // 将棋などのページを開いたまま次の人へ持ち越さない（useFeatureNav が閉じる）
     setFeedPosts([]);
     // ★ 既読キャッシュを消す。共用端末で A がログアウト → B がログインしたとき、
     //   A の既読 Set が B の初回 GET に和集合として POST され、**B のアカウントに
@@ -10676,9 +10683,17 @@ export default function Home() {
         ]),
     ...(dmEnabled ? [{ value: "dm", label: "DM", icon: "✉️", right: <DmNavUnread /> }] : []),
   ];
-  // 左の列の既定の並び（並べ替え・表示切り替えの元）。
-  const navDefaultKeys = ["feed", "neta", "script", ...feedTabRows.map((t) => t.value), ...NAV_ITEMS.filter((i) => i.key !== "feed").map((i) => i.key)];
-  const navLabels: Record<string, string> = { feed: "タイムライン", neta: "ネタ帳", script: "台本" };
+  const features = useFeatures(featureTabs && !!auth);
+  // 左の列の既定の並び（並べ替え・表示切り替えの元）。機能（🏠☗🎮🍻📺）は DM の下、使える人にだけ。
+  const navDefaultKeys = [
+    "feed",
+    "neta",
+    "script",
+    ...feedTabRows.map((t) => t.value),
+    ...features.available,
+    ...NAV_ITEMS.filter((i) => i.key !== "feed").map((i) => i.key),
+  ];
+  const navLabels: Record<string, string> = { feed: "タイムライン", neta: "ネタ帳", script: "台本", ...FEATURE_LABELS };
   for (const t of feedTabRows) navLabels[t.value] = t.label;
   // 新しいデザインのスマホの下のタブ（試作 B、2026-12-20 オーナー「どんどん進めて」）。
   // 並べ替えをした人はその並びの先頭 4 つ、していない人はスマホでよく使う 4 つ。5 つ目の「一覧」で左の列を開く。
@@ -10712,6 +10727,8 @@ export default function Home() {
     }
     setActiveNav(k);
   };
+  // 機能のページと各機能の store をそろえる（外から開いたらそのページへ、ページの中で閉じたらタイムラインへ）。
+  useFeatureNav(featureTabs, activeNav, (k) => navActivate(k), () => navActivate("feed"));
   for (const i of NAV_ITEMS) navLabels[i.key] ??= i.label;
   // 新しいデザインの上の帯に出す、いまの画面の名前（見出しはタイトルだけ）。
   const viewTitle = profileUserId
@@ -11323,7 +11340,13 @@ export default function Home() {
       {/* Club room on: テキスト｜ルーム switch + map; off: the voice bar as before.
           ☗ 将棋 and 🎮 散財ダッシュ (icons only) sit next to the switch (their own line
           without the room); open = the board / the game above the chat log (one at a time). */}
-      {chatOverlay ? (
+      {featureTabs ? (
+        <>
+          {/* 機能はページへ移した。チャットの上には、部室にいる間の 1 行と読み上げだけ。 */}
+          <OverlayVoiceFallback fallback={<VoiceBar />} />
+          <RoomHereBar onOpen={() => navActivate("room")} onRoomPage={activeNav === "room"} extra={<ChatTtsToggle />} />
+        </>
+      ) : chatOverlay ? (
         <>
           {/* 新しい形: 2 段目はスイッチだけ、機能はログの上に重ねる（下の OverlayLayer）。 */}
           <OverlayVoiceFallback fallback={<VoiceBar />} />
@@ -11340,7 +11363,7 @@ export default function Home() {
       )}
       {/* Message list (the overlay's layer sits on top of it) */}
       <div style={{ position: "relative", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      {chatOverlay && <OverlayLayer />}
+      {chatOverlay && !featureTabs && <OverlayLayer />}
       <ScrollArea.Autosize
         type="auto"
         scrollbarSize={8}
@@ -11824,6 +11847,8 @@ export default function Home() {
           {chatPaneEl}
         </section>
       )}
+      {/* 📺 みんなで見るのページの外で再生を続ける浮かぶ窓 */}
+      {featureTabs && auth && activeNav !== "watch" && <FloatingWatch />}
       {uiB && auth && (
         // 新しいデザインのスマホの下のタブ（48em 未満だけ CSS で出す。入力中は隠す）。
         <nav className="ui-b-tabs" data-cx="ui-b-tabs" aria-label="よく使う画面">
@@ -12159,6 +12184,25 @@ export default function Home() {
                     data-tab={t.value}
                     onClick={() => selectFeedTab(t.value)}
                     style={navStyle(on)}
+                  />
+                );
+              }
+              // 🏠 部室・☗ 将棋・🎮 ゲーム・🍻 オフ会・📺 みんなで見る（ページで開く。オレンジの点は今動いている）
+              for (const k of features.available) {
+                entries[k] = (
+                  <NavLink
+                    key={k}
+                    active={activeNav === k}
+                    label={navLabels[k]}
+                    leftSection={icon(k, FEATURE_ICONS[k])}
+                    rightSection={
+                      features.live[k] ? (
+                        <span aria-label="今動いています" style={{ width: 8, height: 8, borderRadius: 4, background: "#ea580c", display: "inline-block" }} />
+                      ) : undefined
+                    }
+                    data-cx={`nav-${k}`}
+                    onClick={() => navActivate(k)}
+                    style={navStyle(activeNav === k)}
                   />
                 );
               }
@@ -14073,6 +14117,9 @@ export default function Home() {
               )}
             </Stack>
           )}
+
+          {/* 🏠☗🎮🍻📺 機能のページ（メインの列に。2026-12-20 アプリと同じ形に） */}
+          {featureTabs && isFeatureKey(activeNav) && <FeaturePage id={activeNav} />}
 
           {/* 📝 ネタ帳（メインの列に。2026-11-14 オーナー） */}
           {activeNav === "neta" && <NetaBoard />}

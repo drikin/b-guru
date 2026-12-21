@@ -769,3 +769,24 @@ html[data-ui="b"] [data-cx="header"] {
     bottom: 0 !important;
   }
 }
+
+/* 機能のページ（🏠 部室・☗ 将棋・🎮 ゲーム・📺 みんなで見る、2026-12-20 アプリと同じ形に）。
+ * 盤・ゲーム・動画・地図は画面の高さに収める（上の帯とスマホの下のタブを除いた残り）。 */
+.feature-page-fill {
+  height: calc(100dvh - var(--app-shell-header-offset, 56px) - 24px);
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+}
+@media (max-width: 47.99em) {
+  html[data-ui="b"] .feature-page-fill {
+    height: calc(100dvh - var(--app-shell-header-offset, 56px) - 16px - 60px - env(safe-area-inset-bottom, 0px));
+  }
+}
+/* 部室のページ: 地図を残りの高さいっぱいに（チャットの中では画面の高さの半分ほど） */
+[data-cx="feature-page-room"] section[aria-label="部室のマップ"] {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 260px;
+  border-radius: 10px;
+}

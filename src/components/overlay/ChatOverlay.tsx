@@ -209,7 +209,7 @@ export function OverlaySwitches() {
 }
 
 /** チャット欄の「🔈 読み上げ」（🍻 に関係なく、届いた発言を端末の声で読む。このブラウザだけ、既定はオフ）。 */
-function ChatTtsToggle() {
+export function ChatTtsToggle() {
   const on = useSyncExternalStore(subscribeTts, chatTtsEnabled, () => false);
   if (typeof window !== "undefined" && !("speechSynthesis" in window)) return null;
   return (

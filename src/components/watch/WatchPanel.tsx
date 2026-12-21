@@ -129,7 +129,8 @@ function useDockHeight(
   return h;
 }
 
-export function WatchPanel() {
+/** page: 左のメニュー・下のタブの「📺 みんなで見る」のページとして出す（貼る形を置き場所いっぱいに。2026-12-20 アプリと同じ形に）。 */
+export function WatchPanel({ page = false }: { page?: boolean } = {}) {
   const s = useWatch();
   const on = s.status === "enabled" && s.open;
   const floating = s.mode === "floating";
@@ -148,17 +149,18 @@ export function WatchPanel() {
   const ready = useRef(false);
   const [placed, setRect] = useState<Rect | null>(null);
   const [moving, setMoving] = useState(false);
-  const dockH = useDockHeight(box, on && !floating);
+  const dockH = useDockHeight(box, on && !floating && !page);
 
   // ☗・🎮 を開いたら、docked のプレイヤーは浮かぶ窓へ（2 つ重ねるとチャットが見えない。動画は止めない）。
   useEffect(() => {
     if (
+      !page &&
       (shogiOpen || gameOpen) &&
       getSnapshot().open &&
       getSnapshot().mode === "docked"
     )
       setWatchMode("floating");
-  }, [shogiOpen, gameOpen]);
+  }, [shogiOpen, gameOpen, page]);
 
   // 浮かぶ窓の場所: 動かしたらそれ、まだなら前に覚えた場所（なければ右下）。
   const rect = floating ? (placed ?? (typeof window !== "undefined" ? loadRect() : null)) : null;
@@ -286,7 +288,9 @@ export function WatchPanel() {
           display: "flex",
           flexDirection: "column",
         }
-      : {
+      : page
+        ? { flex: 1, minHeight: 0, height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", borderRadius: 10, border: "1px solid var(--mantine-color-default-border)" }
+        : {
           height: dockH,
           flex: "0 0 auto",
           borderBottom:
@@ -331,8 +335,8 @@ export function WatchPanel() {
         <ActionIcon
           size="sm"
           variant="subtle"
-          aria-label="チャットの上に戻す"
-          title="チャットの上に戻す"
+          aria-label="元の場所に戻す"
+          title="元の場所に戻す"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => setWatchMode("docked")}
         >

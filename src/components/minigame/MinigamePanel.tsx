@@ -87,28 +87,31 @@ export function GameToggles({ row = false }: { row?: boolean }) {
 }
 
 /** ゲームの高さの上限: チャット欄の高さの半分（残りでチャットが見える。アプリと同じ。ゲームは横幅いっぱいまで広がる）。 */
-function usePanelMax(slotEl: HTMLDivElement | null, on: boolean): number {
+function usePanelMax(slotEl: HTMLDivElement | null, on: boolean, page = false): number {
   const [max, setMax] = useState(260);
   useEffect(() => {
     const col = slotEl?.parentElement;
     if (!on || !col || typeof ResizeObserver === "undefined") return;
-    const update = () => setMax(Math.round(Math.max(150, Math.min(520, col.clientHeight * 0.5))));
+    // ページ（左のメニューの 🎮）では置き場所の高さいっぱい。
+    const update = () => setMax(page ? Math.max(200, col.clientHeight) : Math.round(Math.max(150, Math.min(520, col.clientHeight * 0.5))));
     update();
     const ro = new ResizeObserver(update);
     ro.observe(col);
     return () => ro.disconnect();
-  }, [slotEl, on]);
+  }, [slotEl, on, page]);
   return max;
 }
 
-export function MinigamePanel() {
+/** page: 左のメニュー・下のタブの「🎮」のページとして出す（大きく表示は出さない。2026-12-20 アプリと同じ形に）。 */
+export function MinigamePanel({ page = false }: { page?: boolean } = {}) {
   const s = useMinigame();
   const shogiOpen = useSyncExternalStore(subscribeShogi, () => getShogiSnapshot().open, () => false);
   const ref = useRef<HTMLDivElement>(null);
   const on = s.status === "enabled" && s.open;
-  const big = useBigView("game", false);
+  const bigView = useBigView("game", false);
+  const big = bigView && !page;
   const { host, slot, slotEl } = useBigHost(big);
-  const small = usePanelMax(slotEl, on);
+  const small = usePanelMax(slotEl, on, page);
   const max = big ? bigViewHeight() : small;
   useEffect(() => {
     if (!on && big) setBigView(null);
@@ -130,9 +133,10 @@ export function MinigamePanel() {
         boxSizing: "border-box",
         position: "relative",
         ...(big ? { flex: 1, minHeight: 0, display: "flex", alignItems: "center", borderBottom: "none" } : {}),
+        ...(page ? { borderBottom: "none" } : {}),
       }}
     >
-      <ActionIcon
+      {!page && <ActionIcon
         variant="filled"
         color="dark"
         size="sm"
@@ -142,7 +146,7 @@ export function MinigamePanel() {
         onClick={() => setBigView(big ? null : "game")}
       >
         {big ? "⤡" : "⤢"}
-      </ActionIcon>
+      </ActionIcon>}
       <GameView s={s} maxHeight={max - 12} />
     </div>
   );

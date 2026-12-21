@@ -3818,6 +3818,36 @@ console.log("\nUI-B. 新しいデザイン（試験中）");
   await B.c.close();
 }
 
+// ------------------------------------- 機能のページ（🏠☗🎮🍻📺、2026-12-20 アプリと同じ形に）
+// 新しいデザインでは、将棋などはチャットの中ではなく左のメニューのページで開く。将棋はロビーを開くだけ（対局は作らない）、
+// 部室には入らない（入ると本番のチャットに入室の知らせが出る）。
+{
+  const fctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, uiDefault: true });
+  await fctx.addCookies([{ name: "bsm_session", value: SESSION, domain: new URL(BASE_URL).hostname, path: "/", secure: BASE_URL.startsWith("https"), httpOnly: true }]);
+  const p = await fctx.newPage();
+  const errs = [];
+  p.on("pageerror", (e) => errs.push(e.message));
+  try {
+    await p.goto(BASE_URL + "/", { waitUntil: "load" });
+    await p.waitForSelector('[data-cx="navbar"]', { timeout: 20000 }).catch(() => {});
+    await p.waitForTimeout(2000);
+    const hasShogi = (await p.locator('[data-cx="nav-shogi"]').count()) === 1;
+    check("機能のページ: 左のメニューに ☗ 将棋がある", hasShogi);
+    if (hasShogi) {
+      await p.click('[data-cx="nav-shogi"]');
+      await p.waitForTimeout(1500);
+      check("機能のページ: ☗ を押すと将棋のページ（盤のロビー）", (await p.locator('[data-cx="feature-page-shogi"] [data-cx="shogi-panel"]').count()) === 1);
+      await p.click('[data-cx="feedtab"][data-tab="timeline"]');
+      await p.waitForTimeout(1000);
+      check("機能のページ: タイムラインに戻ると将棋は閉じる", (await p.locator('[data-cx="shogi-panel"]').count()) === 0);
+    }
+    check("機能のページ: チャットの上に機能のスイッチの列が出ない", (await p.locator('[data-cx="overlay-switches"]').count()) === 0);
+    check("機能のページ: 画面のエラーなし", errs.length === 0, errs.join(" | "));
+  } finally {
+    await fctx.close();
+  }
+}
+
 await browser.close();
 
 console.log(`\n=== ${results.length - failed}/${results.length} passed ===\n`);

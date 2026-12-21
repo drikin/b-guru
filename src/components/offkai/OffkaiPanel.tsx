@@ -96,7 +96,8 @@ function elapsed(iso: string, now: number): string {
   return m < 60 ? `${m}分` : `${Math.floor(m / 60)}時間${m % 60}分`;
 }
 
-export function OffkaiPanel() {
+/** page: 左のメニュー・下のタブの「🍻 オフ会」のページとして出す（高さの上限なし。2026-12-20 アプリと同じ形に）。 */
+export function OffkaiPanel({ page = false }: { page?: boolean } = {}) {
   const s = useOffkai();
   const ref = useRef<HTMLDivElement>(null);
   const on = s.status === "enabled" && s.open;
@@ -108,7 +109,11 @@ export function OffkaiPanel() {
     <div
       ref={ref}
       data-cx="offkai-panel"
-      style={{ maxHeight: max, overflowY: "auto", borderBottom: "1px solid var(--border-light)", padding: "8px 10px", flexShrink: 0 }}
+      style={
+        page
+          ? { padding: "8px 2px" }
+          : { maxHeight: max, overflowY: "auto", borderBottom: "1px solid var(--border-light)", padding: "8px 10px", flexShrink: 0 }
+      }
     >
       {archived ? (
         <ArchivedAlbum event={archived.event} photos={archived.photos} more={archived.more != null} loading={!!archived.loading} canDownload={!!archived.canDownload} onOpen={setViewing} />

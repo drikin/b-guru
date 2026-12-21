@@ -93,31 +93,35 @@ export function ShogiToggle({ row = false }: { row?: boolean }) {
 }
 
 /** 将棋の画面はチャット欄の高さの約半分まで（ルームの地図と同じ考え方）。残りでチャットが見える。 */
-function usePanelMax(slotEl: HTMLDivElement | null, on: boolean): number {
+function usePanelMax(slotEl: HTMLDivElement | null, on: boolean, page = false): number {
   const [max, setMax] = useState(420);
   useEffect(() => {
     const col = slotEl?.parentElement;
     if (!on || !col || typeof ResizeObserver === "undefined") return;
-    const update = () => setMax(Math.round(Math.max(420, Math.min(660, col.clientHeight * 0.52))));
+    // ページ（左のメニューの ☗）では置き場所の高さいっぱい。チャットの中では半分ほど。
+    const update = () =>
+      setMax(page ? Math.max(320, col.clientHeight) : Math.round(Math.max(420, Math.min(660, col.clientHeight * 0.52))));
     update();
     const ro = new ResizeObserver(update);
     ro.observe(col);
     return () => ro.disconnect();
-  }, [slotEl, on]);
+  }, [slotEl, on, page]);
   return max;
 }
 
 
-export function ShogiPanel() {
+/** page: 左のメニュー・下のタブの「☗ 将棋」のページとして出す（大きく表示・閉じるは出さない。2026-12-20 アプリと同じ形に）。 */
+export function ShogiPanel({ page = false }: { page?: boolean } = {}) {
   const s = useShogi();
   const ref = useRef<HTMLDivElement>(null);
   // 🧩 練習問題を開いている（対局を選ぶ・ロビーに戻ると閉じる）
   const [puzzle, setPuzzle] = useState(false);
   const fixed = !!s.selectedId || puzzle;
   const on = s.status === "enabled" && s.open;
-  const big = useBigView("shogi");
+  const bigView = useBigView("shogi");
+  const big = bigView && !page;
   const { host, slot, slotEl } = useBigHost(big);
-  const small = usePanelMax(slotEl, on);
+  const small = usePanelMax(slotEl, on, page);
   const max = big ? bigViewHeight() : small;
   useEffect(() => {
     if (!on && big) setBigView(null);
@@ -137,11 +141,12 @@ export function ShogiPanel() {
           : { maxHeight: max, overflowY: "auto" as const, overscrollBehavior: "contain" as const }),
         boxSizing: "border-box",
         ...(big ? { flex: 1, minHeight: 0, borderBottom: "none" } : {}),
+        ...(page ? { borderBottom: "none" } : {}),
       }}
     >
       <Group gap={6} justify="space-between" wrap="nowrap" mb={4}>
         <GameTabs s={s} puzzle={puzzle} onLobby={() => setPuzzle(false)} />
-        <Group gap={2} wrap="nowrap">
+        {!page && <Group gap={2} wrap="nowrap">
           <ActionIcon
             variant="subtle"
             color="gray"
@@ -153,7 +158,7 @@ export function ShogiPanel() {
             {big ? "⤡" : "⤢"}
           </ActionIcon>
           <CloseButton size="sm" aria-label="将棋を閉じる" onClick={() => setShogiOpen(false)} />
-        </Group>
+        </Group>}
       </Group>
       {s.notice && (
         <Group gap={4} wrap="nowrap" align="flex-start" mb={4}>
