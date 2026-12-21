@@ -62,3 +62,38 @@ export function earlyOrFetch(url: string, init?: RequestInit): Promise<Response>
     () => fetch(url, init)
   );
 }
+
+/**
+ * Settle `p` within `ms`: past that, call `onTimeout` (abort the request) and reject with a TimeoutError.
+ * A stalled request (no answer, no error — a phone switching networks, a proxy that holds the connection)
+ * used to leave the first screen on 「読み込み中…」 forever with no way out but reloading the tab (2026-12-20).
+ * The early response promise cannot be aborted, so the race covers it too.
+ */
+export function withTimeout<T>(p: Promise<T>, ms: number, onTimeout?: () => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => {
+      try {
+        onTimeout?.();
+      } catch {
+        /* abort() never matters more than the rejection */
+      }
+      const e = new Error(`timeout after ${ms}ms`);
+      e.name = "TimeoutError";
+      reject(e);
+    }, ms);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(t);
+        reject(e);
+      }
+    );
+  });
+}
+
+/** How long the first feed page and one sign-in check may take before the screen offers 再読み込み. */
+export const FEED_TIMEOUT_MS = 20_000;
+export const AUTH_ATTEMPT_TIMEOUT_MS = 5_000; // Ghost inside /api/auth/me is capped at 4 s (lib/ghost.ts)

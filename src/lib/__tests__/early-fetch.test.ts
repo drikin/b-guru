@@ -13,6 +13,7 @@ import {
   EARLY_PRELOADS,
   takeEarly,
   earlyOrFetch,
+  withTimeout,
 } from "../early-fetch";
 
 type G = { __bsmEarly?: unknown; fetch: typeof fetch; location?: unknown };
@@ -83,7 +84,7 @@ describe("EARLY_FEED_URL matches loadFeed()'s default request", () => {
     expect(m).not.toBeNull();
     expect(EARLY_FEED_URL).toBe(`/api/posts?limit=${m![1]}`);
     // and the loaders really consume the early responses
-    expect(src).toContain('earlyOrFetch("/api/auth/me")');
+    expect(src).toContain('earlyOrFetch("/api/auth/me", ');
     expect(src).toContain("earlyOrFetch(`/api/posts${q}`");
   });
 });
@@ -144,6 +145,46 @@ describe("takeEarly / earlyOrFetch", () => {
       expect(real).not.toHaveBeenCalled();
     } finally {
       g.fetch = orig;
+    }
+  });
+});
+
+describe("withTimeout (2026-12-20: a stalled request must not keep 読み込み中 forever)", () => {
+  it("rejects with TimeoutError and calls onTimeout when the promise never settles", async () => {
+    vi.useFakeTimers();
+    try {
+      let aborted = false;
+      const p = withTimeout(new Promise<never>(() => {}), 1000, () => {
+        aborted = true;
+      });
+      const caught = p.catch((e: Error) => e);
+      await vi.advanceTimersByTimeAsync(1000);
+      const e = await caught;
+      expect((e as Error).name).toBe("TimeoutError");
+      expect(aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("passes through a value or an error that comes in time, without calling onTimeout", async () => {
+    let called = false;
+    await expect(withTimeout(Promise.resolve(7), 1000, () => (called = true))).resolves.toBe(7);
+    await expect(withTimeout(Promise.reject(new Error("x")), 1000, () => (called = true))).rejects.toThrow("x");
+    expect(called).toBe(false);
+  });
+});
+
+describe("withTimeout when onTimeout throws", () => {
+  it("still rejects with TimeoutError", async () => {
+    vi.useFakeTimers();
+    try {
+      const caught = withTimeout(new Promise<never>(() => {}), 50, () => {
+        throw new Error("abort failed");
+      }).catch((e: Error) => e);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(((await caught) as Error).name).toBe("TimeoutError");
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

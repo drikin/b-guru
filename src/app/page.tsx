@@ -8,7 +8,7 @@ import { isAppLoginWebView } from "@/lib/app-login-webview";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { buildReadPayload, mergeReadState, normalizeReadIds, PG_INT_MAX } from "@/lib/read-state";
 import { sizedAvatarSrc } from "@/lib/avatar-size";
-import { earlyOrFetch } from "@/lib/early-fetch";
+import { AUTH_ATTEMPT_TIMEOUT_MS, earlyOrFetch, FEED_TIMEOUT_MS, withTimeout } from "@/lib/early-fetch";
 import { fetchWithRetry } from "@/lib/fetch-retry";
 import { scrollReleasesPin } from "@/lib/chat-pin";
 import { formatJSTPDT, chatTimeStr, jstDateLabel } from "@/lib/date-format";
@@ -5077,6 +5077,8 @@ export default function Home() {
   // 🍻 オフ会: 「話す人・始めた人が自分か」（終了ボタン・後勝ちで替わられたか）を決めるのに使う。
   useEffect(() => setOffkaiUserId(auth?.userId ?? null), [auth?.userId]);
   const [checking, setChecking] = useState(true);
+  // The sign-in check could not get an answer (network down, timed out, 5xx after retries) — not "signed out".
+  const [authFailed, setAuthFailed] = useState(false);
   // チャットの上に機能を重ねる新しい形（docs/chat-overlay-spec.md、CHAT_OVERLAY_ENABLED）。false = 今までの段。
   const [chatOverlay, setChatOverlay] = useState(false);
 
@@ -5247,6 +5249,7 @@ export default function Home() {
   // effect と selectClub が同時に読む等）応答の順序が入れ替わり、古い条件の一覧が
   // 後勝ちで上書きする。最新の読み込み以外の応答は捨てる。
   const feedSeqRef = useRef(0);
+  const feedAbortRef = useRef<AbortController | null>(null); // the newest first-page request (a newer one aborts it)
   const feedSentinelRef = useRef<HTMLDivElement | null>(null);
   // Composer collapsed to a small "+" by default (clean timeline); opens into the full form on click.
   const [composerOpen, setComposerOpen] = useState(false);
@@ -5455,12 +5458,27 @@ export default function Home() {
   }, [auth?.userId]);
   const avatarSrc = auth?.avatar || undefined;
 
+  // Only the newest check may write its result (the code-entry poll starts one every 3 s; a slow old one must
+  // not overwrite a newer answer). 再読み込み shows only while the server has never answered on this page, so a
+  // blip during the code-entry poll or a later visibility check never replaces the screen (2026-12-20 review).
+  const authSeqRef = useRef(0);
+  const authAnsweredRef = useRef(false);
   const checkAuth = useCallback(() => {
+    const seq = ++authSeqRef.current;
     // A network error or a 5xx (a deploy's few seconds of 502) is not "signed out": try again a few times before
     // showing the guest page to a member (2026-12-07 review). `authenticated: false` (200) is the real answer.
-    fetchWithRetry(() => earlyOrFetch("/api/auth/me"), [500, 1500, 3000])
-      .then((r) => r.json())
+    // Each attempt has a time limit: a request that never answers used to keep the whole page on 「読み込み中…」
+    // (2026-12-20). After the retries, a member sees 再読み込み instead of the guest page (authFailed).
+    const attempt = () => {
+      const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+      return withTimeout(earlyOrFetch("/api/auth/me", ac ? { signal: ac.signal } : undefined), AUTH_ATTEMPT_TIMEOUT_MS, () => ac?.abort());
+    };
+    fetchWithRetry(attempt, [500, 1500, 3000])
+      .then((r) => withTimeout(r.json(), AUTH_ATTEMPT_TIMEOUT_MS))
       .then((d) => {
+        if (seq !== authSeqRef.current) return;
+        authAnsweredRef.current = true;
+        setAuthFailed(false);
         if (d.authenticated) {
           setAuth({
             userId: d.userId ?? undefined,
@@ -5472,8 +5490,13 @@ export default function Home() {
           setChatOverlay(d.chatOverlay === true);
         }
       })
-      .catch((e) => console.warn("[auth] check failed:", (e as Error)?.message))
-      .finally(() => setChecking(false));
+      .catch((e) => {
+        console.warn("[auth] check failed:", (e as Error)?.message);
+        if (!authAnsweredRef.current && seq === authSeqRef.current) setAuthFailed(true);
+      })
+      .finally(() => {
+        if (seq === authSeqRef.current) setChecking(false);
+      });
   }, []);
 
   // Holds the latest openThread so the mount-time hashchange listener never
@@ -6925,11 +6948,16 @@ export default function Home() {
     const fv = favViewRef.current;
     const bv = bmViewRef.current;
     const q = `?limit=${FEED_PAGE}${filter ? `&filter=${filter}` : ""}${c ? `&club=${encodeURIComponent(c)}` : ""}${fv ? "&fav=1" : ""}${bv ? "&bm=1" : ""}${s ? `&search=${encodeURIComponent(s)}` : ""}`;
-    return earlyOrFetch(`/api/posts${q}`, { cache: "no-store" })
-      .then((r) => {
-        if (!r.ok) throw new Error(`feed ${r.status}`); // a 401 / 500 is not "no posts"
-        return r.json();
-      })
+    // Time limit (2026-12-20): a stalled request used to leave 「読み込み中…」 up forever; now it ends in the
+    // feedError branch, which shows 再読み込み when nothing is on screen and keeps the posts when something is.
+    const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+    feedAbortRef.current?.abort();
+    feedAbortRef.current = ac;
+    const req = earlyOrFetch(`/api/posts${q}`, { cache: "no-store", ...(ac ? { signal: ac.signal } : {}) }).then((r) => {
+      if (!r.ok) throw new Error(`feed ${r.status}`); // a 401 / 500 is not "no posts"
+      return r.json();
+    });
+    return withTimeout(req, FEED_TIMEOUT_MS, () => ac?.abort())
       .then((d) => {
         if (seq !== feedSeqRef.current) return; // 新しい読み込みに追い越された
         setFeedError(false);
@@ -8213,6 +8241,7 @@ export default function Home() {
 
   const logout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
+    setAuthFailed(false);
     setAuth(null);
     setFeedPosts([]);
     // ★ 既読キャッシュを消す。共用端末で A がログアウト → B がログインしたとき、
@@ -11058,6 +11087,18 @@ export default function Home() {
     return (
       <main className="flex-1 w-full min-h-screen flex items-center justify-center ">
         <Text c="dimmed">読み込み中…</Text>
+      </main>
+    );
+  }
+
+  // The sign-in check got no answer: offer a reload instead of showing a member the guest page.
+  if (!auth && authFailed) {
+    return (
+      <main className="flex-1 w-full min-h-screen flex flex-col items-center justify-center gap-3 px-6" data-cx="auth-failed">
+        <Text c="dimmed" ta="center">読み込めませんでした。通信の状態を確かめて、もう一度お試しください。</Text>
+        <Button variant="light" onClick={() => window.location.reload()}>
+          再読み込み
+        </Button>
       </main>
     );
   }
