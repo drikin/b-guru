@@ -3625,6 +3625,12 @@ console.log("\nV. 📺 YouTube 共同鑑賞（WATCH_ENABLED）");
         (lay.mode === "floating" || lay.panelBottom < lay.inputBottom),
       JSON.stringify(lay)
     );
+    // The frame must actually load: nginx's site-wide X-Frame-Options DENY blocked it
+    // (a broken-page icon) until 2026-12-22 and the check above did not notice.
+    const framed = await page
+      .waitForFunction(`(() => { try { const f = document.querySelector('[data-cx="watch-panel"] iframe'); return !!f && /みんなで見る/.test(f.contentDocument?.title || ""); } catch { return false; } })()`, null, { timeout: 8000 })
+      .then(() => true, () => false);
+    check("📺 the player page loads inside the frame (not refused by X-Frame-Options)", framed);
     if (!wasOpen) await page.click(watchToggle).catch(() => {}); // 閉じる（自分の画面だけ。みんなの動画は続く）
     await page.waitForTimeout(400);
   } else {

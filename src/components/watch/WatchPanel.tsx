@@ -355,7 +355,10 @@ export function WatchPanel({ page = false }: { page?: boolean } = {}) {
       </div>
       <iframe
         ref={frame}
-        src="/watch/index.html"
+        // ?f=1: before 2026-12-22 nginx sent X-Frame-Options DENY for this page and
+        // browsers kept that cached response (a 304 did not replace it), so the frame
+        // stayed blocked. A new URL makes every browser fetch it with SAMEORIGIN.
+        src="/watch/index.html?f=1"
         title="みんなで見る（YouTube）"
         allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
         style={{
