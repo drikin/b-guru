@@ -6772,16 +6772,23 @@ export default function Home() {
       let msg = e.message || String(e.error || "");
       // "Script error." is what the browser reports for an exception thrown by a
       // script it considers cross-origin: the real message, filename and line
-      // number are all withheld for security. Our own chunks are same-origin but
-      // are served WITHOUT a crossorigin attribute, so an error inside them
-      // arrives here the same way — and so does anything thrown inside a
-      // cross-origin iframe (the Spotify embed is the only one we render).
+      // number are all withheld for security. Our own chunks are same-origin,
+      // so they are not masked (2026-12-22 review).
       // Recover what we can from e.error, then name the likely source so the
       // badge is actionable instead of just "Script error. (?)".
       if (msg === "Script error." || msg === "Script error") {
         const err = e.error as Error | undefined;
         if (err && err.stack) {
           msg = `${err.name || "Error"}: ${err.message || ""} @ ${err.stack.split("\n")[1]?.trim() || "?"}`;
+        } else if (!e.filename) {
+          // Nothing at all to go on: no error object and no file. Our own chunks
+          // are same-origin and report full details, and an error inside an
+          // iframe fires on the iframe's window, not here — so this comes from
+          // outside the app (a Safari extension, an in-app browser's injected
+          // script, the OS translator). The badge would only alarm members and
+          // cover the phone's bottom tabs (drikin 2026-12-22): log and move on.
+          console.warn("[GlobalError] masked cross-origin Script error (ignored)", e);
+          return;
         } else {
           // No error object: the browser withheld everything. Report which
           // cross-origin embeds are on screen so the source can be narrowed.
