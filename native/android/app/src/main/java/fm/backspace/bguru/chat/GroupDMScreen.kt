@@ -442,7 +442,7 @@ private fun GDMComposer(
                         onValueChange = onDraft,
                         onImages = paste,
                         enabled = allowed,
-                        placeholder = { Text(when {
+                        placeholder = { ComposerHintText(when {
                             editing != null -> "編集内容"
                             g.openId?.let { g.group(it) }?.beagle == true -> "@ビーグル で質問・要約（30 日で消えます）"
                             else -> "グループ DM（30 日で消えます）"

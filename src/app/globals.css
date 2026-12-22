@@ -790,3 +790,9 @@ html[data-ui="b"] [data-cx="header"] {
   min-height: 260px;
   border-radius: 10px;
 }
+
+/* 1 行の入力欄: 案内文が欄より長いとき、途中で切れずに「…」で終わる（2026-12-22）。
+ * 複数行の欄は FitTextarea が幅に合う文を選ぶ。 */
+input::placeholder {
+  text-overflow: ellipsis;
+}

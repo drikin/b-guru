@@ -1,5 +1,7 @@
 package fm.backspace.bguru.chat
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.Text
 import android.content.res.Configuration
 import android.view.KeyCharacterMap
 import androidx.compose.foundation.text.KeyboardOptions
@@ -78,6 +80,10 @@ fun hardwareKeyboardAttached(): Boolean {
     val c = LocalConfiguration.current
     return c.keyboard == Configuration.KEYBOARD_QWERTY && c.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
 }
+
+/** A placeholder on one line, cut with 「…」: a wrapped one made the empty field taller (2026-12-22). */
+@Composable
+fun ComposerHintText(text: String) = Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
 /** The placeholder, with the key hint only when Enter actually sends. */
 @Composable

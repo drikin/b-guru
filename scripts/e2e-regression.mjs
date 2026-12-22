@@ -3854,6 +3854,38 @@ console.log("\nUI-B. 新しいデザイン（試験中）");
   }
 }
 
+// ------------------------------------- 空の入力欄は 1 行（2026-12-22 ドリキン「レイアウト崩れて嫌」）
+// 横並びのチャットのような狭い欄で案内文が折り返し、空の欄が 3 行に伸びていた。読むだけで何も打たない。
+for (const [name, opts] of [
+  ["横並びのチャット 1280", { viewport: { width: 1280, height: 900 } }],
+  ["スマホのチャット 375", { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true }],
+]) {
+  const c = await browser.newContext({ ...opts, uiDefault: true });
+  await c.addInitScript(() => { try { localStorage.setItem("bguru-chat-side", "1"); } catch {} });
+  await c.addCookies([{ name: "bsm_session", value: SESSION, domain: new URL(BASE_URL).hostname, path: "/", secure: BASE_URL.startsWith("https"), httpOnly: true }]);
+  const p = await c.newPage();
+  try {
+    await p.goto(BASE_URL + "/", { waitUntil: "load" });
+    if (opts.isMobile) {
+      await p.waitForSelector('[data-cx="ui-b-tabs"]', { timeout: 20000 });
+      await p.locator('[data-cx="ui-b-tabs"] >> text=チャット').first().click();
+    }
+    const box = p.locator('textarea[aria-label="チャットメッセージ"]:visible').first();
+    await box.waitFor({ timeout: 20000 });
+    await p.waitForTimeout(1000);
+    const m = await box.evaluate((t) => {
+      const cs = getComputedStyle(t);
+      const line = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.55;
+      return { rows: (t.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)) / line, width: t.clientWidth, placeholder: t.placeholder, value: t.value };
+    });
+    check(`空の入力欄は 1 行: ${name}`, m.value === "" && m.placeholder !== "" && m.rows < 1.5, JSON.stringify(m));
+  } catch (e) {
+    check(`空の入力欄は 1 行: ${name}`, false, String(e).slice(0, 200));
+  } finally {
+    await c.close();
+  }
+}
+
 await browser.close();
 
 console.log(`\n=== ${results.length - failed}/${results.length} passed ===\n`);

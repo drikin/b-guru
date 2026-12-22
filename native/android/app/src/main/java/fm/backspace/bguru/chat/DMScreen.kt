@@ -496,7 +496,7 @@ private fun DMComposer(
                         onValueChange = onDraft,
                         onImages = paste,
                         enabled = allowed,
-                        placeholder = { Text(if (editing != null) "編集内容" else "DM（30 日で消えます）") },
+                        placeholder = { ComposerHintText(if (editing != null) "編集内容" else "DM（30 日で消えます）") },
                         maxLines = 6,
                         modifier = Modifier.weight(1f).focusRequester(focus),
                     )

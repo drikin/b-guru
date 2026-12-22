@@ -177,7 +177,7 @@ fun ThreadScreen(
                     // 📷 An image pasted / inserted by the keyboard becomes a photo, as in the chat.
                     PhotoTextField(
                         value = draft.value, onValueChange = { draft.value = it }, onImages = pasteImages,
-                        placeholder = { Text(composerPlaceholder("返信")) }, maxLines = 6,
+                        placeholder = { ComposerHintText(composerPlaceholder("返信")) }, maxLines = 6,
                         keyboardOptions = ComposerKeyboardOptions, shape = RoundedCornerShape(20.dp),
                         colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
                         modifier = Modifier.fillMaxWidth().composerKeys(draft.value, { draft.value = it }, { sendReply() },

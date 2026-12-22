@@ -341,7 +341,7 @@ private fun ReportDialog(voice: VoiceStore, target: VoiceStore.Member) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("管理者に通知が届きます。相手には知らされません。", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(reason, { reason = it.take(500) }, placeholder = { Text("何があったか（任意）") })
+                OutlinedTextField(reason, { reason = it.take(500) }, placeholder = { ComposerHintText("何があったか（任意）") })
             }
         },
         confirmButton = {

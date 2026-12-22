@@ -7,7 +7,8 @@
  *   DmEditBox          直す欄（Enter で保存・Esc でやめる。チャットの編集と同じ）
  * 見た目と操作はチャット（page.tsx）に合わせる。 */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { ActionIcon, Box, Button, Group, Text, Textarea } from "@mantine/core";
+import { ActionIcon, Box, Button, Group, Text } from "@mantine/core";
+import { FitTextarea } from "@/components/FitTextarea";
 import { ReactionBar, type CustomEmoji, type ReactionSummary } from "@/components/ReactionBar";
 
 export type DmChatKit = {
@@ -130,7 +131,7 @@ export function DmEditBox({
   };
   return (
     <Box style={{ background: "var(--bg-surface)", border: "1px solid var(--border-green)", borderRadius: 14, padding: 6, width: "100%", minWidth: 220 }}>
-      <Textarea
+      <FitTextarea
         ref={ref}
         value={text}
         onChange={(e) => setText(e.currentTarget.value)}

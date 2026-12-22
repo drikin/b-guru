@@ -8,7 +8,8 @@
  *                （2026-11-08 オーナー「DMもチャット欄と同様に、中央に表示してください」。以前は右から出る引き出し）。
  * DM_ENABLED の対象でない人には何も出さない（GET /api/dm が 404）。 */
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ActionIcon, Avatar, Badge, Box, Button, Group, Indicator, Loader, Menu, ScrollArea, Stack, Text, Textarea, Tooltip, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Avatar, Badge, Box, Button, Group, Indicator, Loader, Menu, ScrollArea, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { FitTextarea } from "@/components/FitTextarea";
 import {
   closeDm,
   discardDm,
@@ -396,7 +397,7 @@ function DmThread({ s, peer }: { s: DmSnapshot; peer: DmPeer }) {
           <DmPhotoTray picker={picker} />
           <Group gap={6} align="flex-end" wrap="nowrap">
             <DmPhotoButton picker={picker} />
-            <Textarea
+            <FitTextarea
               style={{ flex: 1 }}
               autosize
               minRows={1}

@@ -228,15 +228,43 @@ extension View {
 }
 
 
-/// Placeholder hint for composers that send on Return (Mac).
-enum ComposerHint {
-    static func with(_ base: String) -> String {
-        #if os(macOS)
-        return "\(base)（Enter 送信・⇧Enter 改行）"
-        #else
-        return base
-        #endif
+#if os(macOS)
+private struct FittingHintKey: PreferenceKey {
+    static let defaultValue: String? = nil
+    static func reduce(value: inout String?, nextValue: () -> String?) { value = nextValue() ?? value }
+}
+
+/// A text field whose hint fits on one line: a wrapped hint made the empty field two or three
+/// lines tall in a narrow panel (drikin 2026-12-22). `hints`: longest first; the first that fits the
+/// field's width is handed to `field` (none fits: the last).
+struct FittingHint<Field: View>: View {
+    let hints: [String]
+    @ViewBuilder let field: (String) -> Field
+    @State private var fitting: String?
+
+    var body: some View {
+        field(fitting.flatMap { hints.contains($0) ? $0 : nil } ?? hints.last ?? "")
+            .background {
+                // Never seen: the same font, laid out in the field's own width.
+                ViewThatFits(in: .horizontal) {
+                    ForEach(hints, id: \.self) { h in
+                        Text(h).lineLimit(1).fixedSize().padding(.trailing, 4).preference(key: FittingHintKey.self, value: h)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .hidden()
+                .accessibilityHidden(true)
+            }
+            .onPreferenceChange(FittingHintKey.self) { h in
+                MainActor.assumeIsolated { if let h, fitting != h { fitting = h } }
+            }
     }
+}
+#endif
+
+/// Placeholder hints for composers that send on Return (Mac), longest first.
+enum ComposerHint {
+    static func with(_ base: String) -> [String] { ["\(base)（Enter 送信・⇧Enter 改行）", "\(base)（Enter 送信）", base] }
 }
 
 extension View {
@@ -299,12 +327,14 @@ struct PostTextInput: View {
         ComposerTextView(text: $text, isFocused: $isFocused, placeholder: placeholder,
                          minLines: minLines, maxLines: maxLines, onSubmit: { VoiceDictation.shared.stop(); onSubmit() }, onPasteImage: onPasteImage)
         #else
-        TextField(ComposerHint.with(placeholder), text: $text, axis: .vertical)
-            .lineLimit(minLines...maxLines)
-            .focused($focused)
-            .returnSends { VoiceDictation.shared.stop(); onSubmit() }
-            .onChange(of: isFocused, initial: true) { _, v in if focused != v { focused = v } }
-            .onChange(of: focused) { _, v in if isFocused != v { isFocused = v } }
+        FittingHint(hints: ComposerHint.with(placeholder)) { hint in
+            TextField(hint, text: $text, axis: .vertical)
+                .lineLimit(minLines...maxLines)
+                .focused($focused)
+                .returnSends { VoiceDictation.shared.stop(); onSubmit() }
+                .onChange(of: isFocused, initial: true) { _, v in if focused != v { focused = v } }
+                .onChange(of: focused) { _, v in if isFocused != v { isFocused = v } }
+        }
         #endif
     }
 }

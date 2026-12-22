@@ -370,34 +370,36 @@ private struct ChatComposerBar: View {
                 if !dictating, composer.editingId == nil, store.canAskBeagle {
                     BeagleCallButton(composer: composer, size: 15, height: Self.composerHeight)
                 }
-                TextField(composer.editingId == nil ? "メッセージ（Enter 送信・⇧Enter 改行）" : "編集内容（Enter 保存）",
-                          text: $composer.draft, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...6)
-                    .focused($composerFocused)
-                    // Enter sends, ⇧Enter is a newline (shared with the timeline's composers).
-                    .returnSends(submit)
-                    .onKeyPress(.upArrow) {
-                        // Slack-style: ↑ in an empty composer edits your last message.
-                        guard !TextComposition.isActive, composer.draft.isEmpty, composer.editingId == nil, let m = store.lastOwnMessage,
-                              store.capabilities?.canEdit ?? false else { return .ignored }
-                        composer.beginEdit(m)
-                        return .handled
-                    }
-                    .onKeyPress(.escape) {
-                        // Esc during a Japanese conversion cancels the conversion, not the panel.
-                        if TextComposition.isActive { return .ignored }
-                        if ImageViewerOverlay.closeIfOpen() { return .handled }
-                        if composer.editingId != nil { composer.cancelEdit(); return .handled }
-                        if composer.replyTarget != nil { composer.replyTarget = nil; return .handled }
-                        onClose()
-                        return .handled
-                    }
-                    .onChange(of: composer.draft) { _, v in
-                        let limit = store.capabilities?.maxBody ?? 1000
-                        if v.count > limit { composer.draft = String(v.prefix(limit)) }
-                    }
-                    .padding(.vertical, 7)
+                FittingHint(hints: composer.editingId == nil ? ComposerHint.with("メッセージ") : ["編集内容（Enter 保存）", "編集内容"]) { hint in
+                    TextField(hint,
+                              text: $composer.draft, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...6)
+                        .focused($composerFocused)
+                        // Enter sends, ⇧Enter is a newline (shared with the timeline's composers).
+                        .returnSends(submit)
+                        .onKeyPress(.upArrow) {
+                            // Slack-style: ↑ in an empty composer edits your last message.
+                            guard !TextComposition.isActive, composer.draft.isEmpty, composer.editingId == nil, let m = store.lastOwnMessage,
+                                  store.capabilities?.canEdit ?? false else { return .ignored }
+                            composer.beginEdit(m)
+                            return .handled
+                        }
+                        .onKeyPress(.escape) {
+                            // Esc during a Japanese conversion cancels the conversion, not the panel.
+                            if TextComposition.isActive { return .ignored }
+                            if ImageViewerOverlay.closeIfOpen() { return .handled }
+                            if composer.editingId != nil { composer.cancelEdit(); return .handled }
+                            if composer.replyTarget != nil { composer.replyTarget = nil; return .handled }
+                            onClose()
+                            return .handled
+                        }
+                        .onChange(of: composer.draft) { _, v in
+                            let limit = store.capabilities?.maxBody ?? 1000
+                            if v.count > limit { composer.draft = String(v.prefix(limit)) }
+                        }
+                        .padding(.vertical, 7)
+                }
                     .padding(.leading, 10)
                     .padding(.trailing, 28) // room for the emoji button
                     .frame(minHeight: Self.composerHeight)

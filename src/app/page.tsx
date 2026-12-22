@@ -24,7 +24,6 @@ import {
   Title,
   Paper,
   TextInput,
-  Textarea,
   Card,
   Divider,
   ScrollArea,
@@ -45,6 +44,7 @@ import {
   Collapse,
   useMantineColorScheme,
 } from "@mantine/core";
+import { FitTextarea } from "@/components/FitTextarea";
 import { notifications as mantineNotifications } from "@mantine/notifications";
 import { mdToHtml } from "@/lib/md";
 import { computeNextKbdId } from "@/lib/kbd-nav";
@@ -668,7 +668,7 @@ function MentionTextarea({
   onCancel?: () => void;
   onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   onPaste?: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
-  placeholder?: string;
+  placeholder?: string | readonly string[];
   autosize?: boolean;
   minRows?: number;
   maxRows?: number;
@@ -875,7 +875,7 @@ function MentionTextarea({
           ここにドロップして画像を添付
         </div>
       )}
-      <Textarea
+      <FitTextarea
         ref={(node: HTMLTextAreaElement | null) => {
           taRef.current = node;
           if (inputRef) inputRef.current = node;
@@ -11523,7 +11523,7 @@ export default function Home() {
                             <ChatImageGrid urls={m.images} onOpen={openPreview} />
                           </div>
                         ) : null}
-                        <Textarea
+                        <FitTextarea
                           ref={chatEditInputRef}
                           value={chatEditText}
                           onChange={(e) => setChatEditText(e.currentTarget.value)}
@@ -11748,7 +11748,7 @@ export default function Home() {
             }
           }}
           onSend={sendChat}
-          placeholder={enterSends ? `メッセージ（@名前 でメンション・${SEND_HINT}）` : "メッセージ（@で呼ぶ）" /* 画面キーボードの端末＝スマホ幅でも 1 行に収める（drikin 2026-12-22） */}
+          placeholder={enterSends ? [`メッセージ（@名前 でメンション・${SEND_HINT}）`, "メッセージ（@名前 でメンション）", "メッセージ（@で呼ぶ）"] : "メッセージ（@で呼ぶ）"}
           autosize
           minRows={1}
           maxRows={4}
@@ -14214,7 +14214,7 @@ export default function Home() {
                       </Group>
                     )}
                   </Box>
-                  <Textarea
+                  <FitTextarea
                     label="本文（マークダウン）"
                     placeholder="今日のドリ日記…（上限 5,000字）"
                     autosize
@@ -14381,7 +14381,7 @@ export default function Home() {
                         dnSubmitComment();
                       }}
                     >
-                      <Textarea
+                      <FitTextarea
                         placeholder={enterSends ? `コメントを書く…（${SEND_HINT}）` : "コメントを書く…"}
                         autosize
                         minRows={2}
@@ -14983,7 +14983,7 @@ export default function Home() {
               disabled={netaSending}
               onChange={(e) => { const v = e.currentTarget.value; setNetaTitle(v); }}
             />
-            <Textarea
+            <FitTextarea
               label="説明（任意）"
               value={netaDesc}
               maxLength={1000}
@@ -15142,7 +15142,7 @@ export default function Home() {
             onChange={(e) => { const v = e.currentTarget.value; setProfileForm((f) => ({ ...f, displayName: v })); }}
             placeholder="タイムラインに表示する名前（未設定なら投稿名）"
           />
-          <Textarea
+          <FitTextarea
             label="自己紹介"
             value={profileForm.bio}
             onChange={(e) => { const v = e.currentTarget.value; setProfileForm((f) => ({ ...f, bio: v })); }}
@@ -16005,7 +16005,7 @@ function ClubManagerModal({
             onChange={(e) => setAddCat(e.currentTarget.value)}
             placeholder="例: テック（空なら「その他」）"
           />
-          <Textarea
+          <FitTextarea
             label="AI判定定義"
             mt={6}
             value={addDef}
@@ -16041,7 +16041,7 @@ function ClubManagerModal({
                   <Paper key={c.key} p="xs" radius="md" withBorder>
                     <TextInput label="名前" size="xs" value={editName} onChange={(e) => setEditName(e.currentTarget.value)} />
                     <TextInput label="カテゴリ" size="xs" mt={4} value={editCat} onChange={(e) => setEditCat(e.currentTarget.value)} />
-                    <Textarea label="AI判定定義" size="xs" mt={4} value={editDef} onChange={(e) => setEditDef(e.currentTarget.value)} autosize minRows={1} />
+                    <FitTextarea label="AI判定定義" size="xs" mt={4} value={editDef} onChange={(e) => setEditDef(e.currentTarget.value)} autosize minRows={1} />
                     <Group gap="xs" mt={6} wrap="wrap">
                       <Button size="xs" onClick={saveEdit} loading={busy}>
                         保存

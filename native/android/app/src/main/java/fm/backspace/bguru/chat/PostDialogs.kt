@@ -887,7 +887,7 @@ fun PostEditorDialog(timeline: TimelineStore, caps: Capabilities?, editing: Post
                     // 📷 An image pasted / inserted by the keyboard becomes a photo, as in the chat.
                     PhotoTextField(
                         value = draft.value, onValueChange = { draft.value = it }, onImages = pasteImages,
-                        placeholder = { Text(composerPlaceholder(if (isNew) "いまどうしてる？" else "本文")) },
+                        placeholder = { ComposerHintText(composerPlaceholder(if (isNew) "いまどうしてる？" else "本文")) },
                         keyboardOptions = ComposerKeyboardOptions,
                         modifier = Modifier.fillMaxWidth()
                             .composerKeys(draft.value, { draft.value = it }, onSend = ::submit,

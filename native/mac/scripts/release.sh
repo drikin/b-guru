@@ -75,6 +75,15 @@ if [ "$RUN_FREEZE" = 1 ]; then
     echo "TEXT SELECTION CHECK FAILED: a post's text in a thread cannot be selected (see $SELECT_OUT). Not releasing." >&2
     exit 1
   fi
+  # An empty message box is one line tall at every panel width (a long hint wrapped and made it 2-3 lines, 2026-12-22).
+  echo "=== 0/6 message box height check (Debug, offline demo) ==="
+  for scale in 1 1.2; do
+    if ! "$ROOT/build/orient/Build/Products/Debug/B-guru Chat.app/Contents/MacOS/B-guru Chat" \
+        -selftest "$SELECT_OUT" -demo -composerCheck -textScale "$scale" -webTimeline NO; then
+      echo "MESSAGE BOX CHECK FAILED: the empty box is taller than one line (see $SELECT_OUT). Not releasing." >&2
+      exit 1
+    fi
+  done
   # The timeline's display rules against the shared examples (src/lib/__tests__/fixtures/timeline, docs/timeline-spec.md §9).
   echo "=== 0/6 timeline display examples (Debug, offline) ==="
   if ! "$ROOT/scripts/timeline-fixtures.sh" "$ROOT/build/orient/Build/Products/Debug/B-guru Chat.app/Contents/MacOS/B-guru Chat"; then

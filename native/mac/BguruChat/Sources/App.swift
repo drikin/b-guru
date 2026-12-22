@@ -157,6 +157,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 SelfTest.runThreadCheck(store: store, outDir: CommandLine.arguments[i + 1])
                 return
             }
+            // -composerCheck: an empty message box is one line tall at every width.
+            if CommandLine.arguments.contains("-composerCheck") {
+                SelfTest.runComposerCheck(store: store, outDir: CommandLine.arguments[i + 1])
+                return
+            }
             // -selectCheck: a post's text in an open thread can be selected with the mouse.
             if CommandLine.arguments.contains("-selectCheck") {
                 SelfTest.runSelectCheck(store: store, outDir: CommandLine.arguments[i + 1])

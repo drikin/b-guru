@@ -6,7 +6,8 @@
  * VoiceMini: a small floating pill while in the room but away from the chat,
  * so a live mic is never out of reach. Hidden unless voice is on for this member. */
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { ActionIcon, Avatar, Button, Group, Loader, Menu, Modal, Popover, ScrollArea, Stack, Text, Textarea, Tooltip, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Avatar, Button, Group, Loader, Menu, Modal, Popover, ScrollArea, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { FitTextarea } from "@/components/FitTextarea";
 import {
   canModerate,
   getServerSnapshot,
@@ -376,7 +377,7 @@ function ReportModal({ target, onClose }: { target: Member | null; onClose: () =
         <Text size="sm" c="dimmed">
           管理者に通知が届きます。相手には知らされません。
         </Text>
-        <Textarea
+        <FitTextarea
           id="voice-report-reason"
           placeholder="何があったか（任意）"
           autosize

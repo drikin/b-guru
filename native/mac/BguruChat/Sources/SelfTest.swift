@@ -556,6 +556,48 @@ extension SelfTest {
         }
     }
 
+    /// `-selftest DIR -demo -composerCheck [-textScale S] -webTimeline NO`: an empty message box is one
+    /// line tall at every panel width — its hint must not wrap (drikin 2026-12-22, seen on the web).
+    /// Writes DIR/composer-*.png. Exit 0 = passed.
+    static func runComposerCheck(store: ChatStore, outDir: String) {
+        let dir = URL(fileURLWithPath: outDir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        Task { @MainActor in
+            var failed = false
+            let timeline = TimelineStore(api: APIClient(token: "demo"))
+            timeline.debugLoadDemo()
+            for (name, tab) in [("chat", MainTab.chat), ("thread", .timeline)] {
+                for width in [300.0, 340, 380, 480, 640] {
+                    let pin = PinState()
+                    pin.windowVisible = true
+                    let host = NSHostingView(rootView: MainPanelView(store: store, timeline: timeline, pin: pin, onClose: {}, onSignOut: {}, initialTab: tab))
+                    host.sizingOptions = []
+                    let win = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: width, height: 560), styleMask: [.borderless], backing: .buffered, defer: false)
+                    win.contentView = host
+                    win.orderFrontRegardless()
+                    try? await Task.sleep(for: .milliseconds(500))
+                    if tab == .timeline { timeline.openThread = 1 }
+                    try? await Task.sleep(for: .milliseconds(900))
+                    @MainActor func fields(_ v: NSView) -> [NSTextField] { ((v as? NSTextField).map { [$0] } ?? []) + v.subviews.flatMap(fields) }
+                    let field = fields(host).first { $0.isEditable && !$0.isHiddenOrHasHiddenAncestor }
+                    let line = field?.font.map { NSLayoutManager().defaultLineHeight(for: $0) } ?? 0
+                    let height = field?.frame.height ?? 0
+                    let ok = field != nil && height < line * 1.6
+                    if !ok { failed = true }
+                    print("[composer-check] \(ok ? "ok  " : "FAIL") \(name) \(Int(width)) pt: box \(Int(field?.frame.width ?? 0))×\(Int(height)), line \(Int(line)) 「\(field?.placeholderAttributedString?.string ?? field?.placeholderString ?? "-")」")
+                    if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                        host.cacheDisplay(in: host.bounds, to: rep)
+                        try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("composer-\(name)-\(Int(width)).png"))
+                    }
+                    win.orderOut(nil)
+                }
+            }
+            print("[composer-check] \(failed ? "FAIL" : "all ok")")
+            fflush(stdout)
+            exit(failed ? 1 : 0)
+        }
+    }
+
     private static func write(_ report: [String: Any], _ dir: URL) {
         let json = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
         try? json?.write(to: dir.appendingPathComponent("thread.json"))

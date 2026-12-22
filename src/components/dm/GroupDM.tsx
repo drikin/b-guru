@@ -7,7 +7,8 @@
  *   CreateGroupModal  ＋ グループ（プライベート／🌐 パブリック。プライベートはメンバーを選ぶ・名前は任意、パブリックは名前が必須）
  *   🌐 パブリック DM は参加していなくても読める（入力欄の代わりに「参加する」）。🗄 アーカイブは読むだけ。 */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ActionIcon, Avatar, Badge, Box, Button, Group as MGroup, Loader, Modal, MultiSelect, ScrollArea, SegmentedControl, Select, Stack, Switch, Text, Textarea, TextInput, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Avatar, Badge, Box, Button, Group as MGroup, Loader, Modal, MultiSelect, ScrollArea, SegmentedControl, Select, Stack, Switch, Text, TextInput, UnstyledButton } from "@mantine/core";
+import { FitTextarea } from "@/components/FitTextarea";
 import {
   addGroupMembers,
   closeGroup,
@@ -397,7 +398,7 @@ export function GroupThread({ s }: { s: GdmSnapshot }) {
           <DmPhotoTray picker={picker} />
           <MGroup gap={6} align="flex-end" wrap="nowrap">
             <DmPhotoButton picker={picker} />
-            <Textarea
+            <FitTextarea
               ref={inputRef}
               style={{ flex: 1 }}
               autosize

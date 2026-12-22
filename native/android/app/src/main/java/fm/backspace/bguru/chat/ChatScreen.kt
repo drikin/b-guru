@@ -704,7 +704,7 @@ private fun Composer(
                             value = field,
                             onValueChange = onField,
                             onImages = pasteImages,
-                            placeholder = { Text(composerPlaceholder(if (editing) "編集内容" else "メッセージ")) },
+                            placeholder = { ComposerHintText(composerPlaceholder(if (editing) "編集内容" else "メッセージ")) },
                             maxLines = 6,
                             keyboardOptions = ComposerKeyboardOptions,
                             modifier = Modifier
