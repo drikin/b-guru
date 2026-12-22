@@ -67,6 +67,14 @@ if [ "$RUN_FREEZE" = 1 ]; then
     echo "LONG-THREAD CHECK FAILED: the app stopped responding with a long thread open (see $THREAD_OUT and hangs.log). Not releasing." >&2
     exit 1
   fi
+  # A post's text in an open thread can be selected with the mouse, its links and right-click menu still work.
+  echo "=== 0/6 text selection check (Debug, offline demo) ==="
+  SELECT_OUT="$HOME/Library/Containers/fm.backspace.bguru.chat/Data/tmp/selectcheck"
+  if ! "$ROOT/build/orient/Build/Products/Debug/B-guru Chat.app/Contents/MacOS/B-guru Chat" \
+      -selftest "$SELECT_OUT" -demo -selectCheck -textScale 1 -webTimeline NO; then
+    echo "TEXT SELECTION CHECK FAILED: a post's text in a thread cannot be selected (see $SELECT_OUT). Not releasing." >&2
+    exit 1
+  fi
   # The timeline's display rules against the shared examples (src/lib/__tests__/fixtures/timeline, docs/timeline-spec.md §9).
   echo "=== 0/6 timeline display examples (Debug, offline) ==="
   if ! "$ROOT/scripts/timeline-fixtures.sh" "$ROOT/build/orient/Build/Products/Debug/B-guru Chat.app/Contents/MacOS/B-guru Chat"; then

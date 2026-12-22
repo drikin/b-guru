@@ -440,6 +440,122 @@ extension SelfTest {
         }
     }
 
+    /// `-selftest DIR -demo -selectCheck -textScale 1 -webTimeline NO` (as arguments: the
+    /// saved settings are not changed): in an open thread, dragging over a post's or a reply's text
+    /// selects it (しげ 2026-12-21: nothing could be copied from the Mac's threads), the right click still
+    /// gives the post's own menu, and a link in the text still opens. Mouse events in the real panel view,
+    /// off-screen; the clipboard is not touched. Writes DIR/select-*.png. Exit 0 = passed.
+    static func runSelectCheck(store: ChatStore, outDir: String) {
+        let dir = URL(fileURLWithPath: outDir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // A lost mouse-up would leave the text's tracking loop waiting for good: give up instead.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 120) {
+            print("[select-check] FAIL did not finish in 120 s")
+            fflush(stdout)
+            exit(1)
+        }
+        Task { @MainActor in
+            var failed = false
+            @MainActor func check(_ ok: Bool, _ what: String) {
+                print("[select-check] \(ok ? "ok  " : "FAIL") \(what)")
+                if !ok { failed = true }
+            }
+            // Plain text, a mention (its own renderer), Markdown (heading, list, quote, code, links);
+            // each with the demo's two replies. What must be among the selected pieces:
+            let samples: [(id: Int, pieces: [String])] = [
+                (1, ["アプリにタイムライン"]),
+                (2, ["Android 版入れました"]),
+                (5, ["更新情報", "動き出", "と 斜体", "x = 1", "https://bsm"]),
+            ]
+            for (id, pieces) in samples {
+                let timeline = TimelineStore(api: APIClient(token: "demo"))
+                timeline.debugLoadDemo()
+                let pin = PinState()
+                pin.windowVisible = true
+                let host = NSHostingView(rootView: MainPanelView(store: store, timeline: timeline, pin: pin, onClose: {}, onSignOut: {}, initialTab: .timeline))
+                host.sizingOptions = []
+                let win = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 380, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
+                win.contentView = host
+                win.orderFrontRegardless()
+                @MainActor func event(_ t: NSEvent.EventType, _ p: NSPoint) -> NSEvent {
+                    NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: win.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+                }
+                /// Press at `a`, release at `b` (the same point: a click).
+                @MainActor func drag(_ a: NSPoint, _ b: NSPoint) async {
+                    // The rest first: the text's own tracking loop reads the queue after the press.
+                    if a != b { NSApp.postEvent(event(.leftMouseDragged, b), atStart: false) }
+                    NSApp.postEvent(event(.leftMouseUp, b), atStart: false)
+                    win.sendEvent(event(.leftMouseDown, a))
+                    try? await Task.sleep(for: .milliseconds(60))
+                }
+                /// What ⌘C would copy, read through a pasteboard of our own.
+                @MainActor func selected() -> String? {
+                    let pb = NSPasteboard(name: .init("fm.backspace.bguru.selectcheck"))
+                    pb.clearContents()
+                    guard let r = win.firstResponder?.validRequestor(forSendType: .string, returnType: nil) as? NSServicesMenuRequestor,
+                          r.writeSelection?(to: pb, types: [.string]) == true else { return nil }
+                    return pb.string(forType: .string)
+                }
+                /// Drags along every line of the thread, top to bottom.
+                @MainActor func sweep(shot name: String? = nil) async -> [(text: String, y: Double)] {
+                    var found: [(text: String, y: Double)] = []
+                    for y in stride(from: 840.0, to: 230.0, by: -15) {
+                        await drag(NSPoint(x: 85, y: y), NSPoint(x: 300, y: y))
+                        guard let t = selected(), !t.isEmpty, found.last?.text != t else { continue }
+                        found.append((t, y))
+                        if found.count == 1, let name, let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                            host.cacheDisplay(in: host.bounds, to: rep)
+                            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("select-\(name).png"))
+                        }
+                    }
+                    return found
+                }
+                try? await Task.sleep(for: .milliseconds(600))
+                timeline.openThread = id
+                try? await Task.sleep(for: .milliseconds(1200))
+
+                var found = await sweep(shot: "\(id)")
+                let wanted = pieces + ["わいい", "なんでしたっけ"]
+                // Once in some 30 runs, right after a build, something was missed: one more try, no more.
+                if !wanted.allSatisfy({ w in found.contains { $0.text.contains(w) } }) {
+                    print("[select-check] post \(id): again, got only \(found.map(\.text))")
+                    try? await Task.sleep(for: .seconds(1))
+                    found += await sweep()
+                }
+                for piece in wanted {
+                    check(found.contains { $0.text.contains(piece) }, "post \(id): 「\(piece)」 can be selected")
+                }
+                // ⌘C: the menu's own item, and the text takes it (not pressed: it would replace the clipboard).
+                let copy = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items).first { $0.keyEquivalent == "c" && $0.keyEquivalentModifierMask == .command }
+                check(copy?.action.map { win.firstResponder?.responds(to: $0) == true } == true, "post \(id): ⌘C reaches the selected text")
+                // The menu is asked for, not opened (an open menu waits for a click).
+                let e = event(.rightMouseDown, NSPoint(x: 110, y: 815))
+                var v = host.hitTest(host.convert(e.locationInWindow, from: nil))
+                var menu: NSMenu?
+                while let q = v, menu == nil { menu = q.menu(for: e); v = q.superview }
+                check(menu?.items.contains { $0.title == "テキストをコピー" } == true, "post \(id): the right click gives the post's menu")
+                if id == 5, let line = found.first(where: { $0.text.contains("https://bsm") }) {
+                    // The last line's link goes to post 1, inside the app.
+                    await drag(NSPoint(x: 250, y: line.y), NSPoint(x: 250, y: line.y))
+                    try? await Task.sleep(for: .milliseconds(1200))
+                    var now = await sweep()
+                    if !now.contains(where: { $0.text.contains("アプリにタイムライン") }) {
+                        print("[select-check] post 5: the link again, got \(now.map(\.text))")
+                        await drag(NSPoint(x: 250, y: line.y), NSPoint(x: 250, y: line.y))
+                        try? await Task.sleep(for: .seconds(2))
+                        now = await sweep()
+                    }
+                    check(now.contains { $0.text.contains("アプリにタイムライン") }, "post 5: a click on a link opens it")
+                }
+                win.orderOut(nil)
+            }
+            print("[select-check] \(failed ? "FAIL" : "all ok")")
+            fflush(stdout)
+            exit(failed ? 1 : 0)
+        }
+    }
+
     private static func write(_ report: [String: Any], _ dir: URL) {
         let json = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
         try? json?.write(to: dir.appendingPathComponent("thread.json"))

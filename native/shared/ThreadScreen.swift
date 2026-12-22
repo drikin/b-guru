@@ -131,6 +131,7 @@ struct ThreadScreen: View {
                 onReact: { react(p.id, $0) },
                 onOpenImage: { viewing = ImageViewerItem(images: p.images ?? [], index: $0) },
                 showReplyCount: false)
+            .environment(\.postTextSelectable, true)
             // New replies stay highlighted until each has been on screen for a second.
             .readWhenSeen(p.unread == true) { read(p, isRoot: isRoot) }
     }

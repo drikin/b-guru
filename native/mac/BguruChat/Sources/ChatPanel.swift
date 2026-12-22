@@ -267,7 +267,8 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
     func leftArrowAllowed(_ event: NSEvent) -> Bool {
         guard ImageViewerOverlay.open == 0,
               event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
-        if let text = firstResponder as? NSText, !text.string.isEmpty { return false }
+        // Selected text of a post or a message (read-only) is not being typed: ← still goes back.
+        if let text = firstResponder as? NSText, text.isEditable, !text.string.isEmpty { return false }
         if WebTimeline.shared.owns(firstResponder as? NSView) { return false } // Web の入力欄・画像では Web の ←
         return true
     }

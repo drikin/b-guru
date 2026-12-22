@@ -157,6 +157,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 SelfTest.runThreadCheck(store: store, outDir: CommandLine.arguments[i + 1])
                 return
             }
+            // -selectCheck: a post's text in an open thread can be selected with the mouse.
+            if CommandLine.arguments.contains("-selectCheck") {
+                SelfTest.runSelectCheck(store: store, outDir: CommandLine.arguments[i + 1])
+                return
+            }
             SelfTest.run(store: store, outDir: CommandLine.arguments[i + 1], send: false)
             return
         }

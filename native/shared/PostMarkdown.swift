@@ -12,7 +12,20 @@ struct PostText: View {
     /// The names the post mentions (TimelineRules.mentionNames); nil → the members list.
     var mentions: [String]? = nil
 
+    @Environment(\.postTextSelectable) private var selectable
+
     var body: some View {
+        #if os(macOS)
+        // Mac: part of a post can be selected with the mouse and copied (⌘C), like the chat's
+        // messages (しげ 2026-12-21). Only in an open thread: in the list the whole row is a
+        // button that opens the post, and selectable text would take its clicks.
+        if selectable { content.textSelection(.enabled) } else { content }
+        #else
+        content
+        #endif
+    }
+
+    @ViewBuilder private var content: some View {
         let blocks = PostMarkdown.blocks(text, mentions: mentions)
         if blocks.count == 1, case .paragraph(let a) = blocks[0] {
             paragraph(a)
@@ -63,6 +76,11 @@ struct PostText: View {
             Divider().padding(.vertical, 4)
         }
     }
+}
+
+extension EnvironmentValues {
+    /// The posts' text can be selected with the mouse (the Mac's open thread).
+    @Entry var postTextSelectable = false
 }
 
 /// Text whose member @mentions sit on a rounded light-green background. The mention runs
