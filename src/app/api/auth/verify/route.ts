@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { clientIp } from "@/lib/client-ip";
+import { readJsonCapped } from "@/lib/request-guards";
 import { createSession, setSessionCookie } from "@/lib/session";
 import { ensureUserId } from "@/lib/user";
 import { isAdmin } from "@/lib/admin";
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
   }
   let body: { email?: unknown; code?: unknown; token?: unknown } | null;
   try {
-    body = await req.json();
+    body = (await readJsonCapped(req)) as typeof body;
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }

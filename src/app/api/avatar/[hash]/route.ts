@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createHash } from "crypto";
-import { mkdir, readFile, writeFile, stat } from "fs/promises";
+import { mkdir, readFile, writeFile } from "fs/promises";
 import path from "path";
+import { diskCacheBudget } from "@/lib/disk-cache-budget";
 import { DEFAULT_AVATAR_SIZE, pickAvatarSize } from "@/lib/avatar-size";
 import { readCustomAvatar } from "@/lib/custom-avatar";
 
@@ -30,24 +31,7 @@ const MAX_CACHE_BYTES = 200 * 1024 * 1024; // 200MB hard cap (disk is at 82%)
 const HASH_RE = /^[a-f0-9]{32}$/;
 // `?s=` picks an allow-listed pixel size (see lib/avatar-size.ts).
 
-async function dirSize(dir: string): Promise<number> {
-  try {
-    const { readdir } = await import("fs/promises");
-    const files = await readdir(dir);
-    let total = 0;
-    for (const f of files) {
-      try {
-        const s = await stat(path.join(dir, f));
-        total += s.size;
-      } catch {
-        /* raced with eviction */
-      }
-    }
-    return total;
-  } catch {
-    return 0;
-  }
-}
+const budget = diskCacheBudget(CACHE_DIR, MAX_CACHE_BYTES);
 
 export async function GET(
   req: NextRequest,
@@ -143,36 +127,12 @@ export async function GET(
   const ct = res.headers.get("content-type") || "image/jpeg";
   const buf = Buffer.from(await res.arrayBuffer());
 
-  // Evict before writing when the cache is over budget. Cheap sweep: drop the
-  // oldest half by mtime. Runs rarely (only when over the cap).
-  try {
-    if ((await dirSize(CACHE_DIR)) > MAX_CACHE_BYTES) {
-      const { readdir, unlink } = await import("fs/promises");
-      const files = await readdir(CACHE_DIR);
-      const entries = await Promise.all(
-        files.map(async (f) => {
-          try {
-            const s = await stat(path.join(CACHE_DIR, f));
-            return { f, mtime: s.mtimeMs };
-          } catch {
-            return { f, mtime: 0 };
-          }
-        })
-      );
-      entries.sort((a, b) => a.mtime - b.mtime);
-      for (const e of entries.slice(0, Math.floor(entries.length / 2))) {
-        await unlink(path.join(CACHE_DIR, e.f)).catch(() => {});
-      }
-    }
-  } catch {
-    /* eviction is best-effort */
-  }
-
   try {
     await Promise.all([
       writeFile(cachePath, buf),
       writeFile(metaPath, JSON.stringify({ ct, ts: Date.now() })),
     ]);
+    budget.wrote(buf.length); // evicts the oldest half when over the cap
   } catch {
     /* cache write failure must not break the response */
   }

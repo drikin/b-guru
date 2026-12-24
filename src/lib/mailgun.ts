@@ -27,6 +27,7 @@ export async function sendEmail(opts: {
     },
     body: form.toString(),
     cache: "no-store",
+    signal: AbortSignal.timeout(20_000), // Mailgun が黙ったらログインの画面を 5 分待たせない
   });
   if (!res.ok) {
     const body = await res.text();

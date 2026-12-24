@@ -56,40 +56,16 @@ describe("/api/avatar route", () => {
 describe("/api/img route", () => {
   const src = read("src/app/api/img/route.ts");
 
-  it("is not an open proxy: blocks private address space (SSRF)", () => {
-    expect(src).toContain("isPrivateIp");
-    expect(src).toContain("hostIsSafe");
-    expect(src).toContain('target.protocol !== "http:"');
-    // DNS is resolved by us so the real IP can be checked before connecting.
-    expect(src).toContain('from "dns/promises"');
-  });
-
-  it("blocks loopback, link-local, CGNAT and cloud-metadata ranges", () => {
-    expect(src).toContain("a === 127");
-    expect(src).toContain("a === 10");
-    expect(src).toContain("a === 169 && b === 254"); // 169.254.169.254 metadata
-    expect(src).toContain("a === 172 && b >= 16 && b <= 31");
-    expect(src).toContain("a === 192 && b === 168");
-    expect(src).toContain("a === 100 && b >= 64 && b <= 127");
-    expect(src).toContain('v === "::1"');
-    expect(src).toContain("fe80");
-  });
-
-  it("refuses unresolvable hosts and .local/.internal names", () => {
-    expect(src).toContain('h === "localhost"');
-    expect(src).toContain(".local");
-    expect(src).toContain(".internal");
-  });
-
-  it("re-validates every redirect hop against the same checks", () => {
-    expect(src).toContain("MAX_REDIRECTS");
-    expect(src).toContain('redirect: "manual"');
-    expect(src).toContain("redirect host not allowed");
-    expect(src).toContain("invalid redirect protocol");
+  // The behaviour (private addresses, DNS rebinding, redirects, truncated bodies) is tested on the real
+  // handler in img-route.test.ts; here only that it goes through the guarded fetcher.
+  it("is not an open proxy: every hop goes through safeGet", () => {
+    expect(src).toContain("safeGet(");
+    expect(src).toContain("strict: true");
+    expect(src).toContain("maxRedirects: MAX_REDIRECTS");
   });
 
   it("only serves image content-types and caps the size", () => {
-    expect(src).toContain('ct.startsWith("image/")');
+    expect(src).toContain('startsWith("image/")');
     expect(src).toContain("MAX_BYTES");
   });
 
@@ -100,7 +76,7 @@ describe("/api/img route", () => {
   });
 
   it("stops reading past the cap even without a Content-Length", () => {
-    expect(src).toContain("readCapped(res, MAX_BYTES)");
+    expect(src).toContain("maxBytes: MAX_BYTES");
     expect(src).not.toContain("await res.arrayBuffer()");
   });
 });

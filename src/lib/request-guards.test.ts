@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { bearerMatches, isAllowedPushEndpoint } from "./request-guards";
+import { bearerMatches, isAllowedPushEndpoint, readJsonCapped } from "./request-guards";
 
 describe("bearerMatches", () => {
   it("正しい秘密だけ通す", () => {
@@ -42,5 +42,37 @@ describe("isAllowedPushEndpoint", () => {
   it("localhost は開発のときだけ", () => {
     expect(isAllowedPushEndpoint("http://localhost:3000/p", true)).toBe(true);
     expect(isAllowedPushEndpoint("http://localhost:3000/p", false)).toBe(false);
+  });
+});
+
+describe("readJsonCapped", () => {
+  const post = (body: BodyInit | null, headers: Record<string, string> = {}) =>
+    new Request("http://x/", { method: "POST", body, headers, duplex: "half" } as RequestInit);
+  it("上限までは req.json() と同じ（日本語が切れ目をまたいでも）", async () => {
+    const v = { a: "あ".repeat(1000), n: null };
+    const bytes = new TextEncoder().encode(JSON.stringify(v));
+    const chunked = new ReadableStream({
+      start(c) {
+        for (let i = 0; i < bytes.length; i += 7) c.enqueue(bytes.slice(i, i + 7));
+        c.close();
+      },
+    });
+    expect(await readJsonCapped(post(chunked))).toEqual(v);
+    expect(await readJsonCapped(post("null"))).toBeNull();
+  });
+  it("空・壊れた JSON は throw", async () => {
+    await expect(readJsonCapped(post(null))).rejects.toThrow();
+    await expect(readJsonCapped(post("{"))).rejects.toThrow();
+  });
+  it("Content-Length が無くても、上限を超えたところで読むのをやめる", async () => {
+    let sent = 0;
+    const endless = new ReadableStream({
+      pull(c) {
+        sent += 1000;
+        c.enqueue(new Uint8Array(1000).fill(97));
+      },
+    });
+    await expect(readJsonCapped(post(endless), 10_000)).rejects.toThrow("too large");
+    expect(sent).toBeLessThan(20_000);
   });
 });

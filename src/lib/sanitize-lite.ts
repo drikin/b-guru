@@ -31,6 +31,9 @@ const ALLOWED_ATTRS: Record<string, Set<string>> = {
   pre: new Set(["class"]),
 };
 
+/** class は marked が付ける `language-…` だけ。ほかを通すと、投稿から画面の CSS（fixed・w-full など）を使えてしまう。 */
+const CODE_CLASS = /^language-[\w+#.-]{1,40}$/;
+
 /** URL schemes allowed in href/src. */
 const ALLOWED_SCHEMES = new Set(["http", "https", "mailto"]);
 
@@ -191,6 +194,7 @@ export function sanitizeHtmlLite(html: string): string {
         if (rawName === "href" || rawName === "src") {
           if (!isSafeUrl(value)) continue;
         }
+        if (rawName === "class" && !CODE_CLASS.test(value)) continue;
         attrs.push([rawName, value]);
       }
     }

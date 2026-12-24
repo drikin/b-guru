@@ -3,6 +3,7 @@
  * ログインなし・cookie は見ない（よそのページから押させても、その人の何かを使うことはない）。答えの形はネタ帳と同じ。 */
 import { NextRequest, NextResponse } from "next/server";
 import { clientIp } from "@/lib/client-ip";
+import { readJsonCapped } from "@/lib/request-guards";
 import { createTopicFromExtension, NetaError, netaLive } from "@/lib/neta-write";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +12,7 @@ export async function POST(req: NextRequest) {
   if (!netaLive()) return NextResponse.json({ message: "まだ受け付けていません" }, { status: 503 });
   let body: Record<string, unknown> = {};
   try {
-    const b = await req.json();
+    const b = (await readJsonCapped(req)) as Record<string, unknown> | null;
     if (b && typeof b === "object" && !Array.isArray(b)) body = b;
   } catch {
     return NextResponse.json({ message: "Invalid JSON" }, { status: 400 });

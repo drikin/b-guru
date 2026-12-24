@@ -38,3 +38,27 @@ export function isAllowedPushEndpoint(endpoint: string, allowLocalhost = process
   const host = u.hostname.toLowerCase();
   return PUSH_HOST_SUFFIXES.some((s) => host === s || host.endsWith("." + s));
 }
+
+/** ログイン前でも呼べる JSON の口の上限（いちばん長いのはネタ帳の台本の保存）。 */
+export const PUBLIC_JSON_MAX_BYTES = 1024 * 1024;
+
+/** req.json() の代わり。max を超えたところで読むのをやめて throw（Content-Length が無くても、うそでも）。
+ *  JSON として読めないときも、req.json() と同じく throw。 */
+export async function readJsonCapped(req: Request, max = PUBLIC_JSON_MAX_BYTES): Promise<unknown> {
+  if (Number(req.headers.get("content-length") ?? 0) > max) throw new Error("body too large");
+  if (!req.body) return JSON.parse("");
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw new Error("body too large");
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(new TextDecoder().decode(Buffer.concat(chunks)));
+}

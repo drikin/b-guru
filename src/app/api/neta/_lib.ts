@@ -2,13 +2,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { sameOrigin } from "@/app/api/auth/_lib";
 import { LoginError } from "@/lib/login";
+import { readJsonCapped } from "@/lib/request-guards";
 import { NetaError } from "@/lib/neta-write";
 
 export async function readBody(req: NextRequest): Promise<Record<string, unknown> | NextResponse> {
   if (!sameOrigin(req)) return NextResponse.json({ error: "オリジンが不正です" }, { status: 403 });
   try {
-    const b = await req.json();
-    return b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : {};
+    const b = (await readJsonCapped(req)) as Record<string, unknown> | null;
+    return b && typeof b === "object" && !Array.isArray(b) ? b : {};
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }

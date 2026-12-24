@@ -38,6 +38,10 @@ export async function POST(req: NextRequest) {
   if (!rateOk(email.toLowerCase()))
     return NextResponse.json({ error: "少し時間をおいてからもう一度どうぞ" }, { status: 429, headers: NO_CACHE });
 
+  // 読む前に大きさで断る（formData() は全部メモリに読む）。ちょうどの判定は下の file.size。
+  if (Number(req.headers.get("content-length") ?? 0) > CUSTOM_AVATAR_MAX_BYTES + 1024 * 1024)
+    return NextResponse.json({ error: "画像が大きすぎます（10MB まで）" }, { status: 413, headers: NO_CACHE });
+
   let file: File | null = null;
   try {
     const fd = await req.formData();

@@ -47,7 +47,7 @@ vi.mock("@/lib/club-store", () => ({ isActiveClubKey: async (k: string) => k ===
 import { GET as membersRouteGET } from "../../app/api/members/route";
 
 // q なし（全員・古いタブのため今は残す）で、どの会員の項目にもメールが無いことを見る。
-const membersGET = () => membersRouteGET(new NextRequest(new Request("http://x/api/members")));
+const membersGET = () => membersRouteGET(new NextRequest(new Request("http://x/api/members?ids=uid_matsuo,uid_noname,uid_free")));
 import { PATCH as leadersPATCH } from "../../app/api/clubs/leaders/route";
 
 function allKeys(v: unknown, out = new Set<string>()): Set<string> {

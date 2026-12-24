@@ -1,7 +1,7 @@
 /**
  * 会員の検索（2026-12-07 オーナー決定「全員の一覧を最初から出さない（補完は可）」）。
  *  - lib: 照合（日本語・空白・全角半角・大文字小文字）、並び（先頭一致が先）、件数の上限、ids・names
- *  - GET /api/members（Web のログイン）: q / ids / names、q なしは今は全員（古いタブのため）
+ *  - GET /api/members（Web のログイン）: q / ids / names、どれも無ければ 400
  *  - GET /api/agent/members: q なしはアプリの鍵（app_issued）だけ全員、外部の鍵は 400「q が必要です」
  *  - どの呼び方でも limit を超えない
  */
@@ -188,10 +188,13 @@ describe("GET /api/members（Web）", () => {
     expect((await web(`?ids=${Array.from({ length: 101 }, (_, i) => `u${i}`).join(",")}`)).status).toBe(400);
   });
 
-  it("q なし（古いタブ）は今は全員（TODO で消す）", async () => {
+  it("q も ids も names も無ければ 400 — 全員の一覧も人数も出さない（オーナー決定 2026-12-07）", async () => {
     sessionEmail.mockResolvedValue("someone@example.com");
-    const j = await (await web("")).json();
-    expect(j.members).toHaveLength(NAMES.length + 1); // + ビーグル
+    for (const qs of ["", "?limit=50", "?x=1"]) {
+      const res = await web(qs);
+      expect(res.status, qs).toBe(400);
+      expect(await res.json()).toEqual({ error: "q が必要です" });
+    }
   });
 });
 

@@ -104,7 +104,8 @@ export async function sendWebPush(input: {
     try {
       await webPush.sendNotification(
         { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-        payload
+        payload,
+        { timeout: 10_000 } // 1 件が黙ると後ろの全員が止まる（順に送っている）
       );
     } catch (e: any) {
       const code = e?.statusCode;
@@ -115,7 +116,7 @@ export async function sendWebPush(input: {
         } catch {}
       } else {
         // Network / rate-limit / 403 (VAPID issue spans all subs) — keep & retry later.
-        console.error(`webpush send failed (${s.email}) status=${code}:`, (e as any)?.message);
+        console.error(`webpush send failed (subscription ${s.id}) status=${code}:`, (e as any)?.message);
       }
     }
   }

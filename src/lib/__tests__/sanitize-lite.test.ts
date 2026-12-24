@@ -190,4 +190,12 @@ describe("sanitizeHtmlLite: robustness", () => {
     sanitizeHtmlLite(big);
     expect(Date.now() - t0).toBeLessThan(2000);
   });
+
+  it("class は language-… だけ残す（投稿から画面の CSS を使わせない）", () => {
+    expect(sanitizeHtmlLite('<pre class="fixed inset-0 w-full h-full">x</pre>')).toBe("<pre>x</pre>");
+    expect(sanitizeHtmlLite('<code class="language-js fixed">x</code>')).toBe("<code>x</code>");
+    for (const l of ["js", "c++", "c#", "objective-c", "asp.net"]) {
+      expect(sanitizeHtmlLite(`<code class="language-${l}">x</code>`)).toBe(`<code class="language-${l}">x</code>`);
+    }
+  });
 });

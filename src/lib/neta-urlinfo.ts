@@ -69,10 +69,10 @@ export function isPrivateIp(ip: string): boolean {
 }
 
 /** 外に出してよい URL か（形だけ。IP は接続のときに見る）。 */
-export function publicHttpUrl(raw: unknown): URL | null {
+export function publicHttpUrl(raw: unknown, opts: { anyPort?: boolean; maxLength?: number } = {}): URL | null {
   if (typeof raw !== "string") return null;
   const s = raw.trim();
-  if (!s || s.length > 2000) return null;
+  if (!s || s.length > (opts.maxLength ?? 2000)) return null;
   let u: URL;
   try {
     u = new URL(s);
@@ -81,31 +81,51 @@ export function publicHttpUrl(raw: unknown): URL | null {
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
   if (u.username || u.password) return null;
-  if (u.port && u.port !== "80" && u.port !== "443") return null;
+  if (!opts.anyPort && u.port && u.port !== "80" && u.port !== "443") return null;
   const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (!h || h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return null;
-  if (net.isIP(h) && isPrivateIp(h)) return null;
+  if (net.isIP(h) && blockedForPort(h, u.port)) return null;
   if (!net.isIP(h) && !h.includes(".")) return null;
   return u;
 }
 
+/** 自分のサーバの公開 IP（bsm・neta・rec が向いている先）。80/443 は公開のサイトなので通し、
+ * それ以外のポート（外からは塞いであるもの）は断る。 */
+const SELF_IPS = new Set(["153.127.201.139"]);
+export const blockedForPort = (ip: string, port: string) => isPrivateIp(ip) || (!!port && port !== "80" && port !== "443" && SELF_IPS.has(ip));
+
 /** 接続のときに使う名前解決: 内部の宛先が 1 つでも混じれば断る。 */
-function guardedLookup(hostname: string, options: dns.LookupOptions, cb: (...a: unknown[]) => void) {
+const guardedLookup = (port: string) => (hostname: string, options: dns.LookupOptions, cb: (...a: unknown[]) => void) => {
   dns.lookup(hostname, { ...options, all: true }, (err, addrs) => {
     if (err) return cb(err);
     const list = (addrs as dns.LookupAddress[]) ?? [];
-    if (!list.length || list.some((a) => isPrivateIp(a.address))) {
+    if (!list.length || list.some((a) => blockedForPort(a.address, port))) {
       return cb(Object.assign(new Error("blocked address"), { code: "EBLOCKED" }));
     }
     if ((options as { all?: boolean }).all) return cb(null, list);
     cb(null, list[0].address, list[0].family);
   });
-}
+};
+
+/** 取り方の細かい指定（/api/img が使う。省くとネタ帳の補完の動きのまま）。 */
+export type GetOptions = {
+  maxBytes?: number;
+  timeoutMs?: number;
+  /** 上限を超えた・途中で切れたときは、読めた分を返さず失敗にする（壊れた画像を保存しない）。 */
+  strict?: boolean;
+  /** 80/443 以外も許す（宛先の IP は接続のときに必ず確かめる。自分のサーバの 80/443 以外は断る）。 */
+  anyPort?: boolean;
+  maxUrlLength?: number;
+  maxRedirects?: number;
+  /** false なら本文を読まずに閉じて、空の body で返す。 */
+  wantBody?: (status: number, headers: http.IncomingHttpHeaders) => boolean;
+};
 
 type Got = { status: number; url: string; headers: http.IncomingHttpHeaders; body: Buffer };
 
 /** 1 回の GET（転送はたどらない）。deadline を過ぎたら必ず切る（少しずつ送ってくる相手・途中で切れた圧縮にも）。 */
-function getOnce(u: URL, headers: Record<string, string>, deadline: number): Promise<Got> {
+function getOnce(u: URL, headers: Record<string, string>, deadline: number, opts: GetOptions = {}): Promise<Got> {
+  const maxBytes = opts.maxBytes ?? MAX_BYTES;
   return new Promise((resolve, reject) => {
     const left = deadline - Date.now();
     if (left <= 0) return reject(new Error("timeout"));
@@ -122,8 +142,8 @@ function getOnce(u: URL, headers: Record<string, string>, deadline: number): Pro
       {
         method: "GET",
         headers: { "User-Agent": UA, "Accept-Encoding": "gzip, deflate, br", ...headers },
-        lookup: guardedLookup as unknown as net.LookupFunction,
-        timeout: Math.min(TIMEOUT_MS, left),
+        lookup: guardedLookup(u.port) as unknown as net.LookupFunction,
+        timeout: Math.min(opts.timeoutMs ?? TIMEOUT_MS, left),
       },
       (res) => {
         const status = res.statusCode ?? 0;
@@ -131,6 +151,12 @@ function getOnce(u: URL, headers: Record<string, string>, deadline: number): Pro
           res.resume();
           req.destroy();
           return settle(() => resolve({ status, url: u.toString(), headers: res.headers, body: Buffer.alloc(0) }));
+        }
+        if (opts.wantBody && !opts.wantBody(status, res.headers)) {
+          settle(() => resolve({ status, url: u.toString(), headers: res.headers, body: Buffer.alloc(0) }));
+          res.resume();
+          req.destroy();
+          return;
         }
         const enc = String(res.headers["content-encoding"] || "").toLowerCase();
         const decomp =
@@ -147,9 +173,12 @@ function getOnce(u: URL, headers: Record<string, string>, deadline: number): Pro
         const sink = new Writable({
           write(c: Buffer, _e, cb) {
             size += c.length;
-            if (size > MAX_BYTES) {
-              chunks.push(c.subarray(0, Math.max(0, c.length - (size - MAX_BYTES))));
-              done();
+            if (size > maxBytes) {
+              if (opts.strict) settle(() => reject(Object.assign(new Error("too large"), { code: "ETOOLARGE" })));
+              else {
+                chunks.push(c.subarray(0, Math.max(0, c.length - (size - maxBytes))));
+                done();
+              }
               req.destroy();
               return cb(new Error("too big"));
             }
@@ -160,7 +189,7 @@ function getOnce(u: URL, headers: Record<string, string>, deadline: number): Pro
         const onEnd = (err?: Error | null) => {
           if (!err) return done();
           // 上限で切った・途中で切れた: 読めた分があればそれで、なければ失敗。
-          if (chunks.length) done();
+          if (chunks.length && !opts.strict) done();
           else settle(() => reject(err));
         };
         if (decomp) pipeline(res, decomp, sink, onEnd);
@@ -182,17 +211,18 @@ function getOnce(u: URL, headers: Record<string, string>, deadline: number): Pro
 export const __getOnceForTest = getOnce;
 
 /** 転送を確かめながらたどる GET。deadline は呼んだ側と共有する（1 回の補完全体で 20 秒まで）。 */
-export async function safeGet(raw: string, headers: Record<string, string> = {}, deadline = Date.now() + TIMEOUT_MS * 2): Promise<Got> {
-  let u = publicHttpUrl(raw);
+export async function safeGet(raw: string, headers: Record<string, string> = {}, deadline = Date.now() + TIMEOUT_MS * 2, opts: GetOptions = {}): Promise<Got> {
+  const shape = { anyPort: opts.anyPort, maxLength: opts.maxUrlLength };
+  let u = publicHttpUrl(raw, shape);
   if (!u) throw new Error("bad url");
-  for (let i = 0; i <= MAX_REDIRECTS; i++) {
+  for (let i = 0; i <= (opts.maxRedirects ?? MAX_REDIRECTS); i++) {
     if (Date.now() > deadline) throw new Error("timeout");
-    const r = await getOnce(u, headers, deadline);
+    const r = await getOnce(u, headers, deadline, opts);
     if (r.status >= 300 && r.status < 400) {
       const loc = r.headers.location;
       if (!loc) return r;
-      const next = publicHttpUrl(new URL(String(loc), u).toString());
-      if (!next) throw new Error("bad redirect");
+      const next = publicHttpUrl(new URL(String(loc), u).toString(), shape);
+      if (!next) throw Object.assign(new Error("bad redirect"), { code: "EBLOCKED" });
       u = next;
       continue;
     }

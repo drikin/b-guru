@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionEmail } from "@/lib/session";
 import { listCustomEmojis } from "@/lib/reactions";
-import { EmojiError, registerCustomEmoji } from "@/lib/custom-emoji";
+import { EMOJI_MAX_BYTES, EmojiError, registerCustomEmoji } from "@/lib/custom-emoji";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -25,6 +25,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "ログインが必要です" }, { status: 401 });
   }
 
+  // 読む前に大きさで断る（formData() は全部メモリに読む）。ちょうどの判定は lib/custom-emoji.ts。
+  if (Number(req.headers.get("content-length") ?? 0) > EMOJI_MAX_BYTES * 4) {
+    return NextResponse.json({ error: "画像は256KBまでです", code: "too_large" }, { status: 400 });
+  }
   let form: FormData;
   try {
     form = await req.formData();

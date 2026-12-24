@@ -46,6 +46,7 @@ export async function fetchBsmEpisodes(): Promise<BsmEpisode[]> {
       "Accept-Version": "v6.0",
     },
     cache: "no-store",
+    signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) {
     throw new Error(`Ghost posts API error: ${res.status} ${await res.text()}`);
