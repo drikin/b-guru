@@ -39,7 +39,11 @@ final class MutedWordsUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 4))
         field.tap()
         field.typeText("ABC")
-        app.buttons["muted-add"].tap()
+        // The sheet grows as the typing starts: a tap on its way lands where the button was (busy Mac, 2026-12-24).
+        let add = app.buttons["muted-add"]
+        var last = CGRect.null
+        for _ in 0..<20 where add.frame != last { last = add.frame; usleep(400_000) }
+        add.tap()
         // The server's form (lower case) comes back.
         XCTAssertTrue(app.staticTexts["abc"].waitForExistence(timeout: 4), "the added word did not show")
         XCTAssertEqual(field.value as? String, "言葉を入力", "the field was not cleared")
