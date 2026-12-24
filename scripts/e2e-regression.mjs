@@ -3290,6 +3290,15 @@ console.log("\nP. Performance (2026-10-20): presence list in SSE, sized images, 
       return { status: r.status, bytes: b.length, exif: head.includes("Exif\u0000\u0000"), variant: r.headers.get("x-media-variant") };
     }, media[0].src);
     check("uploaded image (default copy) has no EXIF", exif.status === 200 && !exif.exif, JSON.stringify(exif));
+    // The original must not be served from public/ without a login, however the path is spelled (2026-12-24).
+    const name = media[0].src.replace(/^.*\/api\/media\//, "").replace(/\?.*$/, "");
+    const open = [];
+    for (const p of [`/uploads/${name}`, `/%75ploads/${name}`, `/uploads%2F${name}`, `/api/media/${name}`]) {
+      const r = await fetch(BASE_URL + p, { redirect: "manual" });
+      open.push(r.status);
+      await r.body?.cancel();
+    }
+    check("uploaded photos need a login on every path", open.every((x) => x === 401), open.join(","));
   }
 
   // Typing in the chat must not re-render the timeline: the draft lives in its

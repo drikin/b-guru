@@ -56,8 +56,8 @@ describe("/api/avatar route", () => {
 describe("/api/img route", () => {
   const src = read("src/app/api/img/route.ts");
 
-  // The behaviour (private addresses, DNS rebinding, redirects, truncated bodies) is tested on the real
-  // handler in img-route.test.ts; here only that it goes through the guarded fetcher.
+  // The behaviour (private addresses, redirects, truncated bodies, the cache) is tested on the real
+  // handler in img-route / img-redirect / img-cache.test.ts; here only that it goes through the guarded fetcher.
   it("is not an open proxy: every hop goes through safeGet", () => {
     expect(src).toContain("safeGet(");
     expect(src).toContain("strict: true");

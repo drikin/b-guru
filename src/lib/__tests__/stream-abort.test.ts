@@ -4,6 +4,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 vi.mock("@/lib/db", () => ({ pool: { query: async () => ({ rows: [], rowCount: 0 }) }, initSchema: async () => {} }));
+const room = vi.hoisted(() => ({ stay: 0, left: 0 }));
+vi.mock("@/lib/room", async (orig) => ({
+  ...((await orig()) as object),
+  roomStay: () => {
+    room.stay++;
+    return () => void room.left++;
+  },
+}));
 let duringLogin: () => void = () => {};
 vi.mock("@/lib/session", () => ({
   getSessionEmail: async () => {
@@ -21,6 +29,7 @@ const open = (signal: AbortSignal, method = "GET") => GET(new NextRequest("http:
 
 beforeEach(() => {
   duringLogin = () => {};
+  room.stay = room.left = 0;
 });
 
 describe("GET /api/posts/stream", () => {
@@ -30,8 +39,10 @@ describe("GET /api/posts/stream", () => {
     const res = await open(ac.signal);
     expect(res.headers.get("content-type")).toBe("text/event-stream");
     expect(listeners()).toBe(before + 1);
+    expect(room).toEqual({ stay: 1, left: 0 });
     ac.abort();
     expect(listeners()).toBe(before);
+    expect(room).toEqual({ stay: 1, left: 1 }); // 部室からも出る
   });
 
   it("ログインの確認中に切れても残らない", async () => {

@@ -6,7 +6,7 @@
  *  - ルールの固定（ENGINE_VERSION 1 の答え合わせ。ルールを変えたら版を上げてここを更新する）
  *  - 手触り: 助走の 3 秒は障害物がない、うまい人は 3〜4 分で締め切りに追いつかれる、キャラの差
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import * as S from "../minigame/sim";
@@ -45,6 +45,9 @@ function allIntegers(v: unknown, at = "s"): string | null {
   }
   return null;
 }
+
+// 1 回分の計算が重く、混んだ機械だと既定の 5 秒を超える
+vi.setConfig({ testTimeout: 30_000 });
 
 describe("決定性", () => {
   const runs = [

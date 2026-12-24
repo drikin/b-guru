@@ -75,4 +75,12 @@ describe("readJsonCapped", () => {
     await expect(readJsonCapped(post(endless), 10_000)).rejects.toThrow("too large");
     expect(sent).toBeLessThan(20_000);
   });
+  it("ログイン前でも呼べる口は、どれも上限つきで読む", async () => {
+    const { readFileSync } = await import("node:fs");
+    for (const f of ["auth/request/route.ts", "auth/verify/route.ts", "auth/revoke-all/route.ts", "neta/_lib.ts", "neta/compat/topics/route.ts"]) {
+      const src = readFileSync(`${process.cwd()}/src/app/api/${f}`, "utf8");
+      expect(src, f).toContain("readJsonCapped(req)");
+      expect(src, f).not.toContain("req.json()");
+    }
+  });
 });
