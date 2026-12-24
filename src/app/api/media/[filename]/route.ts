@@ -1,21 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createReadStream } from "fs";
 import { stat } from "fs/promises";
-import { Readable } from "stream";
 import path from "path";
 import { mediaAuthEmail } from "@/lib/download-auth";
+import { streamFile } from "@/lib/file-stream";
 import { mediaVariant } from "@/lib/media-variants";
 import { canViewDmMedia, dmMediaDir } from "@/lib/dm-media";
 
-// Stream a byte range of `filePath` as a web ReadableStream. Buffering the whole
-// file (Buffer.alloc + fh.read) held the HTTP connection until the entire
-// transfer was in memory, which is what let 20+ timeline images occupy the
-// browser's 6-connections-per-host budget for 5-14s each and starve the chat
-// fetch. Streaming releases the connection as bytes flow and keeps memory flat.
-function streamFile(filePath: string, start: number, end: number): ReadableStream {
-  const nodeStream = createReadStream(filePath, { start, end });
-  return Readable.toWeb(nodeStream) as ReadableStream;
-}
+// The body is streamed, never buffered (Buffer.alloc + fh.read held the HTTP connection until the
+// entire transfer was in memory, which let 20+ timeline images starve the chat fetch), and the file is
+// closed when the browser goes away early: lib/file-stream.ts.
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -69,7 +62,7 @@ export async function GET(
     const variant = await mediaVariant(filename, filePath, req.nextUrl.searchParams.get("w"));
     if (variant) {
       const vs = await stat(variant.path);
-      return new NextResponse(streamFile(variant.path, 0, vs.size - 1), {
+      return new NextResponse(streamFile(req, variant.path, { start: 0, end: vs.size - 1 }), {
         status: 200,
         headers: {
           "Content-Type": variant.contentType,
@@ -126,7 +119,7 @@ export async function GET(
         if (end >= size) end = size - 1;
 
         const length = end - start + 1;
-        return new NextResponse(streamFile(filePath, start, end), {
+        return new NextResponse(streamFile(req, filePath, { start, end }), {
           status: 206,
           headers: {
             ...baseHeaders,
@@ -138,7 +131,7 @@ export async function GET(
     }
 
     // ---- Full response ----
-    return new NextResponse(streamFile(filePath, 0, size - 1), {
+    return new NextResponse(streamFile(req, filePath, { start: 0, end: size - 1 }), {
       status: 200,
       headers: { ...baseHeaders, "Content-Length": String(size) },
     });

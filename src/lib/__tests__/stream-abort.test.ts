@@ -1,0 +1,54 @@
+/* SSE: ログインの確認を待つ間に切れた接続の聞き手を残さない（2026-12-24。前は再起動まで残り、
+ * 誰も読まないキューに全イベントが溜まった） */
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
+
+vi.mock("@/lib/db", () => ({ pool: { query: async () => ({ rows: [], rowCount: 0 }) }, initSchema: async () => {} }));
+let duringLogin: () => void = () => {};
+vi.mock("@/lib/session", () => ({
+  getSessionEmail: async () => {
+    await Promise.resolve();
+    duringLogin();
+    return "me@example.com";
+  },
+}));
+
+import { GET } from "@/app/api/posts/stream/route";
+import { liveBus } from "../live";
+
+const listeners = () => liveBus.listenerCount("change");
+const open = (signal: AbortSignal, method = "GET") => GET(new NextRequest("http://x/api/posts/stream", { signal, method }));
+
+beforeEach(() => {
+  duringLogin = () => {};
+});
+
+describe("GET /api/posts/stream", () => {
+  it("ふつうに切れたら片付く", async () => {
+    const before = listeners();
+    const ac = new AbortController();
+    const res = await open(ac.signal);
+    expect(res.headers.get("content-type")).toBe("text/event-stream");
+    expect(listeners()).toBe(before + 1);
+    ac.abort();
+    expect(listeners()).toBe(before);
+  });
+
+  it("ログインの確認中に切れても残らない", async () => {
+    const before = listeners();
+    for (let i = 0; i < 20; i++) {
+      const ac = new AbortController();
+      duringLogin = () => ac.abort();
+      await open(ac.signal);
+    }
+    expect(listeners()).toBe(before);
+  });
+
+  it("HEAD は聞き手を作らない", async () => {
+    const before = listeners();
+    const res = await open(new AbortController().signal, "HEAD");
+    expect(res.status).toBe(200);
+    expect(res.body).toBeNull();
+    expect(listeners()).toBe(before);
+  });
+});

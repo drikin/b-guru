@@ -100,9 +100,9 @@ function freeSeat(except?: Entry): { x: number; y: number } {
 }
 
 /** A web tab or app opened its live stream: the member is in the house (text view
- *  until they switch to the room). Idempotent per connection. */
-export async function roomConnect(email: string): Promise<void> {
-  if (!roomEnabledFor(email)) return;
+ *  until they switch to the room). True when the connection was counted. */
+export async function roomConnect(email: string): Promise<boolean> {
+  if (!roomEnabledFor(email)) return false;
   const k = key(email);
   const cur = members.get(k);
   if (cur) {
@@ -111,7 +111,7 @@ export async function roomConnect(email: string): Promise<void> {
       clearTimeout(cur.leaveTimer);
       cur.leaveTimer = null;
     }
-    return;
+    return true;
   }
   const [userId, names] = await Promise.all([ensureUserId(email), resolveDisplayNames([email])]);
   if (members.has(k)) return roomConnect(email); // raced with another connection
@@ -137,6 +137,28 @@ export async function roomConnect(email: string): Promise<void> {
   members.set(k, e);
   ensureRoomSweeper();
   emit("join", e);
+  return true;
+}
+
+/** One live stream's stay: connects now, and the returned function (safe to call twice) ends it.
+ *  Looking up the name takes a moment; a stream that closed meanwhile is taken out again once the
+ *  connect is through — before, it stayed counted and the member stood in the room until a restart. */
+export function roomStay(email: string): () => void {
+  let counted = false;
+  let ended = false;
+  roomConnect(email).then(
+    (ok) => {
+      if (!ok) return;
+      if (ended) roomDisconnect(email);
+      else counted = true;
+    },
+    (e) => console.error("[room] connect:", (e as Error)?.message)
+  );
+  return () => {
+    if (ended) return;
+    ended = true;
+    if (counted) roomDisconnect(email);
+  };
 }
 
 /** A live stream closed. The member leaves after a short grace (reconnects, reloads). */

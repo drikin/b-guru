@@ -16,7 +16,7 @@ import { liveBus, type LiveEvent } from "@/lib/live";
 import { personalBus, personalKey, type PersonalEvent } from "@/lib/personal-live";
 import { ensureChatSweeper, getLatestChatId, getUnreadCount } from "@/lib/chat";
 import { ensurePresenceSweeper } from "@/lib/presence";
-import { roomConnect, roomDisconnect, roomEnabledFor } from "@/lib/room";
+import { roomEnabledFor, roomStay } from "@/lib/room";
 import { AgentAuthError, verifyAgentToken, withAgent, type AgentContext } from "@/lib/agent-auth";
 import {
   AGENT_API_VERSION,
@@ -73,6 +73,11 @@ export async function GET(req: NextRequest) {
     if (n <= 0) openStreams.delete(agent.tokenId);
     else openStreams.set(agent.tokenId, n);
   };
+  // HEAD has no body, so nothing would ever read or cancel the stream.
+  if (req.method === "HEAD") {
+    release();
+    return new Response(null, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform" } });
+  }
 
   ensureChatSweeper();
   ensurePresenceSweeper();
@@ -87,6 +92,7 @@ export async function GET(req: NextRequest) {
   }
 
   let closed = false;
+  let leaveRoom: () => void = () => {};
   let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
   const timers: ReturnType<typeof setInterval>[] = [];
   const key = personalKey(agent.email);
@@ -146,7 +152,7 @@ export async function GET(req: NextRequest) {
     closed = true;
     liveBus.off("change", onLive);
     personalBus.off(key, onPersonal);
-    roomDisconnect(agent.email);
+    leaveRoom();
     for (const t of timers) clearInterval(t);
     release();
     try {
@@ -161,7 +167,7 @@ export async function GET(req: NextRequest) {
       controllerRef = controller;
       liveBus.on("change", onLive);
       personalBus.on(key, onPersonal);
-      void roomConnect(agent.email).catch((e) => console.error("[room] connect:", (e as Error)?.message));
+      leaveRoom = roomStay(agent.email);
 
       void Promise.all([
         getUnreadCount(agent.email),

@@ -15,7 +15,7 @@ vi.mock("@/lib/voice", () => ({ getVoiceState: async () => ({ participants: inVo
 import { ROOM_DOOR, ROOM_SEATS, ROOM_TILES, ROOM_W, ROOM_H, ROOM_ZONES, audibility, walkable, zoneAt } from "../room-map";
 import {
   RING_MAX_SPEAKERS, STAGE_MAX_SPEAKERS, __resetRoomForTests, roomConnect, roomDisconnect, roomEnter, roomMove,
-  roomReact, roomSnapshot, roomToText, roomVoice, sweepRoom,
+  roomReact, roomSnapshot, roomStay, roomToText, roomVoice, sweepRoom,
 } from "../room";
 
 const me = "me@example.com";
@@ -76,6 +76,27 @@ describe("room map", () => {
 });
 
 describe("coming and going", () => {
+  it("a stream that closed while the name was looked up does not leave the member standing in the room", async () => {
+    const leave = roomStay(me);
+    leave(); // before roomConnect got through
+    leave(); // twice (cancel and abort both fire)
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(who(me)).toBeUndefined();
+  });
+
+  it("roomStay: one of two streams closing early leaves the other's stay alone", async () => {
+    const a = roomStay(me);
+    await vi.advanceTimersByTimeAsync(0);
+    const b = roomStay(me);
+    b();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(who(me)).toBeDefined();
+    a();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(who(me)).toBeUndefined();
+  });
+
   it("a connection puts you at a chat seat in text view; entering walks you in from the door", async () => {
     await roomConnect(me);
     expect(who(me)).toMatchObject({ mode: "text", listening: false, mic: false });

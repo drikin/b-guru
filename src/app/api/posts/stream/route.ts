@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { toAgentVoiceDto } from "@/lib/agent-chat";
-import { roomConnect, roomDisconnect, roomEnabledFor } from "@/lib/room";
+import { roomEnabledFor, roomStay } from "@/lib/room";
 import { liveBus, LiveEvent } from "@/lib/live";
 import { getSessionEmail } from "@/lib/session";
 import {
@@ -45,6 +45,8 @@ export async function GET(req: NextRequest) {
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
     });
   }
+  // HEAD has no body, so nothing would ever read or cancel the stream.
+  if (req.method === "HEAD") return new Response(null, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform" } });
   const roomOn = roomEnabledFor(email);
   // ☗ 将棋: signed-in members with the feature (SHOGI_ENABLED). Offers to me come over the
   // personal bus (the same `event: shogi` shape, action "offer").
@@ -70,6 +72,7 @@ export async function GET(req: NextRequest) {
   let send: (event: LiveEvent | { type: "ping" }) => void = () => {};
   let heartbeat: ReturnType<typeof setInterval> | null = null;
   let disconnected = false;
+  let leaveRoom: () => void = () => {};
 
   // Guard against duplicate teardown: both the stream's cancel() and the
   // request's abort event can fire on disconnect, which would over-decrement
@@ -79,7 +82,7 @@ export async function GET(req: NextRequest) {
     disconnected = true;
     if (email) {
       markOffline(email);
-      roomDisconnect(email);
+      leaveRoom();
     }
     liveBus.off("change", send);
     if (shogiKey && onPersonal) personalBus.off(shogiKey, onPersonal);
@@ -139,7 +142,7 @@ export async function GET(req: NextRequest) {
 
       if (email) {
         markOnline(email);
-        void roomConnect(email).catch((e) => console.error("[room] connect:", (e as Error)?.message));
+        leaveRoom = roomStay(email);
         // Send the current online list to this freshly-connected client so the
         // panel renders immediately without waiting for the next change.
         // Opaque user ids only — this used to ship every online member's email
@@ -181,6 +184,9 @@ export async function GET(req: NextRequest) {
   });
 
   req.signal.addEventListener("abort", disconnect);
+  // The browser may have gone while we looked up the session: "abort" has already fired then and nothing
+  // reads or cancels the stream, so the listener and its queue stayed until a restart (2026-12-24).
+  if (req.signal.aborted) disconnect();
 
   return new Response(stream, {
     headers: {
