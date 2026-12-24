@@ -266,6 +266,7 @@ targets:
       - path: ../shared/RoomVoiceLogic.swift
       - path: ../shared/ClubOrdering.swift
       - path: ../shared/ChatDelta.swift
+      - path: ../shared/StreamResume.swift
       - path: ../shared/DictationLogic.swift
       - path: ../shared/MemberSearchLogic.swift
     settings:

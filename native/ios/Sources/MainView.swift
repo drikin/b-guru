@@ -281,7 +281,8 @@ private struct PagerWatcher: View {
             .onChange(of: pager.leftTab) { _, _ in updateVisibility() }
             .onChange(of: scenePhase) { _, phase in
                 updateVisibility()
-                if phase == .background { store.scenePhaseChanged(background: true); store.watch.setBackground(true) }
+                // iPad: another window may still be in front.
+                if phase == .background, !BackgroundHold.otherWindowInFront { store.scenePhaseChanged(background: true); store.watch.setBackground(true) }
                 if phase == .active { store.scenePhaseChanged(background: false); store.watch.setBackground(false) }
             }
             .onChange(of: paged) { _, _ in updateVisibility() }

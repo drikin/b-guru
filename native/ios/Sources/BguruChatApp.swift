@@ -139,6 +139,7 @@ final class Session {
     private func start(token: String) {
         let api = APIClient(token: token)
         let s = ChatStore(api: api)
+        s.backgroundHold = BackgroundHold()
         self.api = api
         store = s
         let t = TimelineStore(api: api)

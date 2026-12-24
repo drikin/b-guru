@@ -20,7 +20,8 @@ enum LiveStream {
         return URLSession(configuration: cfg)
     }()
 
-    static func connect(token: String) -> AsyncThrowingStream<ServerEvent, Error> {
+    /// `onHeard`: something arrived, heartbeats included (the connection is alive).
+    static func connect(token: String, onHeard: @escaping @Sendable () -> Void = {}) -> AsyncThrowingStream<ServerEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 var req = URLRequest(url: APIClient.baseURL.appendingPathComponent("/api/agent/stream"))
@@ -35,6 +36,7 @@ enum LiveStream {
                     var name = "message"
                     var data = ""
                     for try await line in bytes.lines {
+                        onHeard()
                         if line.isEmpty {
                             if !data.isEmpty {
                                 continuation.yield(ServerEvent(event: name, data: Data(data.utf8)))

@@ -81,9 +81,21 @@ struct ChatScreen: View {
 /// Connecting / offline, or how many are online (the toolbar's left).
 private struct ChatStatus: View {
     let store: ChatStore
+    /// Not connected for a while: a quick reconnect (coming back to the app) says nothing.
+    @State private var slow = false
 
     var body: some View {
-        if store.connection != .live {
+        // A container: `task` does not run on a view that is empty.
+        HStack(spacing: 0) { label }.task(id: [store.connection == .live ? 1 : 0, store.returns]) {
+            slow = false
+            guard store.connection != .live else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { slow = true }
+        }
+    }
+
+    @ViewBuilder private var label: some View {
+        if store.connection != .live, slow {
             Text(store.connection == .offline ? "オフライン" : "接続中…")
                 .font(.caption).foregroundStyle(.secondary)
         } else if store.onlineCount > 0 {

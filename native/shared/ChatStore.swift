@@ -128,6 +128,16 @@ final class ChatStore {
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     /// iOS: the stream is closed a little after the app goes to the background.
     @ObservationIgnored private var backgroundClose: Task<Void, Never>?
+    #if os(iOS)
+    /// Asks iOS to keep the app running for a while in the background (set by the app).
+    @ObservationIgnored var backgroundHold: BackgroundHold?
+    #endif
+    /// How many times the app came back in front (the 「接続中…」 label waits again after each).
+    private(set) var returns = 0
+    /// Back in front since: the first failure right after it is the old connection dying — no wait then.
+    @ObservationIgnored private var resumedAt: Date?
+    /// When anything last came over the open connection (or it was being opened).
+    @ObservationIgnored private var lastHeard: Date?
     private var readTask: Task<Void, Never>?
     private var tempSeq = 0
     private var latestId = 0
@@ -271,6 +281,10 @@ final class ChatStore {
         cacheSave?.cancel()
         jukebox.shutdown()
         backgroundClose?.cancel()
+        #if os(iOS)
+        backgroundHold?.end()
+        #endif
+        reloading?.cancel()
         streamTask?.cancel()
         streamTask = nil
         pathMonitor?.cancel()
@@ -281,12 +295,13 @@ final class ChatStore {
     }
 
     #if os(iOS)
-    /// iOS scene phase. In the background the app lives on only while audio plays (the
-    /// jukebox, a voice room); an open stream then wakes the cellular radio every 25 s
-    /// for events nobody sees, and pushes already cover notifications. So it closes
-    /// after a short grace (a glance at another app comes back to a live stream), except
-    /// in a voice room — the room's proximity volumes come over the stream. Back in
-    /// front it reconnects at once; the rows stay on screen and `ready` resyncs them.
+    /// iOS scene phase (StreamResume.swift). Going to the background keeps the stream really open for
+    /// `StreamResume.holdSeconds` (`backgroundHold` asks iOS for the time), so a glance at another app comes
+    /// back to a live chat; then it is closed before iOS stops the app and kills the connection behind our
+    /// back. (While audio plays the app lives on, but an open stream would wake the cellular radio every
+    /// 25 s for events nobody sees: closed all the same, except in a voice room — the room's proximity
+    /// volumes come over the stream.) Back in front it reconnects at once and catches up meanwhile; the
+    /// rows stay on screen.
     func scenePhaseChanged(background: Bool) {
         backgroundClose?.cancel()
         backgroundClose = nil
@@ -303,16 +318,59 @@ final class ChatStore {
         }
         #endif
         if background {
+            backgroundHold?.begin { [weak self] in self?.closeInBackground() }
             backgroundClose = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(30))
-                guard let self, !Task.isCancelled, self.voice.phase == .idle, self.offkai.audio == .off else { return }
-                self.streamTask?.cancel()
-                self.streamTask = nil
-                self.connection = .connecting
+                try? await Task.sleep(for: .seconds(StreamResume.holdSeconds))
+                guard let self, !Task.isCancelled else { return }
+                self.closeInBackground()
+                self.backgroundHold?.end()
             }
-        } else if !signedOut {
-            start()
+        } else {
+            backgroundHold?.end()
+            if !signedOut { resume() }
         }
+    }
+
+    private func closeInBackground() {
+        guard inBackground, voice.phase == .idle, offkai.audio == .off else { return }
+        HangWatch.note("stream closed in the background")
+        closeStream()
+    }
+
+    private func closeStream() {
+        streamTask?.cancel()
+        streamTask = nil
+        lastHeard = nil
+        connection = .connecting
+    }
+
+    /// Back in front: a connection that is alive goes on; otherwise a new one at once, and the messages
+    /// missed meanwhile without waiting for it (`ready` checks once more).
+    private func resume() {
+        resumedAt = Date()
+        returns += 1
+        // What came meanwhile, now: not after the connection is up, and also when the connection looks
+        // alive (the network may have changed under it). Only the difference is read.
+        defer { if hasLoaded, !isDemoStore { Task { await reload() } } }
+        if streamTask != nil {
+            // Not opened yet (the launch itself brings the app "in front"): nothing to judge.
+            guard let lastHeard else { return }
+            if StreamResume.onReturn(lastHeard: lastHeard) == .keep {
+                backoffWait?.cancel() // between two tries: now
+                return
+            }
+        }
+        HangWatch.note("stream reconnect on return")
+        closeStream()
+        start()
+    }
+
+    private var isDemoStore: Bool {
+        #if DEBUG
+        debugOffline
+        #else
+        false
+        #endif
     }
     #endif
 
@@ -369,8 +427,11 @@ final class ChatStore {
         while !Task.isCancelled && !signedOut {
             connection = .connecting
             let openedAt = Date()
+            lastHeard = openedAt
             do {
-                for try await ev in LiveStream.connect(token: api.token) {
+                for try await ev in LiveStream.connect(token: api.token, onHeard: { [weak self] in
+                    Task { @MainActor in if let self, self.lastHeard != nil { self.lastHeard = Date() } }
+                }) {
                     await handle(ev)
                 }
             } catch APIError.unauthorized {
@@ -382,6 +443,9 @@ final class ChatStore {
             if Task.isCancelled || signedOut { break }
             connection = .offline
             if Date().timeIntervalSince(openedAt) > 10 { delay = 1 }
+            let justBack = resumedAt.map { Date().timeIntervalSince($0) < 5 } ?? false
+            resumedAt = nil
+            if justBack { continue }
             let wait = Task { _ = try? await Task.sleep(for: .seconds(delay * Double.random(in: 0.8...1.2))) }
             backoffWait = wait
             await withTaskCancellationHandler { await wait.value } onCancel: { wait.cancel() }
@@ -517,7 +581,27 @@ final class ChatStore {
         }
     }
 
+    /// Read again. One at a time: a second caller while one is on its way (back in front, then `ready`)
+    /// gets one more after it — answers must not land out of order.
     func reload() async {
+        if let reloading {
+            reloadAgain = true
+            return await reloading.value
+        }
+        let t = Task {
+            repeat {
+                reloadAgain = false
+                await fetchRows()
+            } while reloadAgain && !signedOut && !Task.isCancelled
+            reloading = nil // here, not after `value`: a call in between would wait for nothing
+        }
+        reloading = t
+        await t.value
+    }
+    @ObservationIgnored private var reloading: Task<Void, Never>?
+    @ObservationIgnored private var reloadAgain = false
+
+    private func fetchRows() async {
         do {
             // A reconnect with rows here: only what changed (ChatDelta). Otherwise the whole page.
             let r: ChatListResponse
@@ -556,7 +640,8 @@ final class ChatStore {
         } catch APIError.unauthorized {
             signedOut = true
         } catch {
-            connection = .offline
+            // The stream says whether we are connected; a failed read next to a live one is not "offline".
+            if connection != .live { connection = .offline }
         }
     }
 
