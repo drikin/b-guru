@@ -26,11 +26,15 @@ echo "UI tests: $MODE on $UDID"
 xcodegen generate >/dev/null
 LOG="build/uitests-$MODE.log"
 mkdir -p build
+# A failed test gets one more try (2026-12-24: on a busy Mac a different one of them missed a menu or a tap each
+# run, 20 min apiece). Failing twice stops the release; the ones that needed the second try are listed below.
 if ! xcodebuild test -project BguruChat.xcodeproj -scheme BguruChatiOSUITests -destination "id=$UDID" \
-    -derivedDataPath build/uitests ${ONLY[@]+"${ONLY[@]}"} > "$LOG" 2>&1; then
+    -derivedDataPath build/uitests -retry-tests-on-failure -test-iterations 2 \
+    ${ONLY[@]+"${ONLY[@]}"} > "$LOG" 2>&1; then
   grep -E "error:|Test Case .*failed" "$LOG" | tail -20
   echo "UI TESTS FAILED (native/mac/$LOG)" >&2
   exit 1
 fi
+grep -E "Test Case .*failed" "$LOG" | sed -E 's/.*\[BguruChatiOSUITests\.//; s/\]//' | awk '{print "  PASSED ONLY ON THE SECOND TRY: " $0}' || true
 grep -E "Test Case .*(passed|failed|skipped)" "$LOG" | sed -E 's/.*\[BguruChatiOSUITests\.//; s/\]//' | awk '{print "  " $0}'
 if [ "$MODE" = all ]; then mkdir -p "$(dirname "$STAMP")"; date > "$STAMP"; fi
