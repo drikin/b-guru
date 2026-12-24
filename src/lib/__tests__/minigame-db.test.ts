@@ -13,8 +13,11 @@
  *  - 公開後だけ: チャットの 1 行（1 位交代・上位 5 位、10 分以内はまとめる、1 日 10 行）、月曜 9 時の週の王者（1 本だけ）
  *  - 管理者: 記録を消す（順位表の作り直し）、ほかの人は 403
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { botRun } from "./minigame-bot";
+
+// ボットの 1 回分の計算が重く、混んだ機械だと既定の 5 秒を超える（2026-12-24、負荷 200 で 4.2〜5.7 秒）
+vi.setConfig({ testTimeout: 30_000 });
 
 const URL_ = process.env.MINIGAME_TEST_DATABASE_URL;
 process.env.MINIGAME_ENABLED = "1";

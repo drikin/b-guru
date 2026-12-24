@@ -13,7 +13,7 @@
  *  - 公開前（オーナーだけ）: チャット・終局投稿に出さない
  *  - ビーグル戦: ビーグルが考えている間は待ち、最新の手に実況が付く
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from "vitest";
 import { Client } from "pg";
 
 const BASE_URL_ = process.env.SHOGI_TEST_DATABASE_URL;
@@ -210,32 +210,30 @@ d("☗ ビーグルの実況（DB）", () => {
     let inflight = 0;
     let maxInflight = 0;
     let calls = 0;
+    let release = () => {};
+    const released = new Promise<void>((res) => (release = res));
     m.cmt._setCommentaryAiForTest(async (_msgs, signal) => {
       calls++;
       inflight++;
       maxInflight = Math.max(maxInflight, inflight);
       try {
-        // 400ms かかる AI（打ち切られたらすぐ戻る）
-        await new Promise<void>((res, rej) => {
-          const t = setTimeout(res, 400);
-          signal.addEventListener("abort", () => {
-            clearTimeout(t);
-            rej(new Error("aborted"));
-          });
-        });
+        // 1 手目の AI は、3 手目の依頼が届くまで終わらせない（時間で待つと、遅い機械で 2 手目が先に始まる）
+        if (calls === 1) {
+          await released;
+          signal.throwIfAborted();
+        }
         return "いい勝負だわん";
       } finally {
         inflight--;
       }
     });
     const { id, black, white } = await startGame();
-    const t0 = Date.now();
     await play(id, black, "7g7f", 0);
-    await new Promise((r) => setTimeout(r, 150)); // 1 手目の実況が AI を待っている間に
+    await vi.waitFor(() => expect(calls).toBe(1), { timeout: 5000 });
     await play(id, white, "3c3d", 1);
     await play(id, black, "2g2f", 2);
-    const spent = Date.now() - t0;
-    expect(spent).toBeLessThan(400 + 150); // 指し手の処理は AI（400ms）を待っていない
+    await vi.waitFor(() => expect(m.cmt._commentaryStatsForTest().dropped).toBeGreaterThanOrEqual(2), { timeout: 5000 });
+    release();
     await settle();
     const r = await rows(id);
     // 1 手目: ひな形は先に出た・AI は打ち切られた。2 手目: 待っている間に 3 手目が来て捨てられた。3 手目: AI の文に置き換わった
