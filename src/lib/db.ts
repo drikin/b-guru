@@ -15,6 +15,12 @@ export const pool: Pool = (globalForPool.__pgPool ??= (() => {
     connectionString,
     max: 10,
     idleTimeoutMillis: 30000,
+    // JIT は長い集計のためのもの。検索では 1 回 2.4 秒のうち 2.3 秒がコンパイルだった（2026-12-24 の計測、
+    // 親投稿 8,000・返信 25,000 件）。投稿が増えるとふつうのタイムラインも始まる見込みなので切る。答えは変わらない。
+    // 接続の指定（options）でなく SET で: 受け付けない相手でも、つながらなくなることはない。
+    onConnect: async (c) => {
+      await c.query("SET jit = off").catch((e: Error) => console.warn("[db] SET jit:", e.message));
+    },
   });
 })());
 
