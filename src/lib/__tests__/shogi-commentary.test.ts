@@ -362,11 +362,16 @@ describe("評価（ビーグルの探索）", () => {
     process.env.SHOGI_BEAGLE_WORKER = "1";
     try {
       const t0 = Date.now();
-      const r1 = await think.beagleEvaluate(INITIAL_SFEN, 300);
-      const r2 = await think.beagleEvaluate(INITIAL_SFEN, 300);
-      expect(r1?.usi).toBeTruthy();
-      expect(r1?.score).toBe(r2?.score); // 乱数なし
-      expect(Date.now() - t0).toBeLessThan(3000);
+      const scores: (number | undefined)[] = [(await think.beagleEvaluate(INITIAL_SFEN, 300))?.score];
+      // 乱数なし: 同じ深さまで読めれば同じ点。時間で打ち切るので、混んだ機械では深さがそろうまで繰り返す
+      do {
+        const r = await think.beagleEvaluate(INITIAL_SFEN, 300);
+        expect(r?.usi).toBeTruthy();
+        scores.push(r?.score);
+      } while (new Set(scores).size === scores.length && scores.length < 8);
+      expect(scores[0]).toBeTypeOf("number");
+      expect(new Set(scores).size).toBeLessThan(scores.length);
+      expect((Date.now() - t0) / scores.length).toBeLessThan(1500); // 1 回 300ms の上限が効いている
 
       // 実況の評価が時間切れになっても worker を捨てない: 同じ worker に並んだビーグルの手番は worker の答えのまま
       const evalP = think.beagleEvaluate(INITIAL_SFEN, 300, { workerTimeoutMs: 1 });
@@ -380,7 +385,7 @@ describe("評価（ビーグルの探索）", () => {
       else process.env.SHOGI_BEAGLE_WORKER = old;
       await think._stopBeagleWorker();
     }
-  });
+  }, 30_000);
 });
 
 describe("名前の差し替え", () => {

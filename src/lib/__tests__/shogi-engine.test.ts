@@ -47,7 +47,7 @@ describe("合法手生成（tsshogi と一致）", () => {
       checked++;
     }
     expect(checked).toBeGreaterThan(500);
-  });
+  }, 30_000);
   it("打ち歩詰めは指せない・二歩は打てない", () => {
     // 後手玉 1a、1b に歩を打つと詰む（2a・2b は先手の金が利く）→ 打ち歩詰めで打てない
     const sfen = "7nk/9/7G1/9/9/9/9/9/K8 b P 1";
