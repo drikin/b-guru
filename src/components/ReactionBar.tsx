@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Box, Group, Popover, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import { reactorsMore, sortReactions } from "@/lib/timeline-display";
 
@@ -181,6 +181,15 @@ export function ReactionWhoList({
 }
 
 /**
+ * Builds its content only once it is on screen. The dropdown does not mount while closed, but plain
+ * children are still created on every render of the bar and kept by React: ~170 emoji buttons for every
+ * post and chat row, ~100 KB of page memory each (measured 2026-12-24, perf/).
+ */
+function WhenOpen({ children }: { children: () => ReactNode }) {
+  return children();
+}
+
+/**
  * The reaction row under a post or chat message.
  *
  * `reactions` is the aggregate for this target; `onToggle` performs the write
@@ -346,6 +355,7 @@ export function ReactionBar({
           </UnstyledButton>
         </Popover.Target>
         <Popover.Dropdown p="xs">
+          <WhenOpen>{() => (<>
           <Text size="xs" fw={700} c="dimmed" mb={6}>
             よく使う
           </Text>
@@ -533,6 +543,7 @@ export function ReactionBar({
               )}
             </Box>
           )}
+          </>)}</WhenOpen>
         </Popover.Dropdown>
       </Popover>
     </Group>
