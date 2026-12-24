@@ -9,6 +9,7 @@
     "lint": "eslint",
     "test": "vitest run",
     "e2e": "node scripts/e2e-regression.mjs",
+    "perf": "node perf/run.mjs",
     "verify": "npm run test && npm run build && npm run e2e"
   },
   "dependencies": {
