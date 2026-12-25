@@ -8842,25 +8842,23 @@ export default function Home() {
       }
     } catch (err: any) {
       // Rollback the optimistic reply (both the feed group and the thread) and
-      // restore the THREAD text. The inline box handles its own error display
-      // (it is unmounted on submit, so nothing to restore here).
+      // give the text back: in the reply box when it is still that post's, otherwise in a notice.
       setFeedPosts((prev) => removeReplyTemp(prev, parentId, tempId));
       sendingRepliesRef.current.delete(tempId);
       setThreadReplies((prev) => prev.filter((rp) => rp.id !== tempId));
-      if (mode === "thread") {
-        if (threadPostRef.current?.id === parentId && !replyTextRef.current.trim()) {
-          setReplyText(text);
-          setReplyError(err.message);
-        } else {
-          // もう別の投稿か一覧にいるか、次の文を書いている。返信欄には入れず（別の投稿に送る・書きかけを消す）、知らせに残す
-          mantineNotifications.show({
-            color: "red",
-            autoClose: false,
-            title: `返信を送れませんでした（${err.message}）`,
-            message: [text, images.length || videoUrl || audioUrl ? "（写真や動画・音声は、もう一度付けてください）" : ""].filter(Boolean).join("\n"),
-            style: { whiteSpace: "pre-wrap" },
-          });
-        }
+      if (mode === "thread" && threadPostRef.current?.id === parentId && !replyTextRef.current.trim()) {
+        setReplyText(text);
+        setReplyError(err.message);
+      } else {
+        // 一覧の下の欄（送ると閉じる）か、もう別の投稿・一覧にいるか、次の文を書いている。
+        // 返信欄には入れず（別の投稿に送る・書きかけを消す）、書いた文を知らせに残す
+        mantineNotifications.show({
+          color: "red",
+          autoClose: false,
+          title: `返信を送れませんでした（${err.message}）`,
+          message: [text, images.length || videoUrl || audioUrl ? "（写真や動画・音声は、もう一度付けてください）" : ""].filter(Boolean).join("\n"),
+          style: { whiteSpace: "pre-wrap" },
+        });
       }
     } finally {
       clearTimeout(timer);
