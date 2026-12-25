@@ -49,6 +49,7 @@ import { notifications as mantineNotifications } from "@mantine/notifications";
 import { mdToHtml } from "@/lib/md";
 import { computeNextKbdId } from "@/lib/kbd-nav";
 import { createLatestOnly } from "@/lib/latest-only";
+import { mergeLoadedReplies, settleReply } from "@/lib/thread-replies";
 import { orderClubKeys } from "@/lib/club-order";
 import { notifJumpClub } from "@/lib/notif-jump";
 import {
@@ -8784,9 +8785,7 @@ export default function Home() {
         replyCount: 0,
       };
       if (mode === "thread") {
-        setThreadReplies((prev) =>
-          prev.map((rp) => (rp.id === tempId ? realReply : rp))
-        );
+        setThreadReplies((prev) => settleReply(prev, tempId, realReply));
       }
       // No auto-scroll / highlight after posting (disabled per user request,
       // 2026-08-17): the new reply is reflected in place, viewport untouched.
@@ -8874,7 +8873,9 @@ export default function Home() {
     const current = threadLoad.start();
     setThreadLoading(!local);
     setThreadPost(local);
-    setThreadReplies(local ? local.replies ?? [] : []);
+    const seed = local?.replies ?? [];
+    const seeded = new Set(seed.map((rp) => rp.id));
+    setThreadReplies(seed);
     setReplyText("");
     setThreadReplyImages([]);
     setThreadReplyBoxOpen(false);
@@ -8894,7 +8895,7 @@ export default function Home() {
         if (!r.ok) throw new Error(d.error || "取得失敗");
         if (!current()) return;
         setThreadPost(d.post);
-        setThreadReplies(d.replies ?? []);
+        setThreadReplies((prev) => mergeLoadedReplies(d.replies ?? [], prev, seeded));
       })
       .catch((err) => { if (current()) setReplyError(err.message); })
       .finally(() => { if (current()) setThreadLoading(false); });
