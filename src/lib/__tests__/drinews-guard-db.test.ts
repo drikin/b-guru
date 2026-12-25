@@ -20,16 +20,14 @@ if (URL_) process.env.DATABASE_URL = URL_;
 const d = URL_ ? describe : describe.skip;
 
 const web = vi.hoisted(() => ({ email: null as string | null }));
+const members = vi.hoisted(() => ({ list: [] as { email: string; status: string }[] }));
 const mail = vi.hoisted(() => vi.fn<(m: { to: string; subject: string }) => Promise<void>>(async () => {}));
 vi.mock("@/lib/session", () => ({ getSessionEmail: async () => web.email }));
 vi.mock("../mailgun", () => ({ sendEmail: mail }));
 vi.mock("../ghost", async (orig) => ({
   ...(await orig<typeof import("../ghost")>()), // 有料かどうかの判定は本物
   findMemberByEmail: async () => null,
-  listMembers: async () => [
-    { email: "reader@test.local", status: "paid" },
-    { email: "free@test.local", status: "free" },
-  ],
+  listMembers: async () => members.list,
 }));
 const proofread = vi.hoisted(() => vi.fn(async () => ({ bodyMd: "校正済み" })));
 vi.mock("../ai", async (orig) => ({ ...(await orig<typeof import("../ai")>()), proofreadDrinews: proofread }));
@@ -105,7 +103,12 @@ d("ドリ日記の守り（API と DB）", () => {
   });
   beforeEach(async () => {
     web.email = null;
-    mail.mockClear();
+    mail.mockReset();
+    mail.mockResolvedValue(undefined);
+    members.list = [
+      { email: "reader@test.local", status: "paid" },
+      { email: "free@test.local", status: "free" },
+    ];
     vi.unstubAllEnvs();
     // 前のテストの予約が、次の「予約の実行」に混ざらないようにする（使い捨ての DB）
     await m.db.pool.query(`UPDATE drinews_articles SET scheduled_at = NULL`);
@@ -261,7 +264,7 @@ d("ドリ日記の守り（API と DB）", () => {
       expect((await add(open, { comment: "読みました" })).status).toBe(401);
       web.email = OTHER;
       expect((await add(draft, { comment: "読みました" })).status).toBe(403);
-      expect((await add(open, { comment: 1 })).status).toBe(400);
+      for (const bad of [{ comment: 1 }, { comment: "  " }, null]) expect((await add(open, bad)).status).toBe(400);
       expect(await written(open)).toEqual([]);
       expect(await written(draft)).toEqual([]);
       expect((await add(open, { comment: "読みました" })).status).toBe(201);
@@ -286,6 +289,16 @@ d("ドリ日記の守り（API と DB）", () => {
       );
       expect(mirrored.rows.map((x) => x.author_name)).toEqual([OTHER.split("@")[0], "ねこ"]);
     });
+  });
+
+  it("投稿の名前も、サーバが決める（送られてきた名前は使わない）", async () => {
+    const { POST } = await import("@/app/api/publish/route");
+    web.email = OTHER;
+    const r = await POST(json("POST", { text: `名前の確認 ${Date.now()}`, name: "ドリキン", authorName: "ドリキン" }));
+    expect(r.status).toBe(201);
+    const id = (await r.json()).post.id;
+    const p = await m.db.pool.query(`SELECT author_name, author_email FROM posts WHERE id = $1`, [id]);
+    expect(p.rows[0]).toEqual({ author_name: OTHER.split("@")[0], author_email: OTHER });
   });
 
   it("コメントを消せるのは、書いた人と本人だけ", async () => {
@@ -358,6 +371,21 @@ d("ドリ日記の守り（API と DB）", () => {
       expect((await cron(`Bearer ${SECRET}`)).status).toBe(200);
       expect((await row(id)).status).toBe("published");
       expect(mail).toHaveBeenCalledTimes(1);
+    });
+
+    it("1 人に送れなくても残りの人に届き、タイムラインに告知が 1 件出る", async () => {
+      const id = await article("draft", PAST);
+      members.list = [
+        { email: "broken@test.local", status: "paid" },
+        { email: "reader@test.local", status: "paid" },
+      ];
+      mail.mockRejectedValueOnce(new Error("送れない"));
+      const r = await m.lib.processScheduledDrinews();
+      expect(r).toEqual({ published: [id], emailsSent: 1 });
+      expect(mail.mock.calls.map(([x]) => x.to)).toEqual(["broken@test.local", "reader@test.local"]);
+      const feed = await m.db.pool.query(`SELECT text FROM posts WHERE drinews_article_id = $1`, [id]);
+      expect(feed.rows).toHaveLength(1);
+      expect(feed.rows[0].text).toContain("元の題");
     });
 
     it("時刻が来ていない予約は公開しない", async () => {

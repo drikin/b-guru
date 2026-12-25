@@ -47,7 +47,7 @@ const LIST = [
   ["ドリ日記: 下書きに戻すと予約も消える", DL, "published_at = NULL, scheduled_at = NULL", "published_at = NULL"],
   ["ドリ日記: 予約の実行が重なっても 1 回だけ", DL, "WHERE id = $1 AND status = 'draft'\n       RETURNING *`,\n      [row.id]", "WHERE id = $1\n       RETURNING *`,\n      [row.id]"],
   // ここから下のドリ日記とチャットの 12 件は 12/25 に足した（それまでの 30 件とは分けて数える）
-  ["追加・ドリ日記: コメントの名前を偽れない", `${D}/[id]/comments/route.ts`, "await resolveAuthorName(email)", "(body as { name?: string }).name || null"],
+  ["追加・ドリ日記: コメントの名前を偽れない", `${D}/[id]/comments/route.ts`, "await resolveAuthorName(email)", "(body as { name?: string } | null)?.name || null"],
   ["追加・ドリ日記: メールは有料会員だけ", DL, "members.filter(isPaidMember)", "members"],
   ["追加・ドリ日記: 下書きは配信できない", `${D}/[id]/send/route.ts`, 'if (article.status !== "published")', off],
   ["追加・ドリ日記: ログインなしで一覧が読めない", `${D}/route.ts`, login, off, "1/2"],

@@ -17,14 +17,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: "不正なID" }, { status: 400 });
   }
 
-  let body: { comment?: unknown };
+  let body: { comment?: unknown } | null;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "リクエストが不正です" }, { status: 400 });
   }
 
-  const comment = (typeof body.comment === "string" ? body.comment : "").trim().slice(0, 2000);
+  const comment = (typeof body?.comment === "string" ? body.comment : "").trim().slice(0, 2000);
   if (!comment) return NextResponse.json({ error: "コメントを入力してください" }, { status: 400 });
 
   try {
