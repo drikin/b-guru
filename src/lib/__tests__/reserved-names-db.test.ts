@@ -17,7 +17,7 @@ const ME = `reserved-${Date.now()}@test.local`;
 
 describe("isReservedMemberName", () => {
   it("書き方を変えても、含んでいても分かる", () => {
-    for (const n of ["ドリキン", "ﾄﾞﾘｷﾝ", "ドリ\u200bキン", "D r i k i n", "ドリキン（本物）", "松尾", "西川 善司", "B-guru 運営"]) expect(isReservedMemberName(n)).toBe(true);
+    for (const n of ["ドリキン", "ﾄﾞﾘｷﾝ", "ドリ\u200bキン", "ドリ\u3164キン", "ドリ\ufe0fキン", "ドリきん", "D r i k i n", "ドリキン（本物）", "松尾", "西川 善司", "B-guru 運営"]) expect(isReservedMemberName(n)).toBe(true);
   });
   it("ふつうの名前は使える", () => {
     for (const n of ["ねこ", "のぶ", "mazzo", "西川", "ドリ", ""]) expect(isReservedMemberName(n)).toBe(false);
@@ -68,5 +68,8 @@ d("会員の表示名（API と DB）", () => {
     expect(await stored(old)).toEqual({ display_name: "松尾たろう", bio: "新しい自己紹介" });
     expect((await save(old, { display_name: "松尾じろう", bio: "" })).status).toBe(400);
     expect((await save(old, { display_name: "たろう", bio: "" })).status).toBe(200);
+    // 表示では @ から後ろを落とすが、比べるときは落とさない（後ろに隠して保存できてしまう）
+    expect((await save(old, { display_name: "たろう@ドリキン", bio: "" })).status).toBe(400);
+    expect((await stored(old)).display_name).toBe("たろう");
   });
 });

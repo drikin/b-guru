@@ -174,7 +174,9 @@ export async function updateProfile(email: string, patch: ProfilePatch): Promise
   // 前からその名前の会員が自己紹介だけ直すときは断らない（画面は毎回、名前も一緒に送る）。
   if (isReservedMemberName(displayName) && !isAdmin(email)) {
     const cur = await pool.query(`SELECT display_name FROM user_profiles WHERE email = $1`, [email]);
-    if (cleanDisplayName(cur.rows[0]?.display_name) !== cleanDisplayName(displayName)) throw new Error(RESERVED_NAME_ERROR);
+    const now: string | undefined = cur.rows[0]?.display_name?.trim();
+    // 編集画面は @ から後ろを落とした名前を送ってくるので、それも「変えていない」とする
+    if (!now || (displayName !== now && displayName !== cleanDisplayName(now))) throw new Error(RESERVED_NAME_ERROR);
   }
   const bio = (patch.bio ?? "").toString().trim();
   if (bio.length > MAX_BIO) throw new Error(`自己紹介は${MAX_BIO}文字以内で指定してください`);
