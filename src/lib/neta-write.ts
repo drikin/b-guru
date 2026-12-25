@@ -5,6 +5,7 @@
 import { pool } from "./db";
 import { hitLimit } from "./login";
 import { isAdmin } from "./admin";
+import { isReservedMemberName, RESERVED_NAME_ERROR } from "./reserved-names";
 import { netaVoter, type NetaMember, type NetaViewer } from "./neta-auth";
 
 export const NETA_TITLE_MAX = 200;
@@ -68,18 +69,11 @@ export function netaDisplayName(raw: unknown): string {
   return oneLine(raw, NETA_NAME_MAX);
 }
 
-/** 出演者・運営と紛らわしい名前（なりすましよけ）。空白・記号・大文字小文字を無視して、含んでいたら使えない。 */
-const RESERVED_NAMES = ["ドリキン", "drikin", "どりきん", "松尾", "matsuo", "西川善司", "善司", "zenji", "backspace", "バックスペース", "運営", "管理者", "公式", "bguru", "ビーグル"];
-export function netaReservedName(name: string): boolean {
-  const k = name.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
-  return RESERVED_NAMES.some((r) => k.includes(r.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "")));
-}
-
 export async function setDisplayName(member: NetaMember, raw: unknown): Promise<string> {
   const name = netaDisplayName(raw);
   if (!name) throw new NetaError(400, "名前を入れてください", "name");
-  if (netaReservedName(name) && !isAdmin(member.email)) {
-    throw new NetaError(400, "番組の出演者や運営と紛らわしい名前は使えません", "name");
+  if (isReservedMemberName(name) && !isAdmin(member.email)) {
+    throw new NetaError(400, RESERVED_NAME_ERROR, "name");
   }
   await pool.query(`UPDATE neta_members SET display_name = $2 WHERE id = $1`, [member.id, name]);
   return name;
@@ -202,7 +196,7 @@ export async function createTopicFromExtension(
   const f = parseTopic(input);
   const name = netaDisplayName(input.submitter);
   if (!name) throw new NetaError(400, "名前を入れてください", "name");
-  if (netaReservedName(name)) throw new NetaError(400, "番組の出演者や運営と紛らわしい名前は使えません", "name");
+  if (isReservedMemberName(name)) throw new NetaError(400, RESERVED_NAME_ERROR, "name");
   if (!ip) throw new NetaError(400, "送り元が分かりません");
   if (!(await hitLimit(`neta-compat-ip:${ip}`, NETA_COMPAT_LIMIT))) throw new NetaError(429, TOO_MANY);
   return insertTopic(f, name, null);

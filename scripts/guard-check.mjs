@@ -58,6 +58,7 @@ const LIST = [
   ["追加・ドリ日記: 画像でないものを上げられない", `${D}/upload/route.ts`, "if (!ALLOWED.has(f.type))", off],
   ["追加・ドリ日記: 大きすぎる画像を上げられない", `${D}/upload/route.ts`, "if (f.size > MAX_BYTES)", off],
   ["追加・ドリ日記: 公開済みの記事は予約できない", DL, "WHERE id = $1 AND status = 'draft'\n     RETURNING *`,\n    [id, scheduledAtISO]", "WHERE id = $1\n     RETURNING *`,\n    [id, scheduledAtISO]"],
+  ["追加・会員: 出演者の名前を名乗れない", "src/lib/profile.ts", "isReservedMemberName(displayName) && !isAdmin(email)", "false"],
   ["追加・チャット: 24 時間を過ぎた発言は直せない", "src/lib/chat.ts", "WHERE id = $2 AND author_email = $3\n       AND created_at >= now() - ($4::text)::interval", "WHERE id = $2 AND author_email = $3\n       AND $4::text IS NOT NULL"],
 
   ["投稿: 他人の投稿をピンできない", "src/lib/posts.ts", "if (authorEmail !== userEmail)", off, "1/3"],

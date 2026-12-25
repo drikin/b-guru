@@ -9,9 +9,11 @@
  * Pure validation logic (validateLinks / validateHeaderImage) lives here so it
  * can be unit-tested without a DB, following the feed.ts pattern.
  */
+import { isAdmin } from "./admin";
 import { pool } from "./db";
 import { cleanDisplayName } from "./display-name";
 import { gravatarUrl } from "./posts";
+import { isReservedMemberName, RESERVED_NAME_ERROR } from "./reserved-names";
 import { ensureUserId } from "./user";
 
 export interface ProfileLink {
@@ -168,6 +170,12 @@ export function isReservedDisplayName(name: string): boolean {
 export async function updateProfile(email: string, patch: ProfilePatch): Promise<Profile> {
   const displayName = (patch.displayName ?? "").toString().trim();
   if (isReservedDisplayName(displayName)) throw new Error("その名前は使えません（ビーグル・B-guru は B-guru の名前です）");
+  // なりすましよけ（オーナー 2026-12-25、ネタ帳と同じ決まり）。出演者本人（管理者）は使える。
+  // 前からその名前の会員が自己紹介だけ直すときは断らない（画面は毎回、名前も一緒に送る）。
+  if (isReservedMemberName(displayName) && !isAdmin(email)) {
+    const cur = await pool.query(`SELECT display_name FROM user_profiles WHERE email = $1`, [email]);
+    if (cleanDisplayName(cur.rows[0]?.display_name) !== cleanDisplayName(displayName)) throw new Error(RESERVED_NAME_ERROR);
+  }
   const bio = (patch.bio ?? "").toString().trim();
   if (bio.length > MAX_BIO) throw new Error(`自己紹介は${MAX_BIO}文字以内で指定してください`);
 

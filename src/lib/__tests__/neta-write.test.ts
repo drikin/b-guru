@@ -4,6 +4,7 @@
  *   例: docker run --rm -e POSTGRES_PASSWORD=x -p 127.0.0.1:55434:5432 postgres:16-alpine
  *       DM_TEST_DATABASE_URL=postgres://postgres:x@127.0.0.1:55434/postgres npx vitest run neta-write --exclude '.claude/**'
  */
+import { isReservedMemberName } from "../reserved-names";
 import { describe, it, expect, beforeAll, vi } from "vitest";
 
 const URL_ = process.env.DM_TEST_DATABASE_URL;
@@ -54,11 +55,11 @@ describe("📝 ネタ帳の書き込みの小物", async () => {
   });
 
   it("出演者・運営と紛らわしい名前は使えない", () => {
-    expect(w.netaReservedName("ドリキン")).toBe(true);
-    expect(w.netaReservedName("ﾄﾞﾘｷﾝ（本物）")).toBe(true);
-    expect(w.netaReservedName("D r i k i n")).toBe(true);
-    expect(w.netaReservedName("西川 善司")).toBe(true);
-    expect(w.netaReservedName("ねこ")).toBe(false);
+    expect(isReservedMemberName("ドリキン")).toBe(true);
+    expect(isReservedMemberName("ﾄﾞﾘｷﾝ（本物）")).toBe(true);
+    expect(isReservedMemberName("D r i k i n")).toBe(true);
+    expect(isReservedMemberName("西川 善司")).toBe(true);
+    expect(isReservedMemberName("ねこ")).toBe(false);
   });
 
   it("ログイン後の戻り先は /neta の中だけ", () => {
