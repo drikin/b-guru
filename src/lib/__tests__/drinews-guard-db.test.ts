@@ -1,0 +1,323 @@
+/**
+ * ドリ日記の守りを、API の入口から本物の DB まで通して確かめる（scripts/guard-check.mjs の「ドリ日記」）。
+ *  - 書く・直す・消す・公開・予約・配信・画像は本人だけ。ほかの会員は断られ、DB もメールも動かない
+ *  - 保存で本文・画像・予約時刻が消えない、公開済みの記事を下書きの保存で上書きしない
+ *  - 予約の実行は合言葉が要り、重なって走っても 1 回だけ配信する
+ *
+ * DM_TEST_DATABASE_URL があるときだけ動く（使い捨ての DB を指すこと。scripts/test-db.sh で全部まとめて流せる）。
+ * メール・Ghost・プッシュはすべて偽物なので、外へは何も出ない。
+ */
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { existsSync, readdirSync, rmSync } from "node:fs";
+import path from "node:path";
+
+const URL_ = process.env.DM_TEST_DATABASE_URL;
+if (URL_) process.env.DATABASE_URL = URL_;
+const d = URL_ ? describe : describe.skip;
+
+const web = vi.hoisted(() => ({ email: null as string | null }));
+const mail = vi.hoisted(() => vi.fn<(m: { to: string; subject: string }) => Promise<void>>(async () => {}));
+vi.mock("@/lib/session", () => ({ getSessionEmail: async () => web.email }));
+vi.mock("../mailgun", () => ({ sendEmail: mail }));
+vi.mock("../ghost", () => ({
+  findMemberByEmail: async () => null,
+  isPaidMember: () => true,
+  listMembers: async () => [{ email: "reader@test.local" }],
+}));
+vi.mock("../push", () => ({ sendWebPush: async () => {} }));
+vi.mock("../push-notify", () => ({ pushNewPost: async () => {}, pushPersonalNotification: async () => {}, syncRead: async () => 0 }));
+
+const OWNER = "drikin@gmail.com"; // lib/drinews.ts の DRINEWS_AUTHOR_EMAIL
+const OTHER = `drinews-other-${Date.now()}@test.local`;
+const THIRD = `drinews-third-${Date.now()}@test.local`;
+const FUTURE = "2099-01-02T09:00:00.000Z";
+const PAST = "2020-01-02T09:00:00.000Z";
+const UPLOADS = path.join(process.cwd(), "public", "uploads", "drinews");
+
+type Mods = {
+  db: typeof import("../db");
+  lib: typeof import("../drinews");
+  root: typeof import("@/app/api/drinews/route");
+  one: typeof import("@/app/api/drinews/[id]/route");
+  publish: typeof import("@/app/api/drinews/[id]/publish/route");
+  unpublish: typeof import("@/app/api/drinews/[id]/unpublish/route");
+  schedule: typeof import("@/app/api/drinews/[id]/schedule/route");
+  send: typeof import("@/app/api/drinews/[id]/send/route");
+  upload: typeof import("@/app/api/drinews/upload/route");
+  cron: typeof import("@/app/api/drinews/process-scheduled/route");
+  comment: typeof import("@/app/api/drinews/comments/[id]/route");
+};
+let m: Mods;
+
+const json = (method: string, body?: unknown, headers: Record<string, string> = {}, url = "http://test/api/drinews") =>
+  new NextRequest(url, {
+    method,
+    headers: { "Content-Type": "application/json", ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+const P = (id: number) => ({ params: Promise.resolve({ id: String(id) }) });
+const row = async (id: number) => (await m.db.pool.query(`SELECT * FROM drinews_articles WHERE id = $1`, [id])).rows[0];
+const count = async () => Number((await m.db.pool.query(`SELECT count(*) FROM drinews_articles`)).rows[0].count);
+const uploads = () => (existsSync(UPLOADS) ? readdirSync(UPLOADS) : []);
+
+/** 本人が書いた記事を DB に直接置く。 */
+async function article(status: "draft" | "published" = "draft", scheduledAt: string | null = null): Promise<number> {
+  const r = await m.db.pool.query(
+    `INSERT INTO drinews_articles (author_email, title, body_md, body_html, header_image, status, scheduled_at, published_at)
+     VALUES ($1, '元の題', '元の本文', '<p>元の本文</p>', '/api/drinews/image/a.jpg', $2, $3, CASE WHEN $2 = 'published' THEN now() END)
+     RETURNING id`,
+    [OWNER, status, scheduledAt]
+  );
+  return r.rows[0].id;
+}
+
+d("ドリ日記の守り（API と DB）", () => {
+  beforeAll(async () => {
+    m = {
+      db: await import("../db"),
+      lib: await import("../drinews"),
+      root: await import("@/app/api/drinews/route"),
+      one: await import("@/app/api/drinews/[id]/route"),
+      publish: await import("@/app/api/drinews/[id]/publish/route"),
+      unpublish: await import("@/app/api/drinews/[id]/unpublish/route"),
+      schedule: await import("@/app/api/drinews/[id]/schedule/route"),
+      send: await import("@/app/api/drinews/[id]/send/route"),
+      upload: await import("@/app/api/drinews/upload/route"),
+      cron: await import("@/app/api/drinews/process-scheduled/route"),
+      comment: await import("@/app/api/drinews/comments/[id]/route"),
+    };
+    await m.db.initSchema();
+  });
+  beforeEach(async () => {
+    web.email = null;
+    mail.mockClear();
+    vi.unstubAllEnvs();
+    // 前のテストの予約が、次の「予約の実行」に混ざらないようにする（使い捨ての DB）
+    await m.db.pool.query(`UPDATE drinews_articles SET scheduled_at = NULL`);
+  });
+
+  describe("本人だけができる（ほかの会員は 403、ログインなしは 401 で、何も変わらない）", () => {
+    /** 本人以外で呼ぶと断られ、記事もメールもそのまま。本人なら ok の番号で通る。 */
+    async function onlyOwner(call: () => Promise<Response>, unchanged: () => Promise<unknown>, ok: number) {
+      const before = await unchanged();
+      for (const [email, status] of [[OTHER, 403], [null, 401]] as const) {
+        web.email = email;
+        expect((await call()).status).toBe(status);
+        expect(await unchanged()).toEqual(before);
+        expect(mail).not.toHaveBeenCalled();
+      }
+      web.email = OWNER;
+      expect((await call()).status).toBe(ok);
+    }
+
+    it("新しく書く", async () => {
+      const n = await count();
+      await onlyOwner(() => m.root.POST(json("POST", { title: "題", bodyMd: "本文" })), count, 201);
+      expect(await count()).toBe(n + 1);
+    });
+
+    it("編集", async () => {
+      const id = await article();
+      await onlyOwner(() => m.one.PATCH(json("PATCH", { title: "新しい題", bodyMd: "新しい本文" }), P(id)), () => row(id), 200);
+      expect((await row(id)).title).toBe("新しい題");
+    });
+
+    it("削除", async () => {
+      const id = await article();
+      await onlyOwner(() => m.one.DELETE(json("DELETE"), P(id)), () => row(id), 200);
+      expect(await row(id)).toBeUndefined();
+    });
+
+    it("公開", async () => {
+      const id = await article();
+      await onlyOwner(() => m.publish.POST(json("POST"), P(id)), () => row(id), 200);
+      expect((await row(id)).status).toBe("published");
+    });
+
+    it("下書きに戻す", async () => {
+      const id = await article("published");
+      await onlyOwner(() => m.unpublish.POST(json("POST"), P(id)), () => row(id), 200);
+      expect((await row(id)).status).toBe("draft");
+    });
+
+    it("予約", async () => {
+      const id = await article();
+      await onlyOwner(() => m.schedule.POST(json("POST", { scheduledAt: FUTURE }), P(id)), () => row(id), 200);
+      expect((await row(id)).scheduled_at.toISOString()).toBe(FUTURE);
+    });
+
+    it("メールの配信", async () => {
+      const id = await article("published");
+      await onlyOwner(() => m.send.POST(json("POST"), P(id)), () => row(id), 200);
+      expect(mail.mock.calls.map(([x]) => x.to)).toEqual(["reader@test.local"]);
+    });
+
+    it("画像を上げる", async () => {
+      const before = uploads();
+      try {
+        const call = () => {
+          const f = new FormData();
+          f.set("image", new File([new Uint8Array([1, 2, 3])], "a.png", { type: "image/png" }));
+          return m.upload.POST(new NextRequest("http://test/api/drinews/upload", { method: "POST", body: f }));
+        };
+        await onlyOwner(call, async () => uploads(), 201);
+        expect(uploads().length).toBe(before.length + 1);
+      } finally {
+        for (const f of uploads()) if (!before.includes(f)) rmSync(path.join(UPLOADS, f));
+      }
+    });
+  });
+
+  describe("下書きは本人にだけ見える", () => {
+    const get = (id: number) => m.one.GET(json("GET"), P(id));
+    const ids = async () => {
+      const r = await m.root.GET(json("GET", undefined, {}, "http://test/api/drinews?all=1"));
+      return ((await r.json()).articles as { id: number }[]).map((a) => a.id);
+    };
+
+    it("1 件: 下書きは本人だけ、公開済みは会員も読める、ログインなしはどちらも読めない", async () => {
+      const draft = await article();
+      const open = await article("published");
+      web.email = OTHER;
+      const denied = await get(draft);
+      expect(denied.status).toBe(403);
+      expect(JSON.stringify(await denied.json())).not.toContain("元の");
+      expect((await get(open)).status).toBe(200);
+      web.email = OWNER;
+      expect((await get(draft)).status).toBe(200);
+      web.email = null;
+      for (const id of [draft, open]) {
+        const r = await get(id);
+        expect(r.status).toBe(401);
+        expect(JSON.stringify(await r.json())).not.toContain("元の");
+      }
+    });
+
+    it("一覧: all=1 を付けても、ほかの会員には公開済みだけ", async () => {
+      const draft = await article();
+      const open = await article("published");
+      web.email = OTHER;
+      const seen = await ids();
+      expect(seen).toContain(open);
+      expect(seen).not.toContain(draft);
+      web.email = OWNER;
+      expect(await ids()).toEqual(expect.arrayContaining([draft, open]));
+    });
+  });
+
+  it("コメントを消せるのは、書いた人と本人だけ", async () => {
+    const id = await article("published");
+    const add = () => m.lib.addComment(id, { authorEmail: OTHER, authorName: "会員", comment: "読みました" });
+    const left = async () => (await m.lib.listComments(id)).map((c) => c.id);
+    const del = async (email: string | null, commentId: number) => {
+      web.email = email;
+      return (await m.comment.DELETE(json("DELETE"), P(commentId))).status;
+    };
+    const a = await add();
+    const b = await add();
+    expect(await del(THIRD, a.id)).toBe(403);
+    expect(await del(null, a.id)).toBe(401);
+    expect(await left()).toEqual([a.id, b.id]);
+    expect(await del(OTHER, a.id)).toBe(200);
+    expect(await del(OWNER, b.id)).toBe(200);
+    expect(await left()).toEqual([]);
+  });
+
+  describe("保存でなくならない", () => {
+    it("本文は、保存したものに変わる（HTML も一緒に）", async () => {
+      const id = await article();
+      web.email = OWNER;
+      await m.one.PATCH(json("PATCH", { title: "題", bodyMd: "書き直した本文", headerImage: null }), P(id));
+      const r = await row(id);
+      expect(r.body_md).toBe("書き直した本文");
+      expect(r.body_html).toContain("書き直した本文");
+    });
+
+    it("画像を渡さない保存では画像が残り、null なら消え、渡せば変わる", async () => {
+      const id = await article();
+      const save = (headerImage?: string | null) => m.lib.updateDrinews(id, { title: "題", bodyMd: "本文", bodyHtml: "", headerImage });
+      expect((await save()).headerImage).toBe("/api/drinews/image/a.jpg");
+      expect((await save("/api/drinews/image/b.jpg")).headerImage).toBe("/api/drinews/image/b.jpg");
+      expect((await save(null)).headerImage).toBeNull();
+    });
+
+    it("予約した下書きを直しても、予約時刻は残る", async () => {
+      const id = await article("draft", FUTURE);
+      web.email = OWNER;
+      expect((await m.one.PATCH(json("PATCH", { title: "題", bodyMd: "本文" }), P(id))).status).toBe(200);
+      expect((await row(id)).scheduled_at.toISOString()).toBe(FUTURE);
+    });
+
+    it("公開済みの記事は、下書きの保存で上書きされない", async () => {
+      const id = await article("published");
+      web.email = OWNER;
+      expect((await m.one.PATCH(json("PATCH", { title: "別の題", bodyMd: "別の本文" }), P(id))).status).toBe(404);
+      expect(await row(id)).toMatchObject({ title: "元の題", body_md: "元の本文", status: "published" });
+    });
+  });
+
+  describe("予約の実行", () => {
+    const SECRET = "test-schedule-secret";
+    const cron = (auth?: string) => m.cron.POST(json("POST", undefined, auth ? { Authorization: auth } : {}));
+
+    it("合言葉が無い・違う・サーバに設定が無いときは、何も公開しない", async () => {
+      const id = await article("draft", PAST);
+      vi.stubEnv("DRINEWS_SCHEDULE_SECRET", SECRET);
+      expect((await cron()).status).toBe(401);
+      expect((await cron("Bearer wrong")).status).toBe(401);
+      vi.stubEnv("DRINEWS_SCHEDULE_SECRET", "");
+      expect((await cron("Bearer ")).status).toBe(401);
+      expect((await row(id)).status).toBe("draft");
+      expect(mail).not.toHaveBeenCalled();
+
+      vi.stubEnv("DRINEWS_SCHEDULE_SECRET", SECRET);
+      expect((await cron(`Bearer ${SECRET}`)).status).toBe(200);
+      expect((await row(id)).status).toBe("published");
+      expect(mail).toHaveBeenCalledTimes(1);
+    });
+
+    it("時刻が来ていない予約は公開しない", async () => {
+      const id = await article("draft", FUTURE);
+      expect((await m.lib.processScheduledDrinews()).published).toEqual([]);
+      expect((await row(id)).status).toBe("draft");
+    });
+
+    it("下書きに戻した記事は、次の実行で公開も配信もされない", async () => {
+      const id = await article("published", PAST);
+      await m.lib.unpublishDrinews(id);
+      expect((await m.lib.processScheduledDrinews()).published).toEqual([]);
+      expect((await row(id)).status).toBe("draft");
+      expect(mail).not.toHaveBeenCalled();
+    });
+
+    it("2 つが同時に走っても、公開と配信は 1 回だけ", async () => {
+      const id = await article("draft", PAST);
+      // 記事の行を押さえ、2 つとも「公開待ち」と読んだ後で書き込み待ちにそろえてから放す
+      const lock = await m.db.pool.connect();
+      try {
+        await lock.query("BEGIN");
+        await lock.query(`SELECT 1 FROM drinews_articles WHERE id = $1 FOR UPDATE`, [id]);
+        const runs = Promise.all([m.lib.processScheduledDrinews(), m.lib.processScheduledDrinews()]);
+        await vi.waitFor(
+          async () => {
+            const w = await m.db.pool.query(
+              `SELECT count(*)::int AS n FROM pg_stat_activity
+               WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%UPDATE drinews_articles%'`
+            );
+            expect(w.rows[0].n).toBe(2);
+          },
+          { timeout: 10_000, interval: 50 }
+        );
+        await lock.query("COMMIT");
+        const done = await runs;
+        expect(done.flatMap((r) => r.published)).toEqual([id]);
+        expect(done.reduce((n, r) => n + r.emailsSent, 0)).toBe(1);
+        expect(mail).toHaveBeenCalledTimes(1);
+      } finally {
+        await lock.query("ROLLBACK").catch(() => {});
+        lock.release();
+      }
+    });
+  });
+});
