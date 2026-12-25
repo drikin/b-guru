@@ -1077,10 +1077,6 @@ function loadReadStore(): ReadStore {
 }
 
 let readStore: ReadStore = loadReadStore();
-// Server-render/pre-render snapshot: useSyncExternalStore requires a stable
-// getServerSnapshot when the component is server-rendered. The client then
-// immediately hydrates with the real localStorage-backed store.
-const readServerSnapshot: ReadStore = { enabled: true, read: new Set<number>() };
 const readListeners = new Set<() => void>();
 
 // =====================================================================
@@ -1188,9 +1184,12 @@ async function syncReadFromServer(serverIds: number[]): Promise<void> {
   }
   // 和集合をローカルに反映（サーバー分を追加。既読は減らさない）。
   if (merged.size !== readStore.read.size) {
+    const before = readStore.read;
     readStore = { ...readStore, read: merged };
     persistReadStore();
     readListeners.forEach((l) => l());
+    // もう出ているカードにも知らせる（前は、リアクションが届くたびの全カードの描き直しに頼っていた）
+    for (const id of merged) if (!before.has(id)) notifyReadId(id);
   }
 }
 
@@ -1212,9 +1211,6 @@ function subscribeRead(l: () => void) {
   return () => {
     readListeners.delete(l);
   };
-}
-function getReadSnapshot() {
-  return readStore;
 }
 function isReadId(id: number) {
   return readStore.read.has(id);
@@ -1542,6 +1538,13 @@ function PollCard({
 }) {
   const closed = poll.closed;
   const [votersOpen, setVotersOpen] = useState(false);
+  // 「あと○分」を進める（前は、一覧の全カードが描き直されるついでに進んでいた）
+  const [, setMinute] = useState(0);
+  useEffect(() => {
+    if (compact || closed) return;
+    const t = window.setInterval(() => setMinute((n) => n + 1), 60_000);
+    return () => window.clearInterval(t);
+  }, [compact, closed]);
   return (
     <Box
       mt={10}
@@ -2503,9 +2506,10 @@ function PostCard({
  *  (useStableHandler) and the feed keeps unchanged posts as the same objects. */
 type PostCardProps = React.ComponentProps<typeof PostCard>;
 const FeedPostCard = memo(
-  function FeedPostCard(allProps: PostCardProps & { reactionBarSource?: unknown }) {
-    const { reactionBarSource, ...props } = allProps;
+  function FeedPostCard(allProps: PostCardProps & { reactionBarSource?: unknown; catalogVersion?: number }) {
+    const { reactionBarSource, catalogVersion, ...props } = allProps;
     void reactionBarSource; // only used by the comparator below
+    void catalogVersion; // 部活の名前は props の外（club-catalog）にあるので、届いたら描き直すための印
     return <PostCard {...props} />;
   },
   (prev, next) => {
@@ -3867,7 +3871,10 @@ const TimelineFeed = memo(function TimelineFeed({
   onQuoteToChat,
   onSendToNeta,
   skipFirstDate,
+  catalogVersion,
 }: {
+  /** 部活の一覧が届くたびに増える数。カードの部活名を新しくするため */
+  catalogVersion?: number;
   groups: FeedGroup[];
   auth: { email: string; isAdmin?: boolean };
   avatarSrc?: string | null;
@@ -3999,6 +4006,7 @@ const TimelineFeed = memo(function TimelineFeed({
               showReplyButton={false}
               reactionBar={renderReactionBar?.(post.id)}
               reactionBarSource={renderReactionBar}
+              catalogVersion={catalogVersion}
               onOpenThread={onOpenThread}
               onOpenThreadReply={onOpenThreadReply}
               onReply={onReply}
@@ -5118,7 +5126,9 @@ export default function Home() {
     } catch {}
   };
   // ---- Auto unread highlight on/off (persisted, default ON) ----
-  const autoUnreadOn = useSyncExternalStore(subscribeRead, getReadSnapshot, () => readServerSnapshot).enabled;
+  // ★ readStore 全体ではなく ON/OFF だけを読む。既読が付くたびに全体の値が替わるので、続きの投稿を小分けに
+  //   描いている途中で既読が付くと、React がずれとみなして一息に描き直してしまう（2026-12-25）。
+  const autoUnreadOn = useUnreadEnabled();
 
   const [activeNav, setActiveNav] = useState("feed");
   const [navOpened, setNavOpened] = useState(false);
@@ -5233,6 +5243,11 @@ export default function Home() {
   // The last feed load failed (network, 5xx): say so instead of "no posts yet" (2026-12-07 review).
   const [feedError, setFeedError] = useState(false);
   const [feedLoadingMore, setFeedLoadingMore] = useState(false);
+  // 続きが届いて、まだ画面に出ていない間だけ true（小分けに描くので少し間がある）。出たら読み込み中と一緒に外れる。
+  const feedDrawingRef = useRef(false);
+  useEffect(() => {
+    if (!feedLoadingMore) feedDrawingRef.current = false;
+  }, [feedLoadingMore]);
   const [feedHasMore, setFeedHasMore] = useState(true);
   // Active pins, shown in the right sidebar summary panel (FIFO order).
   const [pinnedPosts, setPinnedPosts] = useState<FeedPost[]>([]);
@@ -6886,7 +6901,7 @@ export default function Home() {
     }[];
     categories: { name: string; keys: string[] }[];
   }>({ clubs: [], categories: [] });
-  const [, setCatalogTick] = useState(0); // ライブカタログ反映後の再レンダー用
+  const [catalogTick, setCatalogTick] = useState(0); // ライブカタログ反映後の再レンダー用
   const [clubManagerOpen, setClubManagerOpen] = useState(false); // admin「部活管理」モーダル
   const [onlineOthersOpen, setOnlineOthersOpen] = useState(false); // 右のオンライン: 離席中などを開くか
   const [settingsOpen, setSettingsOpen] = useState(false); // ⚙ 設定（左サイドバーから移した設定をまとめる）
@@ -7146,6 +7161,7 @@ export default function Home() {
         // 急がない更新にして、50 件を小分けに描く（一息に描くと、その間スクロールが止まる。2026-12-25）。
         // 「読み込み中」も同じまとまりで外す。先に外すと、まだ出ていないうちに次のページを読みに行く。
         appended = true;
+        feedDrawingRef.current = true;
         startTransition(() => {
           setFeedPosts((prev) => [
             ...prev,
@@ -9566,6 +9582,8 @@ export default function Home() {
     // bm タブ中の解除で drop したカードを保持（Undo 復元用）。
     const droppedRoots: any[] = [];
     const droppedReplies: any[] = [];
+    // React は更新の関数を 2 回呼ぶことがある（続きを小分けに描いている間など）ので、戻すときに重なりを除く
+    const once = (list: any[]) => [...new Map(list.map((p) => [p.id, p])).values()];
     if (bmViewRef.current && wasBm) {
       // 解除 → ブックマークタブからは消す。Undo 復元用に droppedRoots/Replies に保持。
       const drop = (list: any[]) => {
@@ -9612,14 +9630,14 @@ export default function Home() {
       //    次回 loadFeed で本来の順序に戻る）。
       if (bmViewRef.current && wasBm) {
         setFeedPosts((prev) => {
-          const restored = droppedRoots.map((p) => ({ ...p, bookmarkedByMe: false }));
+          const restored = once(droppedRoots).map((p) => ({ ...p, bookmarkedByMe: false }));
           const others = prev.map(revert);
           return restored.length > 0 ? [...restored, ...others] : others;
         });
         if (droppedReplies.length > 0) {
           setThreadReplies((prev) => [
             ...prev,
-            ...droppedReplies.map((r) => ({ ...r, bookmarkedByMe: false })),
+            ...once(droppedReplies).map((r) => ({ ...r, bookmarkedByMe: false })),
           ]);
         }
       } else {
@@ -9971,10 +9989,11 @@ export default function Home() {
 
     // 2) Brief wait for a feed reload right after switching nav.
     //    一覧を読み込み中（検索の応答待ちなど）なら終わるまで待つ（最大 8 秒）。待たずに遡ると、
-    //    遅れて届いた応答が一覧を丸ごと置き換えて、飛んだ投稿が消える。
+    //    遅れて届いた応答が一覧を丸ごと置き換えて、飛んだ投稿が消える。続きを描いている途中も待つ:
+    //    遡って足すたびに描きかけの続きが後回しになり、目的の投稿を通り過ぎて何十ページも読む（2026-12-25）。
     const reloadDeadline = Date.now() + 800;
     const loadingDeadline = Date.now() + 8000;
-    while (Date.now() < reloadDeadline || (feedLoadingRef.current && Date.now() < loadingDeadline)) {
+    while (Date.now() < reloadDeadline || ((feedLoadingRef.current || feedDrawingRef.current) && Date.now() < loadingDeadline)) {
       await new Promise((r) => window.setTimeout(r, 90));
       el = findEl();
       if (el) {
@@ -9994,6 +10013,12 @@ export default function Home() {
     let cursor = fromTop ? null : feedCursorRef.current;
     while (guard < 80 && (cursor || fromTop)) {
       fromTop = false;
+      // 届いていた続きが、いま画面に出たかもしれない（続きは小分けに描くので、カーソルのほうが先に進む）。
+      el = findEl();
+      if (el) {
+        revealAndScroll(el);
+        return;
+      }
       // 今の部活の絞り込みで遡る（1b で投稿が見える部活に揃えてある）。検索語は
       // 付けない: 検索に一致しない投稿でも見つけて飛べるよう、従来どおり遡る。
       const c = clubFilterRef.current;
@@ -14124,6 +14149,7 @@ export default function Home() {
                 <>
                 <TimelineFeed
                   renderReactionBar={renderReactionBar}
+                  catalogVersion={catalogTick}
                   groups={feedGroups}
                   skipFirstDate={
                     activeNav === "feed" && !threadPost && !searchActive && !!topDateKey

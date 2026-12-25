@@ -215,6 +215,9 @@ export function ReactionBar({
   compact?: boolean;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  // 一度も開いていない間は枠も作らない。閉じた枠でも、1 つごとに画面全体から置き場所を探す（Mantine の Portal）ので、
+  // 50 件届くと 100 個を超える列の分がまとめて止まる（2026-12-25）。閉じた後は残す（閉じる動きのため）。
+  const [pickerUsed, setPickerUsed] = useState(false);
   const [registerOpen, setRegisterOpen] = useState(false);
   const [name, setName] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -337,7 +340,10 @@ export function ReactionBar({
       >
         <Popover.Target>
           <UnstyledButton
-            onClick={() => setPickerOpen((o) => !o)}
+            onClick={() => {
+              setPickerUsed(true);
+              setPickerOpen((o) => !o);
+            }}
             aria-label="リアクションを追加"
             data-cx="reaction-add"
             style={{
@@ -355,6 +361,7 @@ export function ReactionBar({
             <AddReactionIcon size={compact ? 18 : 20} />
           </UnstyledButton>
         </Popover.Target>
+        {pickerUsed && (
         <Popover.Dropdown p="xs">
           <WhenOpen>{() => (<>
           <Text size="xs" fw={700} c="dimmed" mb={6}>
@@ -546,6 +553,7 @@ export function ReactionBar({
           )}
           </>)}</WhenOpen>
         </Popover.Dropdown>
+        )}
       </Popover>
     </Group>
   );
@@ -622,7 +630,10 @@ export function usePostReactionStore(ids: number[]): ReactionStore {
 export function PostReactionBar({ store, postId, ...bar }: { store: ReactionStore; postId: number } & Omit<ComponentProps<typeof ReactionBar>, "reactions">) {
   const [seen, setSeen] = useState(() => ({ postId, list: store.get(postId) }));
   useEffect(() => {
-    const read = () => setSeen((s) => (s.postId === postId && s.list === store.get(postId) ? s : { postId, list: store.get(postId) }));
+    const read = () => {
+      const list = store.get(postId);
+      setSeen((s) => (s.postId === postId && s.list === list ? s : { postId, list }));
+    };
     read(); // 描いてから聞き始めるまでの間に変わった分
     return store.subscribe(postId, read);
   }, [store, postId]);

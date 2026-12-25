@@ -5,7 +5,7 @@
  *
  * Only for event handlers (called after commit). Never for render props:
  * something that decides what is RENDERED must change identity when its data
- * changes (e.g. renderReactionBar), or the memoised child would show stale data. */
+ * changes (e.g. the custom emoji inside renderReactionBar), or the memoised child would show stale data. */
 import { useCallback, useInsertionEffect, useRef } from "react";
 
 export function useStableHandler<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {

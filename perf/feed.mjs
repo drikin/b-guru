@@ -129,6 +129,103 @@ export async function feed(open, app) {
     say("続きに失敗しても、少し待って読み直す", (await ids(page)).length > 50 && seen.length === 2, `${(await ids(page)).length} 件・${seen.length} 回`);
     await ctx.close();
   }
+  {
+    // 返信のリアクション（まとまりの中の、最初の投稿より後の行）
+    const { ctx, page } = await start();
+    await more(page, 100);
+    // 一覧は下で伸び続けるので、行に印を付けて固定する
+    await page.evaluate(() => {
+      const g = [...document.querySelectorAll("[data-post-id]")].filter((e) => e.querySelectorAll('[data-cx="reaction-bar"]').length > 1)[60];
+      [...g.querySelectorAll('[data-cx="reaction-bar"]')].at(-1).dataset.perfRow = "1";
+    });
+    const row = page.locator("[data-perf-row]");
+    const count = () => page.evaluate(() => [...document.querySelectorAll('[data-reaction="🎉"][data-mine="1"]')].length);
+    await row.scrollIntoViewIfNeeded();
+    await row.locator('[data-cx="reaction-add"]').click();
+    const pick = page.locator('[aria-label="🎉 でリアクション"]').first();
+    await pick.waitFor();
+    await page.waitForTimeout(500);
+    const [a, b] = [await row.locator('[data-cx="reaction-add"]').boundingBox(), await pick.boundingBox()];
+    console.log(`      絵文字の小窓の位置（ボタンから）: ${Math.round(b.x - a.x)}, ${Math.round(b.y - a.y)}`);
+    await pick.click();
+    await page.waitForTimeout(800);
+    say("後から届いた投稿の返信に 🎉 を付けると、そこにだけ出る", (await count()) === 1 && (await row.locator('[data-reaction="🎉"]').count()) === 1);
+    await row.locator('[data-reaction="🎉"]').click();
+    await page.waitForTimeout(800);
+    say("返信の 🎉 をもう一度押すと消える", (await count()) === 0);
+    await ctx.close();
+  }
+  {
+    // 続きが届いた直後（まだ描いている間）に検索する。計算を遅くして、その間を広げる
+    const { ctx, page, cdp, found } = await start();
+    await page.locator('[aria-label^="右の列を開く"]').first().click().catch(() => {});
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 10 });
+    const got = page.waitForResponse((r) => isPage(new URL(r.url())));
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await got;
+    await page.locator('input[placeholder="タイムラインを検索"]').first().fill("カメラ");
+    await page.waitForTimeout(6000);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    await page.waitForTimeout(3000);
+    const now = await ids(page);
+    const wrong = now.filter((i) => !found.has(i)).length;
+    say("続きを描いている間に検索しても、結果に混ざらない", wrong === 0 && now.length > 0 && found.size > 0, `混ざった ${wrong} / ${now.length}`);
+    await ctx.close();
+  }
+  {
+    // 続きが届いた直後（まだ描いている間）に、その中の投稿への知らせを押す
+    let target = null;
+    const { ctx, page, cdp } = await start((p) =>
+      p.route((u) => u.pathname === "/api/notifications", async (r) => {
+        if (r.request().method() !== "GET") return r.continue();
+        target ??= (await (await p.request.get(`${app.url}/api/posts?limit=100`)).json()).posts[70].id;
+        const response = await r.fetch();
+        const json = await response.json();
+        json.notifications = (json.notifications ?? []).slice(0, 1).map((n) => ({ ...n, type: "reply", postId: target, replyId: null, text: "計測の知らせ" }));
+        await r.fulfill({ response, json });
+      })
+    );
+    await page.locator('[aria-label^="右の列を開く"]').first().click().catch(() => {});
+    await page.waitForTimeout(500);
+    const there = (await ids(page)).includes(target);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 10 });
+    const got = page.waitForResponse((r) => isPage(new URL(r.url())));
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await got;
+    let reads = 0;
+    page.on("request", (r) => isPage(new URL(r.url())) && reads++);
+    const pressed = await page.evaluate(() => {
+      const e = [...document.querySelectorAll("*")].filter((x) => !x.children.length && x.textContent.includes("計測の知らせ"))[0];
+      e?.click();
+      return !!e;
+    });
+    await page.waitForTimeout(9000);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    await page.waitForTimeout(1000);
+    const seen = await page.evaluate((id) => {
+      const b = document.querySelector(`[data-post-id="${id}"]`)?.getBoundingClientRect();
+      return !!b && b.top < innerHeight && b.bottom > 0;
+    }, target);
+    say("続きを描いている間に知らせを押しても、その投稿へ飛ぶ", pressed && !there && seen && reads <= 3, `押せた ${pressed}・初めは無い ${!there}・見えている ${seen}・読み足し ${reads} 回`);
+    await ctx.close();
+  }
+  {
+    // 部活の一覧が、投稿とリアクションより後に届いた → カードの部活名が新しくなる
+    const NAME = "計測の部活";
+    const { ctx, page } = await start((p) =>
+      p.route((u) => u.pathname === "/api/clubs/catalog", async (r) => {
+        const response = await r.fetch();
+        const json = JSON.parse((await response.text()).replaceAll(/"key":"camera","name":"[^"]*"/g, `"key":"camera","name":"${NAME}"`));
+        await new Promise((ok) => setTimeout(ok, 4000));
+        await r.fulfill({ response, json }).catch(() => {});
+      })
+    );
+    const named = () => page.evaluate((n) => [...document.querySelectorAll("[data-post-id]")].filter((e) => e.textContent.includes(n)).length, NAME);
+    const first = await named();
+    await page.waitForTimeout(5000);
+    say("部活の一覧が後から届いても、カードの部活名が新しくなる", first === 0 && (await named()) > 20, `${await named()} 件`);
+    await ctx.close();
+  }
   console.log(`合わない所 ${bad}`);
   return bad;
 }
