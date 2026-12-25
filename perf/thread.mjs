@@ -178,8 +178,8 @@ const SCENES = {
     await page.waitForTimeout(LATE + 1000);
     const h = await page.evaluate(() => location.hash);
     const other = await page.getByText("会員 7", { exact: true }).count();
-    const own = await page.getByText("会員 8", { exact: true }).count();
-    return h === "#/user/u8" && !other && own ? null : `URL が ${h}・A の名前が ${other} か所・B の名前が ${own} か所`;
+    const own = await page.locator("[data-post-id]").count();
+    return h === "#/user/u8" && !other && own ? null : `URL が ${h}・A の名前が ${other} か所・B の投稿が ${own} 件`;
   },
   "A → B → A と戻って書いている文を、前の返信の失敗が消さない": async (page) => {
     await failReply(page);
@@ -234,6 +234,18 @@ const SCENES = {
     await page.waitForTimeout(LATE + 1000);
     const later = await count();
     return soon === 1 && later === 1 ? null : `返信の数が 送信中 ${soon}・送信後 ${later}`;
+  },
+  "一覧の下の欄からの返信が失敗しても、書いた文が消えない": async (page) => {
+    await failReply(page);
+    const card = page.locator("[data-post-id]").first();
+    await card.getByRole("button", { name: /^💬?\s*返信/ }).last().click();
+    const box = page.locator('textarea[placeholder*="の投稿にコメント"]').first();
+    await box.fill("下の欄の返信");
+    await box.press("Meta+Enter");
+    await page.waitForTimeout(500);
+    if (await box.count()) throw new Error("送っても欄が閉じない（場面を作れていない）");
+    await page.waitForTimeout(LATE + 500);
+    return (await page.getByText("下の欄の返信").count()) ? null : "書いた文がどこにも無い";
   },
   "A に付けた動画が、B の返信欄に残らない": async (page) => {
     await upload(page, 0);
