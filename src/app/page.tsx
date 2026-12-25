@@ -5356,6 +5356,7 @@ export default function Home() {
   const [profileBefore, setProfileBefore] = useState<string | null>(null);
   const profileUserIdRef = useRef<string | null>(null);
   profileUserIdRef.current = profileUserId;
+  const [profileLoad] = useState(createLatestOnly); // 離れた後や次の人を開いた後の返事を捨てる
   // ---- Profile edit modal ----
   const [editingProfile, setEditingProfile] = useState(false);
   const [profileForm, setProfileForm] = useState({ displayName: "", bio: "", headerImage: "" });
@@ -8920,6 +8921,9 @@ export default function Home() {
       setProfileData(null);
       setProfilePosts([]);
       setProfileLoading(true);
+      const latest = profileLoad.start();
+      // 閉じる所は多いので、閉じたかどうかは今出ている人で見る
+      const current = () => latest() && profileUserIdRef.current === userId;
       // Seed the header instantly from an already-loaded card (if any).
       for (const root of feedPosts) {
         for (const p of [root, ...(root.replies ?? [])]) {
@@ -8947,6 +8951,7 @@ export default function Home() {
         ]);
         const hd = await hdr.json();
         const pd = await posts.json();
+        if (!current()) return;
         if (hd.profile) {
           setProfileData(hd.profile);
           // Canonicalize the public URL to the opaque userId (never email).
@@ -8962,10 +8967,10 @@ export default function Home() {
       } catch {
         // keep the seeded header on failure
       } finally {
-        setProfileLoading(false);
+        if (latest()) setProfileLoading(false);
       }
     },
-    [feedPosts, avatarSrc, leaveThread]
+    [feedPosts, avatarSrc, leaveThread, profileLoad]
   );
   openProfileRef.current = openProfile;
 
@@ -8998,7 +9003,9 @@ export default function Home() {
   const loadMoreProfile = useCallback(async () => {
     if (!profileUserIdRef.current || !profileBefore || profileLoading) return;
     setProfileLoading(true);
-    const seg = profileData?.userId || profileUserIdRef.current;
+    const shown = profileUserIdRef.current;
+    const latest = profileLoad.start();
+    const seg = profileData?.userId || shown;
     const enc = encodeURIComponent(seg);
     try {
       const res = await fetch(
@@ -9006,6 +9013,7 @@ export default function Home() {
         { cache: "no-store" }
       );
       const pd = await res.json();
+      if (!latest() || profileUserIdRef.current !== shown) return;
       const more = pd.posts ?? [];
       setProfilePosts((prev) => [...prev, ...more]);
       setProfileHasMore(!!pd.hasMore);
@@ -9014,9 +9022,9 @@ export default function Home() {
     } catch {
       // ignore — pagination is best-effort
     } finally {
-      setProfileLoading(false);
+      if (latest()) setProfileLoading(false);
     }
-  }, [profileBefore, profileLoading, profileData]);
+  }, [profileBefore, profileLoading, profileData, profileLoad]);
 
   // ---- Profile edit ----
   const openEditProfile = useCallback(() => {
