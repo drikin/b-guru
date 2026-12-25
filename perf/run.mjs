@@ -305,8 +305,11 @@ async function longChat(browser, app) {
   const reply = page.locator('textarea[placeholder*="に返信"]').first();
   const trips = async (k) => {
     for (let i = 0; i < k; i++) {
-      await page.evaluate((id) => (location.hash = `#/post/${id}`), 1 + (i % 5));
+      const id = 1 + (i % 5);
+      const loaded = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/posts/${id}`, { timeout: 10000 });
+      await page.evaluate((id) => (location.hash = `#/post/${id}`), id);
       await reply.waitFor({ timeout: 10000 }); // 開いた（返信の欄が出る）
+      await (await loaded).finished(); // 中身が届いてから戻る（ここで測るのは残るメモリ）
       await page.waitForTimeout(150);
       for (let b = 0; b < 3 && (await page.evaluate(() => location.hash.length > 1)); b++) {
         await page.evaluate(() => history.back());
@@ -399,20 +402,29 @@ readdirSync(BUILDS)
   .slice(3 - shas.length)
   .forEach((d) => rmSync(path.join(BUILDS, d), { recursive: true, force: true }));
 const cores = os.cpus().length;
-let peak = 0; // 測り始めたときの負荷のいちばん高かった値
+let peak = 0; // 測り始めたときに、ほかの処理が使っていたコア数のいちばん高かった値
 const db = await startDb();
 const apps = [];
 for (const [i, v] of shas.entries()) apps.push(await startApp(v, db, `v${i}`));
 const browser = await chromium.launch();
 cleanup.push(() => browser.close());
 const rows = apps.map(() => []);
-/** ほかの重い処理が終わるのを待つ（最長 20 分）。混んだままなら、その記録は残さない。 */
+/** いま使われているコア数（30 秒の平均）。uptime の負荷は、待っているだけの処理も数えて実際よりずっと大きく出るので使わない。 */
+async function usedCores() {
+  const sum = () => os.cpus().reduce(([b, t], { times: c }) => [b + c.user + c.nice + c.sys + c.irq, t + c.user + c.nice + c.sys + c.irq + c.idle], [0, 0]);
+  const [b0, t0] = sum();
+  await sleep(30_000);
+  const [b1, t1] = sum();
+  return ((b1 - b0) / (t1 - t0)) * cores;
+}
+/** ほかの重い処理が終わるのを待つ（最長 60 分）。使っているコアが半分を超えたままなら、その記録は残さない。 */
 let busy = false;
 async function quiet() {
-  for (let i = 0; os.loadavg()[0] > cores; i++) {
-    if (i === 0) log(`  マシンが混んでいるので待ちます（負荷 ${os.loadavg()[0].toFixed(0)}、${cores} コア）`);
+  for (let i = 0; ; i++) {
+    const used = await usedCores();
+    if (used <= cores / 2) return void (peak = Math.max(peak, used));
+    if (i === 0) log(`  マシンが混んでいるので待ちます（${cores} コアのうち ${used.toFixed(1)} を使用中）`);
     if (i >= 120) return void (busy = true);
-    await sleep(10_000);
   }
 }
 for (let r = 0; r < ROUNDS; r++) {
@@ -420,7 +432,6 @@ for (let r = 0; r < ROUNDS; r++) {
     const app = apps[i];
     if (!QUICK) await quiet();
     log(`${r + 1}/${ROUNDS} 周目: ${app.sha}`);
-    peak = Math.max(peak, os.loadavg()[0]);
     const t0 = performance.now();
     const a = await api(app, QUICK ? 5 : 20);
     const pc = await firstView(browser, app, "pc");
@@ -435,7 +446,7 @@ for (let r = 0; r < ROUNDS; r++) {
 await browser.close();
 const result = rows.map(summarize);
 const now = result.at(-1);
-const env = { mac: os.cpus()[0].model, cores, os: `${os.platform()} ${os.release()}`, node: process.version, chromium: browser.version(), load: Math.round(peak) };
+const env = { mac: os.cpus()[0].model, cores, os: `${os.platform()} ${os.release()}`, node: process.version, chromium: browser.version(), used: Math.round(peak * 10) / 10 };
 const sameEnv = (e) => ["mac", "os", "node", "chromium"].every((k) => e[k] === env[k]);
 
 let bad = 0;
