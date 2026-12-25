@@ -3820,7 +3820,8 @@ console.log("\nUI-B. 新しいデザイン（試験中）");
     try {
       const put = await api(A.p, "PUT", probe);
       await B.p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      await B.p.waitForTimeout(2500);
+      // 固定の 2.5 秒待ちは、遅いときにたまたま落ちた（2026-12-25）。届くまで最長 15 秒待つ
+      await B.p.waitForFunction(() => (localStorage.getItem("bguru-nav-layout") ?? "").includes("e2e-probe"), null, { timeout: 15000 }).catch(() => {});
       const bLocal = await B.p.evaluate(() => localStorage.getItem("bguru-nav-layout"));
       check("並び順: 片方で変えるともう片方のブラウザにも届く", put.status === 200 && !!bLocal && JSON.parse(bLocal).hidden.includes("e2e-probe"), JSON.stringify({ put: put.status, bLocal }));
     } finally {
