@@ -8838,8 +8838,18 @@ export default function Home() {
       setFeedPosts((prev) => removeReplyTemp(prev, parentId, tempId));
       if (mode === "thread") {
         setThreadReplies((prev) => prev.filter((rp) => rp.id !== tempId));
-        setReplyText(text);
-        setReplyError(err.message);
+        if (threadPostRef.current?.id === parentId) {
+          setReplyText(text);
+          setReplyError(err.message);
+        } else {
+          // もう別の投稿か一覧にいる。そこの返信欄には入れず（別の投稿に送ってしまう）、書いた文を知らせに残す
+          mantineNotifications.show({
+            color: "red",
+            autoClose: false,
+            title: `返信を送れませんでした（${err.message}）`,
+            message: text,
+          });
+        }
       }
     } finally {
       clearTimeout(timer);
