@@ -7915,6 +7915,7 @@ export default function Home() {
 
   const openDrinews = useCallback((id: number) => {
     setDnSelected(null);
+    setDnError(null);
     setDnComments([]);
     fetch(`/api/drinews/${id}`)
       .then((r) => r.json())
@@ -7927,6 +7928,7 @@ export default function Home() {
 
   const dnCloseView = useCallback(() => {
     setDnSelected(null);
+    setDnError(null);
     setDnEditing(null);
   }, []);
 
@@ -8094,7 +8096,7 @@ export default function Home() {
   const dnSendEmail = useCallback(
     async (id: number) => {
       if (!window.confirm("まだ届いていない会員全員にメール配信しますか？")) return;
-      setDnError(null);
+      setDnError("メールを配信しています…（人数が多いと数分かかります。この画面を閉じても続きます）");
       const post = async (opts: { unknown?: boolean; force?: boolean }) => {
         const r = await fetch(`/api/drinews/${id}/send`, {
           method: "POST",
@@ -14386,6 +14388,11 @@ export default function Home() {
                         </Button>
                       )}
                     </Group>
+                  )}
+                  {dnError && (
+                    <Text size="sm" mt="sm" role="status" style={{ whiteSpace: "pre-wrap" }}>
+                      {dnError}
+                    </Text>
                   )}
                   <Divider label={`コメント（${dnComments.length}）`} labelPosition="left" my="md" />
                   {dnComments.length === 0 && (
