@@ -178,8 +178,8 @@ const SCENES = {
     await page.waitForTimeout(LATE + 1000);
     const h = await page.evaluate(() => location.hash);
     const other = await page.getByText("会員 7", { exact: true }).count();
-    if (!(await page.getByText("会員 8", { exact: true }).count())) throw new Error("B の中身が出ていない（場面を作れていない）");
-    return h === "#/user/u8" && !other ? null : `URL が ${h}・A の名前が ${other} か所`;
+    const own = await page.getByText("会員 8", { exact: true }).count();
+    return h === "#/user/u8" && !other && own ? null : `URL が ${h}・A の名前が ${other} か所・B の名前が ${own} か所`;
   },
   "A → B → A と戻って書いている文を、前の返信の失敗が消さない": async (page) => {
     await failReply(page);
