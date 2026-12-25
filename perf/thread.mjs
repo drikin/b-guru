@@ -1,5 +1,5 @@
 /**
- * 投稿を開く・戻るの動き（node perf/run.mjs --thread）。通信が遅いときに、離れた投稿の返事が後から画面を変えないか。
+ * 投稿・返信・プロフィールの行き来の動き（node perf/run.mjs --thread）。通信が遅いときに、離れた投稿の返事が後から画面を変えないか。
  * 数えるのは「起きてはいけないこと」の回数。時間ではないので、機械の混み具合に左右されない。
  */
 const TRIES = 2;
@@ -21,6 +21,33 @@ const shown = (page) =>
   }, REPLY);
 const go = (page, id) => page.evaluate((i) => void (location.hash = `#/post/${i}`), id);
 const back = (page) => page.evaluate(() => history.back());
+
+/** 返信を書いて送る → 書いた文 */
+async function write(page, what) {
+  const text = `${what} ${Date.now()}`;
+  const box = page.locator(REPLY).first();
+  await box.waitFor();
+  await box.fill(text);
+  await box.press("Meta+Enter");
+  await page.waitForTimeout(300);
+  return text;
+}
+const failReply = (page) =>
+  page.route(
+    (u) => u.pathname === "/api/publish",
+    async (r) => {
+      await new Promise((ok) => setTimeout(ok, LATE));
+      await r.fulfill({ status: 500, json: { error: FAIL } }).catch(() => {});
+    }
+  );
+const slowProfile = (page, id) =>
+  page.route(
+    (u) => u.pathname === `/api/user/${id}` || u.pathname === `/api/user/${id}/posts`,
+    async (r) => {
+      await new Promise((ok) => setTimeout(ok, LATE));
+      await r.continue().catch(() => {});
+    }
+  );
 
 /** 投稿 3 を開き、中身が届く前に leave で離れる場面。 */
 const leaveBy = (leave) => async (page, slow) => {
@@ -76,6 +103,58 @@ const SCENES = {
   "「タイムラインに戻る」で閉じる → 開き直さない": leaveBy((page) => page.getByRole("button", { name: "タイムラインに戻る" }).click()),
   "左の「タイムライン」で離れる → 開き直さない": leaveBy((page) => page.locator('[data-cx="feedtab"][data-tab="timeline"]').first().click()),
   "プロフィールへ移る → 投稿に戻らない": leaveBy((page) => page.evaluate(() => void (location.hash = "#/user/u7"))),
+  "A への返信が失敗 → 後から開いた B の返信欄に入らない": async (page) => {
+    await failReply(page);
+    await go(page, 3);
+    await write(page, "A への返信");
+    await go(page, 4);
+    await page.waitForTimeout(300);
+    await page.locator(REPLY).first().fill("B の書きかけ");
+    await page.waitForTimeout(LATE + 1000);
+    if ((await shown(page)) !== 4) throw new Error("B が開いていない（場面を作れていない）");
+    const box = await page.locator(REPLY).first().inputValue();
+    // 書いた文は黙って捨てず、どこかに見せる
+    const told = await page.getByText("A への返信").count();
+    return box === "B の書きかけ" && told ? null : `B の返信欄が「${box}」・A の文${told ? "は見える" : "が消えた"}`;
+  },
+  "中身が届く前に送った返信が、画面から消えない": async (page) => {
+    // 返信する前の中身を、返信した後に届ける
+    let n = 0;
+    await page.route(
+      (u) => u.pathname === "/api/posts/4",
+      async (r) => {
+        if (n++) return r.continue();
+        const old = await r.fetch();
+        await new Promise((ok) => setTimeout(ok, LATE + 1000));
+        await r.fulfill({ response: old }).catch(() => {});
+      }
+    );
+    await go(page, 4);
+    const text = await write(page, "早い返信");
+    const count = () => page.locator("[data-reply-id]").filter({ hasText: text }).count();
+    if ((await count()) !== 1) throw new Error("返信が出ない（場面を作れていない）");
+    await page.waitForTimeout(LATE + 1500);
+    return (await count()) === 1 ? null : `返信の数が ${await count()}`;
+  },
+  "プロフィールを開いてすぐ戻る → URL が変わらない": async (page) => {
+    await slowProfile(page, "u7");
+    await page.evaluate(() => void (location.hash = "#/user/u7"));
+    await page.waitForTimeout(300);
+    await back(page);
+    await page.waitForTimeout(LATE + 1000);
+    const h = await page.evaluate(() => location.hash);
+    return h === "" ? null : `URL が ${h}`;
+  },
+  "プロフィール A の後すぐ B を開く → B のまま": async (page) => {
+    await slowProfile(page, "u7");
+    await page.evaluate(() => void (location.hash = "#/user/u7"));
+    await page.waitForTimeout(300);
+    await page.evaluate(() => void (location.hash = "#/user/u8"));
+    await page.waitForTimeout(LATE + 1000);
+    const h = await page.evaluate(() => location.hash);
+    const other = await page.getByText("会員 7", { exact: true }).count();
+    return h === "#/user/u8" && !other ? null : `URL が ${h}・A の名前が ${other} か所`;
+  },
 };
 
 /** 直しても変わってはいけない動き。だめなら Broken（計測の失敗と分け、悪化として数える）。 */
@@ -126,6 +205,22 @@ const KEEP = {
     await go(page, 3);
     await page.waitForTimeout(LATE + 1000);
     must((await page.getByText(FAIL).count()) > 0, "失敗が出ない");
+  },
+  "開いたままの返信の失敗は、返信欄に文と一緒に戻る": async (page) => {
+    await failReply(page);
+    await go(page, 3);
+    const text = await write(page, "失敗する返信");
+    await page.waitForTimeout(LATE + 700);
+    must((await page.locator(REPLY).first().inputValue()) === text, "書いた文が戻らない");
+    must((await page.getByText(FAIL).count()) > 0, "失敗が出ない");
+    must((await page.locator("[data-reply-id]").filter({ hasText: text }).count()) === 0, "送れていない返信が残る");
+  },
+  "プロフィールは、遅れて届いても開く": async (page) => {
+    await slowProfile(page, "u7");
+    await page.evaluate(() => void (location.hash = "#/user/u7"));
+    await page.waitForTimeout(LATE + 1500);
+    must((await page.getByText("会員 7", { exact: true }).count()) > 0, "名前が出ない");
+    must((await page.evaluate(() => location.hash)) === "#/user/u7", "URL が違う");
   },
   "返信が送れて、その場に出る": async (page) => {
     await go(page, 4);
