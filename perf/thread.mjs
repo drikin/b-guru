@@ -40,6 +40,31 @@ const failReply = (page) =>
       await r.fulfill({ status: 500, json: { error: FAIL } }).catch(() => {});
     }
   );
+/** 保存はすぐ済ませ、返事だけ遅らせる */
+const holdPublish = (page) =>
+  page.route(
+    (u) => u.pathname === "/api/publish",
+    async (r) => {
+      const response = await r.fetch();
+      await new Promise((ok) => setTimeout(ok, LATE + 500));
+      await r.fulfill({ response }).catch(() => {});
+    }
+  );
+const upload = (page, late) =>
+  page.route(
+    (u) => u.pathname === "/api/upload",
+    async (r) => {
+      await new Promise((ok) => setTimeout(ok, late));
+      await r.fulfill({ json: { videoUrl: "/api/media/1-perf.mp4" } }).catch(() => {});
+    }
+  );
+const replyForm = (page) => page.locator("form").filter({ has: page.locator(REPLY) }).first();
+async function attach(page) {
+  const input = replyForm(page).locator('input[type="file"][accept*="video"]').first();
+  await input.waitFor({ state: "attached" });
+  await input.setInputFiles({ name: "a.mp4", mimeType: "video/mp4", buffer: Buffer.from("x") });
+}
+const attached = (page) => replyForm(page).locator("video").count();
 const slowProfile = (page, id) =>
   page.route(
     (u) => u.pathname === `/api/user/${id}` || u.pathname === `/api/user/${id}/posts`,
@@ -153,7 +178,81 @@ const SCENES = {
     await page.waitForTimeout(LATE + 1000);
     const h = await page.evaluate(() => location.hash);
     const other = await page.getByText("会員 7", { exact: true }).count();
+    if (!(await page.getByText("会員 8", { exact: true }).count())) throw new Error("B の中身が出ていない（場面を作れていない）");
     return h === "#/user/u8" && !other ? null : `URL が ${h}・A の名前が ${other} か所`;
+  },
+  "A → B → A と戻って書いている文を、前の返信の失敗が消さない": async (page) => {
+    await failReply(page);
+    await go(page, 3);
+    await write(page, "先の返信");
+    await go(page, 4);
+    await page.waitForTimeout(200);
+    await go(page, 3);
+    await page.waitForTimeout(200);
+    await page.locator(REPLY).first().fill("次の書きかけ");
+    await page.waitForTimeout(LATE + 700);
+    const box = await page.locator(REPLY).first().inputValue();
+    const told = await page.getByText("先の返信").count();
+    return box === "次の書きかけ" && told ? null : `返信欄が「${box}」`;
+  },
+  "送信中に中身が届いても、返信は 1 つだけ出る": async (page) => {
+    // 保存は済み、返事だけが遅い
+    await holdPublish(page);
+    let n = 0;
+    await page.route(
+      (u) => u.pathname === "/api/posts/4",
+      async (r) => {
+        if (!n++) await new Promise((ok) => setTimeout(ok, 900));
+        await r.continue().catch(() => {});
+      }
+    );
+    await go(page, 4);
+    const text = await write(page, "重ならない返信");
+    const seen = [];
+    for (let i = 0; i < 12; i++) {
+      seen.push(await page.locator("[data-reply-id]").filter({ hasText: text }).count());
+      await page.waitForTimeout(250);
+    }
+    return seen.every((c) => c === 1) ? null : `返信の数が ${seen.join("→")}`;
+  },
+  "送信中に一覧へ戻って同じ投稿を開いても、返信が残る": async (page) => {
+    await page.route(
+      (u) => u.pathname === "/api/publish",
+      async (r) => {
+        await new Promise((ok) => setTimeout(ok, LATE)); // 保存そのものが遅い
+        await r.continue().catch(() => {});
+      }
+    );
+    await go(page, 4);
+    const text = await write(page, "残る返信");
+    await back(page);
+    await page.waitForTimeout(200);
+    await go(page, 4);
+    await page.waitForTimeout(700);
+    const count = () => page.locator("[data-reply-id]").filter({ hasText: text }).count();
+    const soon = await count();
+    await page.waitForTimeout(LATE + 1000);
+    const later = await count();
+    return soon === 1 && later === 1 ? null : `返信の数が 送信中 ${soon}・送信後 ${later}`;
+  },
+  "A に付けた動画が、B の返信欄に残らない": async (page) => {
+    await upload(page, 0);
+    await go(page, 3);
+    await attach(page);
+    await page.waitForTimeout(500);
+    if (!(await attached(page))) throw new Error("動画が付かない（場面を作れていない）");
+    await go(page, 4);
+    await page.waitForTimeout(500);
+    return (await attached(page)) ? "B の返信欄に動画が残った" : null;
+  },
+  "上げている間に B へ移ったら、動画は B に付かない": async (page) => {
+    await upload(page, LATE);
+    await go(page, 3);
+    await attach(page);
+    await page.waitForTimeout(200);
+    await go(page, 4);
+    await page.waitForTimeout(LATE + 700);
+    return (await attached(page)) ? "B の返信欄に動画が付いた" : null;
   },
 };
 
@@ -221,6 +320,13 @@ const KEEP = {
     await page.waitForTimeout(LATE + 1500);
     must((await page.getByText("会員 7", { exact: true }).count()) > 0, "名前が出ない");
     must((await page.evaluate(() => location.hash)) === "#/user/u7", "URL が違う");
+  },
+  "動画を上げている間も開いたままなら、付く": async (page) => {
+    await upload(page, 500);
+    await go(page, 3);
+    await attach(page);
+    await page.waitForTimeout(1200);
+    must((await attached(page)) === 1, "動画が付かない");
   },
   "返信が送れて、その場に出る": async (page) => {
     await go(page, 4);
