@@ -52,6 +52,13 @@ d("チャットの守り（API と DB）", () => {
     expect(await body(id)).toBe("直した発言");
   });
 
+  it("書いた人でも、24 時間を過ぎた発言は直せない", async () => {
+    const { id } = await chat.sendChatMessage(AUTHOR, "昨日の発言");
+    await db.pool.query(`UPDATE chat_messages SET created_at = now() - interval '25 hours' WHERE id = $1`, [id]);
+    expect(await edit(AUTHOR, id, "書き換え")).toBe(403);
+    expect(await body(id)).toBe("昨日の発言");
+  });
+
   it("発言を消せるのは管理者だけ（書いた人でも消せない）", async () => {
     const { id } = await chat.sendChatMessage(AUTHOR, "残る発言");
     for (const [who, status] of [[OTHER, 403], [AUTHOR, 403], [null, 401]] as const) {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionEmail } from "@/lib/session";
+import { resolveAuthorName } from "@/lib/author-name";
 import { addComment } from "@/lib/drinews";
 
 export const dynamic = "force-dynamic";
@@ -16,20 +17,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: "不正なID" }, { status: 400 });
   }
 
-  let body: { comment?: string; name?: string };
+  let body: { comment?: unknown };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "リクエストが不正です" }, { status: 400 });
   }
 
-  const comment = (body.comment ?? "").trim().slice(0, 2000);
+  const comment = (typeof body.comment === "string" ? body.comment : "").trim().slice(0, 2000);
   if (!comment) return NextResponse.json({ error: "コメントを入力してください" }, { status: 400 });
 
   try {
     const c = await addComment(articleId, {
       authorEmail: email,
-      authorName: body.name || null,
+      authorName: await resolveAuthorName(email),
       comment,
     });
     return NextResponse.json({ comment: c }, { status: 201 });

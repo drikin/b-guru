@@ -8154,7 +8154,7 @@ export default function Home() {
       const r = await fetch(`/api/drinews/${dnSelected.id}/comments`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ comment: dnCommentText, name: auth?.name ?? null }),
+        body: JSON.stringify({ comment: dnCommentText }),
       });
       const d = await r.json();
       if (!r.ok) {

@@ -4,8 +4,8 @@
 import { cleanDisplayName, resolveDisplayNames } from "@/lib/display-name";
 import { createPost } from "@/lib/posts";
 import { createNotification } from "@/lib/notifications";
-import { findMemberByEmail, listMembers } from "@/lib/ghost";
-import { getProfile } from "@/lib/profile";
+import { listMembers } from "@/lib/ghost";
+import { resolveAuthorName } from "@/lib/author-name";
 import { pool } from "@/lib/db";
 import { emitLive } from "@/lib/live";
 import { sendWebPush } from "@/lib/push";
@@ -131,22 +131,7 @@ export async function publishPost(
     return { status: 400, body: { error: "動画と音声は同時に添付できません" } };
   }
 
-  // Resolve the author's display name from B-guru's own profile (user_profiles)
-  // first, so a name change in the profile is reflected on the very next post
-  // (and on the optimistic swap) instead of showing the stale Ghost name until
-  // a reload. Falls back to the Ghost member name when there's no B-guru profile.
-  // Mirrors /api/auth/me so the stored author_name matches the session name.
-  let authorName: string | null = null;
-  try {
-    const profile = await getProfile(email);
-    if (profile) authorName = profile.name;
-  } catch {}
-  try {
-    if (!authorName) {
-      const member = await findMemberByEmail(email);
-      authorName = member?.name || null;
-    }
-  } catch {}
+  const authorName = await resolveAuthorName(email);
 
   // ---- Duplicate prevention: same author + text + parentId within 30s ----
   const dedupKey = `${email}:${parentId ?? "root"}:${text}`;
