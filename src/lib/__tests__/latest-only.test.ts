@@ -27,6 +27,17 @@ describe("createLatestOnly — 遅れて届いた返事を捨てる", () => {
     const b = l.start();
     expect([a(), b()]).toEqual([false, true]);
   });
+  it("peek は札を替えず、次を開くか閉じると無効になる", () => {
+    const l = createLatestOnly();
+    const a = l.start();
+    const p = l.peek();
+    expect([a(), p()]).toEqual([true, true]);
+    l.start();
+    expect([a(), p()]).toEqual([false, false]);
+    const q = l.peek();
+    l.cancel();
+    expect(q()).toBe(false);
+  });
   it("別々に作ったものは影響しない", () => {
     const x = createLatestOnly();
     const a = x.start();

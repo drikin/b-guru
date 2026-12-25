@@ -5375,6 +5375,9 @@ export default function Home() {
 
   // ---- Reply / thread state ----
   const [replyText, setReplyText] = useState("");
+  const replyTextRef = useRef(replyText);
+  replyTextRef.current = replyText;
+  const sendingRepliesRef = useRef(new Set<number>()); // 送信中の仮の返信の id
   const [replying, setReplying] = useState<'comment' | 'whisper' | false>(false);
   const [replyError, setReplyError] = useState<string | null>(null);
   const [threadPost, setThreadPost] = useState<FeedPost | null>(null);
@@ -8513,18 +8516,21 @@ export default function Home() {
     }
   };
 
+  // 添付は、選んだときの投稿を開いている間だけ付ける（上げている間に別の投稿へ移ると、そちらに付いていた）
+  const whileThread = <T,>(set: (v: T) => void) => {
+    const here = threadLoad.peek();
+    return (v: T) => { if (here()) set(v); };
+  };
   const onThreadReplyPick = (files: FileList | null) =>
-    uploadImages(files, threadReplyImages, setThreadReplyImages, setThreadUploading, (s) =>
-      setReplyError(s)
-    );
+    uploadImages(files, threadReplyImages, whileThread(setThreadReplyImages), setThreadUploading, whileThread(setReplyError));
 
   const onThreadReplyPickVideo = (files: FileList | null) =>
-    uploadVideo(files, setThreadReplyVideo, setThreadVideoUploading, (s) => setReplyError(s));
+    uploadVideo(files, whileThread(setThreadReplyVideo), setThreadVideoUploading, whileThread(setReplyError));
 
   const removeThreadReplyVideo = () => setThreadReplyVideo(null);
 
   const onThreadReplyPickAudio = (files: FileList | null) =>
-    uploadAudio(files, setThreadReplyAudio, setThreadAudioUploading, (s) => setReplyError(s));
+    uploadAudio(files, whileThread(setThreadReplyAudio), setThreadAudioUploading, whileThread(setReplyError));
 
   const removeThreadReplyAudio = () => setThreadReplyAudio(null);
 
@@ -8751,6 +8757,7 @@ export default function Home() {
       replies: [],
       replyCount: 0,
     };
+    sendingRepliesRef.current.add(tempId);
     if (mode === "thread") {
       setThreadReplies((prev) => [...prev, tempReply]);
     }
@@ -8785,7 +8792,9 @@ export default function Home() {
         replies: [],
         replyCount: 0,
       };
-      if (mode === "thread") {
+      sendingRepliesRef.current.delete(tempId);
+      // 一覧の下の欄から送って、待つ間にその投稿を開いたときも
+      if (threadPostRef.current?.id === parentId) {
         setThreadReplies((prev) => settleReply(prev, tempId, realReply));
       }
       // No auto-scroll / highlight after posting (disabled per user request,
@@ -8836,18 +8845,20 @@ export default function Home() {
       // restore the THREAD text. The inline box handles its own error display
       // (it is unmounted on submit, so nothing to restore here).
       setFeedPosts((prev) => removeReplyTemp(prev, parentId, tempId));
+      sendingRepliesRef.current.delete(tempId);
+      setThreadReplies((prev) => prev.filter((rp) => rp.id !== tempId));
       if (mode === "thread") {
-        setThreadReplies((prev) => prev.filter((rp) => rp.id !== tempId));
-        if (threadPostRef.current?.id === parentId) {
+        if (threadPostRef.current?.id === parentId && !replyTextRef.current.trim()) {
           setReplyText(text);
           setReplyError(err.message);
         } else {
-          // もう別の投稿か一覧にいる。そこの返信欄には入れず（別の投稿に送ってしまう）、書いた文を知らせに残す
+          // もう別の投稿か一覧にいるか、次の文を書いている。返信欄には入れず（別の投稿に送る・書きかけを消す）、知らせに残す
           mantineNotifications.show({
             color: "red",
             autoClose: false,
             title: `返信を送れませんでした（${err.message}）`,
-            message: text,
+            message: [text, images.length || videoUrl || audioUrl ? "（写真や動画・音声は、もう一度付けてください）" : ""].filter(Boolean).join("\n"),
+            style: { whiteSpace: "pre-wrap" },
           });
         }
       }
@@ -8879,6 +8890,8 @@ export default function Home() {
     setThreadReplies(seed);
     setReplyText("");
     setThreadReplyImages([]);
+    setThreadReplyVideo(null);
+    setThreadReplyAudio(null);
     setThreadReplyBoxOpen(false);
     setThreadWhisper(false);
     setReplyError(null);
@@ -8896,7 +8909,7 @@ export default function Home() {
         if (!r.ok) throw new Error(d.error || "取得失敗");
         if (!current()) return;
         setThreadPost(d.post);
-        setThreadReplies((prev) => mergeLoadedReplies(d.replies ?? [], prev, seeded));
+        setThreadReplies((prev) => mergeLoadedReplies(d.replies ?? [], prev, seeded, sendingRepliesRef.current));
       })
       .catch((err) => { if (current()) setReplyError(err.message); })
       .finally(() => { if (current()) setThreadLoading(false); });
