@@ -48,6 +48,7 @@ import { FitTextarea } from "@/components/FitTextarea";
 import { notifications as mantineNotifications } from "@mantine/notifications";
 import { mdToHtml } from "@/lib/md";
 import { computeNextKbdId } from "@/lib/kbd-nav";
+import { createLatestOnly } from "@/lib/latest-only";
 import { orderClubKeys } from "@/lib/club-order";
 import { notifJumpClub } from "@/lib/notif-jump";
 import {
@@ -5377,6 +5378,15 @@ export default function Home() {
   const [threadPost, setThreadPost] = useState<FeedPost | null>(null);
   const [threadReplies, setThreadReplies] = useState<FeedPost[]>([]);
   const [threadLoading, setThreadLoading] = useState(false);
+  // 遅い通信で、閉じた後や次の投稿を開いた後に届いた返事が画面を変えないようにする
+  // （戻ったのに投稿がひとりでに開き直していた、2026-12-25）。閉じるときは必ず leaveThread を通す。
+  const [threadLoad] = useState(createLatestOnly);
+  const leaveThread = useCallback(() => {
+    threadLoad.cancel();
+    setThreadPost(null);
+    setThreadReplies([]);
+    setThreadLoading(false);
+  }, [threadLoad]);
   const [threadReplyBoxOpen, setThreadReplyBoxOpen] = useState(false);
   // Whisper mode for the thread reply box (is_whisper => no timeline bump).
   const [threadWhisper, setThreadWhisper] = useState(false);
@@ -5518,8 +5528,7 @@ export default function Home() {
         return;
       }
       if (!h.startsWith("#/post/")) {
-        setThreadPost(null);
-        setThreadReplies([]);
+        leaveThread();
         setThreadReplyBoxOpen(false);
         setProfileUserId(null);
         setProfileData(null);
@@ -5549,8 +5558,7 @@ export default function Home() {
         const pid = Number(h.slice("#/post/".length));
         if (pid && pid > 0) openThreadRef.current(pid);
       } else {
-        setThreadPost(null);
-        setThreadReplies([]);
+        leaveThread();
         setThreadReplyBoxOpen(false);
         setProfileUserId(null);
         setProfileData(null);
@@ -5564,7 +5572,7 @@ export default function Home() {
       window.removeEventListener("popstate", onPop);
       window.removeEventListener("hashchange", onHash);
     };
-  }, [checkAuth]);
+  }, [checkAuth, leaveThread]);
 
   useEffect(() => {
     if (!auth) {
@@ -7262,7 +7270,7 @@ export default function Home() {
     showTimeline(); // 部活を選んだら チャット から タイムライン タブへ切替
     clubFilterRef.current = key;
     setClubFilter(key);
-    setThreadPost(null);
+    leaveThread();
     setProfileUserId(null);
     setNavOpened(false);
     setActiveNav("feed");
@@ -7277,7 +7285,7 @@ export default function Home() {
     }
     // 読み込み完了を待てるよう Promise を返す（通知ジャンプが新しい一覧を待つ）。
     return loadFeed(undefined, searchQueryRef.current.trim() || undefined);
-  }, []);
+  }, [leaveThread]);
 
   // 現在の部活フィルタを ?club=... 形式で返す（closeThread/goHome で URL クエリを保持するため）
   const clubQueryString = () => {
@@ -8853,6 +8861,7 @@ export default function Home() {
     // made "card click → filtered timeline" feel slow. The server fetch below
     // then refreshes in the background so counts / new replies stay current.
     const local = findPostLocal(postId);
+    const current = threadLoad.start();
     setThreadLoading(!local);
     setThreadPost(local);
     setThreadReplies(local ? local.replies ?? [] : []);
@@ -8873,11 +8882,12 @@ export default function Home() {
       .then(async (r) => {
         const d = await r.json();
         if (!r.ok) throw new Error(d.error || "取得失敗");
+        if (!current()) return;
         setThreadPost(d.post);
         setThreadReplies(d.replies ?? []);
       })
-      .catch((err) => setReplyError(err.message))
-      .finally(() => setThreadLoading(false));
+      .catch((err) => { if (current()) setReplyError(err.message); })
+      .finally(() => { if (current()) setThreadLoading(false); });
   };
   openThreadRef.current = openThread;
 
@@ -8894,8 +8904,7 @@ export default function Home() {
       const url = `#/user/${encodeURIComponent(userId)}`;
       if (inProfile) window.history.replaceState({ profile: userId }, "", url);
       else window.history.pushState({ profile: userId }, "", url);
-      setThreadPost(null);
-      setThreadReplies([]);
+      leaveThread();
       setProfileUserId(userId);
       setProfileData(null);
       setProfilePosts([]);
@@ -8945,7 +8954,7 @@ export default function Home() {
         setProfileLoading(false);
       }
     },
-    [feedPosts, avatarSrc]
+    [feedPosts, avatarSrc, leaveThread]
   );
   openProfileRef.current = openProfile;
 
@@ -9185,8 +9194,7 @@ export default function Home() {
     // for nested navigation, there is never more than one #/post entry that
     // could stack the back button. Browser back/forward on a pushed hash is
     // still handled by the popstate listener.
-    setThreadPost(null);
-    setThreadReplies([]);
+    leaveThread();
     setThreadReplyBoxOpen(false);
     if ((window.location.hash || "").startsWith("#/post/")) {
       try {
@@ -9210,8 +9218,7 @@ export default function Home() {
     showTimeline(); // ロゴ/タイムラインを押したら チャット から タイムライン タブへ切替
     const wasOnFeed = activeNavRef.current === "feed";
     setActiveNav("feed");
-    setThreadPost(null);
-    setThreadReplies([]);
+    leaveThread();
     setInlineReplyFor(null);
     setNavOpened(false);
     // Closing the profile view + right panel here is what makes the sidebar
@@ -10193,6 +10200,7 @@ export default function Home() {
         setDeleteTarget(null);
         // Remove the post from every state slice (feed root + nested replies,
         // and the open thread view) without a full reload.
+        if (threadPostRef.current?.id === deletedId) threadLoad.cancel(); // 消した投稿を、遅れて届いた中身で出し直さない
         setFeedPosts((prev) =>
           prev
             .filter((p) => p.id !== deletedId)
@@ -10655,8 +10663,7 @@ export default function Home() {
     if (v === "timeline") { goHome(); return; }
     setProfileUserId(null);
     setAsideOpened(false);
-    setThreadPost(null);
-    setThreadReplies([]);
+    leaveThread();
     setInlineReplyFor(null);
     if (searchQuery) setSearchQuery("");
     if (window.location.hash.startsWith("#/post/") || window.location.hash.startsWith("#/user/")) {
