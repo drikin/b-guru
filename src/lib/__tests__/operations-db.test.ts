@@ -526,4 +526,41 @@ d("段階 3 の操作（DB）", () => {
       web.email = null;
     });
   });
+
+  it("ドリ日記の告知のカードに記事の扉画像が付く（一覧・スレッド・id 指定）。無い号と普通の投稿は変わらない", async () => {
+    const dn = await import("../drinews");
+    const card = async (articleId: number) => {
+      const { rows } = await sql(`SELECT id FROM posts WHERE drinews_article_id = $1`, [articleId]);
+      const id = rows[0].id as number;
+      const listed = (await m.posts.listPosts({ viewerEmail: ME, limit: 50 })).find((p) => p.id === id);
+      const thread = await m.posts.getPostThread(id, ME);
+      expect(thread.post?.urlPreview).toEqual(listed?.urlPreview);
+      return listed!.urlPreview;
+    };
+    const make = (title: string, headerImage: string | null) =>
+      dn.createDrinews({ authorEmail: dn.DRINEWS_AUTHOR_EMAIL, title, bodyMd: "本文", bodyHtml: "", headerImage });
+
+    const a = await make("ドリ日記 扉あり", "/api/drinews/image/a.jpg");
+    await dn.publishDrinews(a.id);
+    expect(await card(a.id)).toMatchObject({ title: "ドリ日記 扉あり", siteName: "ドリ日記", image: "/api/drinews/image/a.jpg" });
+    // 公開後に扉画像を差し替えても付いてくる
+    await sql(`UPDATE drinews_articles SET header_image = '/api/drinews/image/b.jpg' WHERE id = $1`, [a.id]);
+    expect((await card(a.id))?.image).toBe("/api/drinews/image/b.jpg");
+
+    // 公開を取り消している間は、下書きの画像を見せない
+    await dn.unpublishDrinews(a.id);
+    expect((await card(a.id))?.image).toBeUndefined();
+
+    for (const none of [null, ""]) {
+      const b = await make("ドリ日記 扉なし", none);
+      await dn.publishDrinews(b.id);
+      expect(await card(b.id)).toEqual({ url: expect.stringContaining(`drinews=${b.id}`), title: "ドリ日記 扉なし", siteName: "ドリ日記" });
+    }
+
+    const plain = await newPost(ME, "普通の投稿");
+    expect((await m.posts.getPostThread(plain, ME)).post?.urlPreview).toBeNull();
+    const pv = { url: "https://example.com/", title: "t", image: "https://example.com/i.png" };
+    await sql(`UPDATE posts SET url_preview = $2 WHERE id = $1`, [plain, JSON.stringify(pv)]);
+    expect((await m.posts.getPostThread(plain, ME)).post?.urlPreview).toEqual(pv);
+  });
 });

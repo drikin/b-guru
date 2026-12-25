@@ -260,7 +260,16 @@ export const POST_SELECT = `
       THEN split_part(COALESCE((SELECT up.display_name FROM user_profiles up WHERE up.email = p.author_email), p.author_name), '@', 1)
       ELSE COALESCE((SELECT up.display_name FROM user_profiles up WHERE up.email = p.author_email), p.author_name)
     END AS author_name,
-    p.parent_id, p.text, p.url_preview, p.created_at, p.via,
+    p.parent_id, p.text,
+    -- ドリ日記の告知（ビーグルの投稿）のカードには、記事の扉画像を付ける。投稿に写しを持たず読むときに
+    -- 記事を見るので、過去の号にも、公開後に差し替えた画像にも効く。扉画像の無い号と、公開を取り消した号（下書きの画像を見せない）はカードだけ。
+    CASE WHEN p.drinews_article_id IS NOT NULL AND jsonb_typeof(p.url_preview) = 'object'
+      THEN p.url_preview || COALESCE((
+        SELECT jsonb_build_object('image', da.header_image) FROM drinews_articles da
+        WHERE da.id = p.drinews_article_id AND da.status = 'published' AND da.header_image <> ''
+      ), '{}'::jsonb)
+      ELSE p.url_preview END AS url_preview,
+    p.created_at, p.via,
     GREATEST(p.created_at,
       COALESCE((SELECT MAX(r.created_at) FROM posts r WHERE r.parent_id = p.id AND r.is_whisper IS NOT TRUE), p.created_at)
     ) AS last_activity,
