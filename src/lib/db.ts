@@ -44,6 +44,11 @@ export async function initSchema() {
       expires_at TIMESTAMPTZ NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_sessions_email ON sessions(email);
+    -- 解約して Web のログインを終えた人（lib/membership-sweep.ts）。ブラウザの通知を止めるのに使う。
+    CREATE TABLE IF NOT EXISTS lapsed_members (
+      email TEXT PRIMARY KEY,
+      at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
 
     CREATE TABLE IF NOT EXISTS posts (
       id SERIAL PRIMARY KEY,

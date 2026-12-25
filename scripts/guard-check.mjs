@@ -58,6 +58,11 @@ const LIST = [
   ["追加・ドリ日記: 画像でないものを上げられない", `${D}/upload/route.ts`, "if (!ALLOWED.has(f.type))", off],
   ["追加・ドリ日記: 大きすぎる画像を上げられない", `${D}/upload/route.ts`, "if (f.size > MAX_BYTES)", off],
   ["追加・ドリ日記: 公開済みの記事は予約できない", DL, "WHERE id = $1 AND status = 'draft'\n     RETURNING *`,\n    [id, scheduledAtISO]", "WHERE id = $1\n     RETURNING *`,\n    [id, scheduledAtISO]"],
+  ["追加・ドリ日記: 同じ人に 2 通送らない", DL, "WHERE drinews_delivery_log.status = 'failed'", "WHERE true"],
+  ["追加・ドリ日記: 下書きに戻したら続きを送らない", DL, "AND d.closed_at IS NULL", ""],
+  ["追加・ドリ日記: 古い配信を突然送らない", DL, "AND d.requested_at > now() - make_interval(hours => $1)", "AND $1 > 0"],
+  ["追加・会員: 有料の人のログインを終えない", "src/lib/membership-sweep.ts", "if (!m || !isPaidMember(m)) lapsed.push(e);", "lapsed.push(e);"],
+  ["追加・会員: Ghost がおかしいときは誰も終えない", "src/lib/membership-sweep.ts", "suspects.length > people.length / 2", "false"],
   ["追加・会員: 出演者の名前を名乗れない", "src/lib/profile.ts", "isReservedMemberName(displayName) && !isAdmin(email)", "false"],
   ["追加・チャット: 24 時間を過ぎた発言は直せない", "src/lib/chat.ts", "WHERE id = $2 AND author_email = $3\n       AND created_at >= now() - ($4::text)::interval", "WHERE id = $2 AND author_email = $3\n       AND $4::text IS NOT NULL"],
 

@@ -71,10 +71,12 @@ export async function deletePushSubscription(email: string, endpoint: string): P
 /** All saved subscriptions, optionally excluding one member (e.g. the author). */
 async function listPushSubscriptions(excludeEmail?: string): Promise<PushSubscriptionRow[]> {
   const params: string[] = [];
-  let where = "";
+  // 解約してログインを終えた人には送らない（登録は残し、入り直したらまた届く）
+  let where = `WHERE NOT EXISTS (SELECT 1 FROM lapsed_members l WHERE l.email = lower(push_subscriptions.email)
+      AND NOT EXISTS (SELECT 1 FROM sessions s WHERE lower(s.email) = l.email AND s.expires_at > now()))`;
   if (excludeEmail) {
     params.push(excludeEmail);
-    where = `WHERE email <> $1`;
+    where += ` AND email <> $1`;
   }
   const res = await pool.query(
     `SELECT id, email, endpoint, p256dh, auth, user_agent FROM push_subscriptions ${where}`,

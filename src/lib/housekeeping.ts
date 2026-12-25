@@ -15,6 +15,10 @@
 import { pool } from "./db";
 import { purgeOldVoiceLog } from "./voice";
 import { purgeCameraRows } from "./camera";
+import { endLapsedSessions } from "./membership-sweep";
+
+/** 解約した会員のログインを終える。最初は人数を数えるだけで出し、数を見てから false にする。 */
+const LAPSED_DRY_RUN = true;
 
 const INTERVAL_MS = 60 * 60 * 1000; // hourly — expired rows are harmless, just clutter
 
@@ -64,7 +68,13 @@ export function ensureHousekeeping(): void {
       .then(() => purgeOldVoiceLog())
       .catch((e) => console.error("[bsm] voice log purge error:", (e as Error)?.message))
       .then(() => purgeCameraRows())
-      .catch((e) => console.error("[bsm] camera housekeeping error:", (e as Error)?.message));
+      .catch((e) => console.error("[bsm] camera housekeeping error:", (e as Error)?.message))
+      .then(() => endLapsedSessions({ dryRun: LAPSED_DRY_RUN }))
+      .then((r) => {
+        if (r.lapsed || r.skipped)
+          console.log(`[bsm] lapsed members${LAPSED_DRY_RUN ? " (count only)" : ""}: ${r.lapsed} of ${r.people} people, ended ${r.ended} sessions${r.skipped ? `, skipped: ${r.skipped}` : ""}`);
+      })
+      .catch((e) => console.error("[bsm] membership sweep error:", (e as Error)?.message));
   run();
   setInterval(run, INTERVAL_MS).unref?.();
 }
