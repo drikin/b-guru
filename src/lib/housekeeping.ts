@@ -17,8 +17,8 @@ import { purgeOldVoiceLog } from "./voice";
 import { purgeCameraRows } from "./camera";
 import { endLapsedSessions } from "./membership-sweep";
 
-/** 解約した会員のログインを終える。最初は人数を数えるだけで出し、数を見てから false にする。 */
-const LAPSED_DRY_RUN = true;
+/** true にすると、解約した会員を数えるだけでログインを終えない（様子がおかしいとき用）。2026-12-25 に人数を見て false に。 */
+const LAPSED_DRY_RUN = false;
 
 const INTERVAL_MS = 60 * 60 * 1000; // hourly — expired rows are harmless, just clutter
 
@@ -71,8 +71,8 @@ export function ensureHousekeeping(): void {
       .catch((e) => console.error("[bsm] camera housekeeping error:", (e as Error)?.message))
       .then(() => endLapsedSessions({ dryRun: LAPSED_DRY_RUN }))
       .then((r) => {
-        if (LAPSED_DRY_RUN || r.lapsed || r.skipped)
-          console.log(`[bsm] lapsed members${LAPSED_DRY_RUN ? " (count only)" : ""}: ${r.lapsed} of ${r.people} people (+${r.pushOnly} push only, ${r.unsure} unsure), ended ${r.ended} sessions${r.skipped ? `, skipped: ${r.skipped}` : ""}`);
+        if (LAPSED_DRY_RUN || r.lapsed || r.pushOnly || r.notFound || r.unsure || r.skipped)
+          console.log(`[bsm] lapsed members${LAPSED_DRY_RUN ? " (count only)" : ""}: ${r.lapsed} of ${r.people} people (+${r.pushOnly} push only, ${r.notFound} not found, ${r.unsure} unsure), ended ${r.ended} sessions${r.skipped ? `, skipped: ${r.skipped}` : ""}`);
       })
       .catch((e) => console.error("[bsm] membership sweep error:", (e as Error)?.message));
   run();

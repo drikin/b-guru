@@ -58,7 +58,10 @@ const LIST = [
   ["追加・ドリ日記: 画像でないものを上げられない", `${D}/upload/route.ts`, "if (!ALLOWED.has(f.type))", off],
   ["追加・ドリ日記: 大きすぎる画像を上げられない", `${D}/upload/route.ts`, "if (f.size > MAX_BYTES)", off],
   ["追加・ドリ日記: 公開済みの記事は予約できない", DL, "WHERE id = $1 AND status = 'draft'\n     RETURNING *`,\n    [id, scheduledAtISO]", "WHERE id = $1\n     RETURNING *`,\n    [id, scheduledAtISO]"],
-  ["追加・ドリ日記: 同じ人に 2 通送らない", DL, "WHERE drinews_delivery_log.status = 'failed'\n", "WHERE true\n"],
+  ["追加・ドリ日記: 同じ人に 2 通送らない", DL, [
+    ["recipients.filter((e) => !log.has(e))", "recipients"],
+    ["WHERE drinews_delivery_log.status = 'failed'\n", "WHERE true\n"],
+  ]],
   ["追加・ドリ日記: 下書きに戻したら続きを送らない", DL, "WHERE article_id = $1 AND closed_at IS NULL", "WHERE article_id = $1"],
   ["追加・ドリ日記: 古い配信を突然送らない", DL, [
     ["AND requested_at <= now() - make_interval(hours => $1)", "AND $1 < 0"],
@@ -68,8 +71,9 @@ const LIST = [
   ["追加・ドリ日記: 記録の無い前の号を黙って全員に送らない", DL, "!opts.force && (await maybeMailedBefore(article.id))", "false"],
   ["追加・ドリ日記: 前の号の予約し直しで全員に送らない", DL, "const mailedBefore = await maybeMailedBefore(row.id);", "const mailedBefore = false;"],
   ["追加・会員: 開いたままの画面の接続も切る", "src/app/api/posts/stream/route.ts", "whenLapsed(email, onLapsed);", ""],
-  ["追加・会員: 有料の人のログインを終えない", "src/lib/membership-sweep.ts", "if (!m || !isPaidMember(m)) lapsed.push(e);", "lapsed.push(e);"],
-  ["追加・会員: Ghost がおかしいときは誰も終えない", "src/lib/membership-sweep.ts", "suspects.length > people.length / 2", "false"],
+  ["追加・会員: 有料の人のログインを終えない", "src/lib/membership-sweep.ts", "else if (!isPaidMember(m)) lapsed.push(e);", "else lapsed.push(e);"],
+  ["追加・会員: Ghost に見つからない人のログインを終えない", "src/lib/membership-sweep.ts", "if (!m) out.notFound++;", "if (!m) lapsed.push(e);"],
+  ["追加・会員: Ghost がおかしいときは誰も終えない", "src/lib/membership-sweep.ts", "suspects.length > Math.max(10, people.length / 10)", "false"],
   ["追加・会員: 出演者の名前を名乗れない", "src/lib/profile.ts", "isReservedMemberName(displayName) && !isAdmin(email)", "false"],
   ["追加・チャット: 24 時間を過ぎた発言は直せない", "src/lib/chat.ts", "WHERE id = $2 AND author_email = $3\n       AND created_at >= now() - ($4::text)::interval", "WHERE id = $2 AND author_email = $3\n       AND $4::text IS NOT NULL"],
 

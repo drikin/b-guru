@@ -5,7 +5,9 @@
  * 解約しても使い続けられた。アプリの鍵は前から 1 日ごとに確かめている（lib/agent-auth.ts）ので、Web もそろえる。
  *  - 1 時間ごと（lib/housekeeping.ts）。有料かどうかの決まりはログインと同じ isPaidMember
  *  - 一覧に居ない人は、1 人ずつ Ghost に確かめてから終える。Ghost に届かない間は誰も終えない
- *  - ログイン中の半分より多くの人が「会員でない」と出たら、Ghost 側の異常とみて何もしない
+ *  - 終えるのは、Ghost に居て有料でない人だけ。見つからない人は数えるだけ（Ghost でメールを変えた有料会員かもしれない。
+ *    終えると、新しいメールでは別の人の扱いになって戻れない）
+ *  - 一度に 10 人と 1 割の多い方を超えたら、Ghost 側の異常とみて何もしない（2026-12-25 の初回は 224 人中 4 人）
  *  - 管理者（出演者）は対象外
  *  - 終えた人は lapsed_members に印を付け、ブラウザとアプリの通知も止める（開いたままの画面の接続も切る）。
  *    先にログアウトしていて通知だけ残っている人にも印を付ける
@@ -26,6 +28,8 @@ export interface SweepResult {
   pushOnly: number;
   /** 終えたログインの数 */
   ended: number;
+  /** Ghost に見つからない人数（終えない） */
+  notFound: number;
   /** Ghost の答えが使えず、今回は決めなかった人数 */
   unsure: number;
   /** 何もしなかった理由 */
@@ -42,7 +46,7 @@ export async function endLapsedSessions(opts: { dryRun: boolean }): Promise<Swee
       WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE lower(s.email) = p.email AND s.expires_at > now())
         AND NOT EXISTS (SELECT 1 FROM lapsed_members l WHERE l.email = p.email)`
   );
-  const out: SweepResult = { people: people.length, lapsed: 0, pushOnly: 0, ended: 0, unsure: 0 };
+  const out: SweepResult = { people: people.length, lapsed: 0, pushOnly: 0, ended: 0, notFound: 0, unsure: 0 };
 
   const lapsed: string[] = [];
   try {
@@ -50,7 +54,7 @@ export async function endLapsedSessions(opts: { dryRun: boolean }): Promise<Swee
     if (!paid.size) return { ...out, skipped: "ghost" };
     const suspect = (e: string) => !paid.has(e) && !isAdmin(e);
     const suspects = people.filter(suspect);
-    if (suspects.length > people.length / 2) return { ...out, lapsed: suspects.length, skipped: "too_many" };
+    if (suspects.length > Math.max(10, people.length / 10)) return { ...out, lapsed: suspects.length, skipped: "too_many" };
     for (const e of [...suspects, ...pushOnly.filter(suspect)]) {
       let m;
       try {
@@ -61,7 +65,8 @@ export async function endLapsedSessions(opts: { dryRun: boolean }): Promise<Swee
         out.unsure++;
         continue;
       }
-      if (!m || !isPaidMember(m)) lapsed.push(e);
+      if (!m) out.notFound++;
+      else if (!isPaidMember(m)) lapsed.push(e);
     }
     // 戻ってきた人の印を消す
     if (!opts.dryRun) await pool.query(`DELETE FROM lapsed_members WHERE email = ANY($1::text[])`, [[...paid]]);

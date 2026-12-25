@@ -54,11 +54,12 @@ d("解約した会員のログインを終える", () => {
     sweep = (await import("../membership-sweep")).endLapsedSessions;
     await db.initSchema();
   }, 60_000);
+  const free = (email: string): G => ({ email, status: "free", subscriptions: [{ status: "canceled" }] });
   beforeEach(async () => {
     await db.pool.query(`DELETE FROM sessions`);
     await db.pool.query(`DELETE FROM lapsed_members`);
     ghost.list = [paid("a@x.test"), paid("B@x.test"), paid("c@x.test")];
-    ghost.direct = {};
+    ghost.direct = { "gone@x.test": free("gone@x.test"), "back@x.test": free("back@x.test") };
     ghost.down = null;
     ghost.during = null;
     await db.pool.query(`DELETE FROM push_subscriptions`);
@@ -67,7 +68,7 @@ d("解約した会員のログインを終える", () => {
     for (const e of ["a@x.test", "b@x.test", "c@x.test"]) await login(e);
   });
 
-  it("無料に戻った人・会員でなくなった人のログインだけを、全部の端末で終える", async () => {
+  it("無料に戻った人のログインだけを、全部の端末で終える", async () => {
     await login("free@x.test", 2);
     await login("gone@x.test");
     ghost.direct["free@x.test"] = { email: "free@x.test", status: "free", subscriptions: [{ status: "canceled" }] };
@@ -76,7 +77,7 @@ d("解約した会員のログインを終える", () => {
     for (const e of ["free@x.test", "gone@x.test", "a@x.test"]) whenLapsed(e, () => closed.push(e));
     expect(await sweep({ dryRun: true })).toMatchObject({ lapsed: 2 });
     expect(closed).toEqual([]);
-    expect(await sweep({ dryRun: false })).toEqual({ people: 5, lapsed: 2, pushOnly: 0, ended: 3, unsure: 0 });
+    expect(await sweep({ dryRun: false })).toEqual({ people: 5, lapsed: 2, pushOnly: 0, ended: 3, notFound: 0, unsure: 0 });
     expect(await left()).toEqual(["a@x.test", "b@x.test", "c@x.test"]);
     expect(closed.sort()).toEqual(["free@x.test", "gone@x.test"]); // 開いたままの画面の接続も切る
   });
@@ -87,11 +88,11 @@ d("解約した会員のログインを終える", () => {
     await login("drikin@gmail.com");
     ghost.direct["new@x.test"] = paid("new@x.test");
     ghost.direct["comped@x.test"] = { email: "comped@x.test", status: "comped", subscriptions: [{ status: "active" }] };
-    expect(await sweep({ dryRun: false })).toEqual({ people: 6, lapsed: 0, pushOnly: 0, ended: 0, unsure: 0 });
+    expect(await sweep({ dryRun: false })).toEqual({ people: 6, lapsed: 0, pushOnly: 0, ended: 0, notFound: 0, unsure: 0 });
     expect(await left()).toHaveLength(6);
   });
 
-  it("Ghost に届かない間・一覧が空・半分より多くが会員でないと出たときは、誰も終えない", async () => {
+  it("Ghost に届かない間・一覧が空・一度に多くが会員でないと出たときは、誰も終えない", async () => {
     await login("gone@x.test");
     for (const down of ["list", "one"] as const) {
       ghost.down = down;
@@ -100,9 +101,13 @@ d("解約した会員のログインを終える", () => {
     ghost.down = null;
     ghost.list = [];
     expect((await sweep({ dryRun: false })).skipped).toBe("ghost");
-    ghost.list = [paid("a@x.test")];
+    for (let i = 0; i < 11; i++) {
+      await login(`many${i}@x.test`);
+      ghost.direct[`many${i}@x.test`] = free(`many${i}@x.test`);
+    }
+    ghost.list = [paid("a@x.test"), paid("b@x.test"), paid("c@x.test")];
     expect((await sweep({ dryRun: false })).skipped).toBe("too_many");
-    expect(await left()).toHaveLength(4);
+    expect(await left()).toHaveLength(15);
   });
 
   it("一覧に載っていても、有料でなければ終える", async () => {
@@ -159,9 +164,15 @@ d("解約した会員のログインを終える", () => {
     expect(await to()).toEqual([["a@x.test", "gone@x.test"], ["a@x.test", "gone@x.test"]]);
   });
 
+  it("Ghost に見つからない人は、メールを変えた有料会員かもしれないので、数えるだけで終えない", async () => {
+    await login("moved@x.test");
+    expect(await sweep({ dryRun: false })).toMatchObject({ lapsed: 0, notFound: 1, ended: 0 });
+    expect(await left()).toContain("moved@x.test");
+  });
+
   it("数えるだけのときは、何も変えない", async () => {
     await login("gone@x.test");
-    expect(await sweep({ dryRun: true })).toEqual({ people: 4, lapsed: 1, pushOnly: 0, ended: 0, unsure: 0 });
+    expect(await sweep({ dryRun: true })).toEqual({ people: 4, lapsed: 1, pushOnly: 0, ended: 0, notFound: 0, unsure: 0 });
     expect(await left()).toHaveLength(4);
     expect((await db.pool.query(`SELECT 1 FROM lapsed_members`)).rows).toHaveLength(0);
   });
