@@ -22,6 +22,18 @@ const shown = (page) =>
 const go = (page, id) => page.evaluate((i) => void (location.hash = `#/post/${i}`), id);
 const back = (page) => page.evaluate(() => history.back());
 
+/** 投稿 3 を開き、中身が届く前に leave で離れる場面。 */
+const leaveBy = (leave) => async (page, slow) => {
+  await slow(3);
+  await go(page, 3);
+  await page.locator(REPLY).first().waitFor();
+  await leave(page);
+  await page.waitForTimeout(300);
+  if ((await shown(page)) !== null) throw new Error("離れても閉じない（場面を作れていない）");
+  await page.waitForTimeout(LATE + 1500);
+  return (await shown(page)) === null ? null : `投稿 ${await shown(page)} が開き直した`;
+};
+
 /** 名前 → 起きてはいけないことが起きたら、その説明を返す（よければ null）。slow(番号, 遅れ, 失敗させるか) */
 const SCENES = {
   "開いてすぐ戻る → 開き直さない": async (page, slow) => {
@@ -58,13 +70,18 @@ const SCENES = {
     await page.waitForTimeout(200);
     await go(page, 4);
     await page.waitForTimeout(LATE + 1500);
+    if ((await shown(page)) !== 4) throw new Error("B が開いていない（場面を作れていない）");
     return (await page.getByText(FAIL).count()) ? "B の返信欄に A の失敗が出た" : null;
   },
+  "「タイムラインに戻る」で閉じる → 開き直さない": leaveBy((page) => page.getByRole("button", { name: "タイムラインに戻る" }).click()),
+  "左の「タイムライン」で離れる → 開き直さない": leaveBy((page) => page.locator('[data-cx="feedtab"][data-tab="timeline"]').first().click()),
+  "プロフィールへ移る → 投稿に戻らない": leaveBy((page) => page.evaluate(() => void (location.hash = "#/user/u7"))),
 };
 
-/** 直しても変わってはいけない動き。だめなら例外。 */
+/** 直しても変わってはいけない動き。だめなら Broken（計測の失敗と分け、悪化として数える）。 */
+class Broken extends Error {}
 const must = (ok, what) => {
-  if (!ok) throw new Error(`今までの動きが変わった: ${what}`);
+  if (!ok) throw new Broken(what);
 };
 const KEEP = {
   "開くと中身が届き、戻ると閉じる": async (page) => {
@@ -125,7 +142,7 @@ const KEEP = {
   },
 };
 
-/** 起きてはいけないことの回数を返す。 */
+/** 起きてはいけないことの回数と、変わってしまった動きの数の合計を返す。 */
 export async function thread(newPage, app) {
   let bad = 0;
   const run = async (name, fn) => {
@@ -144,6 +161,7 @@ export async function thread(newPage, app) {
       await page.waitForTimeout(1500);
       return await fn(page, slow);
     } catch (e) {
+      if (e instanceof Broken) throw e;
       throw new Error(`${name}: ${e.message}`);
     } finally {
       await ctx.close();
@@ -158,8 +176,14 @@ export async function thread(newPage, app) {
   }
   console.log(`合計 ${bad}/${Object.keys(SCENES).length * TRIES}（目標 0）\n今までの動き:`);
   for (const [name, fn] of Object.entries(KEEP)) {
-    await run(name, fn);
-    console.log(`  ok  ${name}`);
+    try {
+      await run(name, fn);
+      console.log(`  ok  ${name}`);
+    } catch (e) {
+      if (!(e instanceof Broken)) throw e;
+      bad++;
+      console.log(`  変わった  ${name}（${e.message}）`);
+    }
   }
   return bad;
 }
