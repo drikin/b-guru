@@ -9,6 +9,7 @@
  *   … --ref $(git stash create)            まだコミットしていない変更を測る（作業中のファイルは動かさない）
  *   node perf/run.mjs --quick              回数を減らす（スクリプトの動きを確かめるとき。数字は使わない）
  *   node perf/run.mjs --thread             投稿を開く・戻るの動きだけを確かめる（thread.mjs。--ref と使える。混んでいてもよい）
+ *   node perf/run.mjs --scroll [--device pc]   スクロールだけを 1 版 9 回ずつ測る（端末を省くとスマホ相当）。--against と使うと新旧を交互に測る
  *   node perf/run.mjs --clean              一時フォルダに残してあるビルドを消す
  *
  * 要るもの: Docker（使い捨ての Postgres）と playwright の chromium。初回はビルドを含めて 1 版 5 分ほど。
@@ -233,8 +234,8 @@ async function firstView(browser, app, device) {
   return { [`${device}_first_post_ms`]: r.first, [`${device}_blocked_ms`]: r.blocked, ...(device === "pc" ? { js_kb: bytes / 1024 } : {}) };
 }
 
-async function scroll(browser, app) {
-  const { ctx, page } = await open(browser, app, "phone");
+async function scroll(browser, app, device = "phone") {
+  const { ctx, page } = await open(browser, app, device);
   await page.goto(app.url, { waitUntil: "load" });
   await page.waitForSelector("[data-post-id]");
   await page.waitForTimeout(1500);
@@ -436,6 +437,27 @@ async function quiet() {
     if (i === 0) log(`  マシンが混んでいるので待ちます（${cores} コアのうち ${used.toFixed(1)} を使用中）`);
     if (i >= 120) return void (busy = true);
   }
+}
+if (process.argv.includes("--scroll")) {
+  const device = arg("--device") ?? "phone";
+  if (!DEVICES[device]) throw new Error(`--device は ${Object.keys(DEVICES).join(" か ")}`);
+  const all = apps.map(() => []);
+  const TIMES = QUICK ? 1 : 9;
+  for (let r = 0; r < TIMES; r++) {
+    if (!QUICK) await quiet();
+    // 後に測るほうが得をしないよう、毎回順番を入れ替える
+    for (const i of r % 2 ? [...apps.keys()].reverse() : apps.keys()) all[i].push(await scroll(browser, apps[i], device));
+    log(`${r + 1}/${TIMES}: ${apps.map((a, i) => `${a.sha} ${fmt(all[i].at(-1).scroll_longest_ms)} ms`).join(" / ")}`);
+  }
+  await browser.close();
+  console.log(`スクロール（${device === "pc" ? "PC" : "スマホ相当"}・${TIMES} 回・使用中 最大 ${peak.toFixed(1)} コア）`);
+  for (const [i, app] of apps.entries())
+    for (const k of ["scroll_longest_ms", "scroll_slow_pct"]) {
+      const v = all[i].map((x) => x[k]);
+      console.log(`${app.sha} ${META[k][0]}: 真ん中 ${fmt(median(v))} ${META[k][1]}（${fmt(Math.min(...v))}–${fmt(Math.max(...v))}） ${v.map(fmt).join(" ")}`);
+    }
+  if (busy) log("注意: 混んだまま測りました。数字は使えません");
+  process.exit(busy ? 2 : 0);
 }
 for (let r = 0; r < ROUNDS; r++) {
   for (const i of r % 2 ? [...apps.keys()].reverse() : apps.keys()) {
