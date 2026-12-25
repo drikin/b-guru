@@ -8,6 +8,7 @@
  *                                          （悪化があれば終了コード 1。ときどき古い版とも比べて、少しずつの悪化を見る）
  *   … --ref $(git stash create)            まだコミットしていない変更を測る（作業中のファイルは動かさない）
  *   node perf/run.mjs --quick              回数を減らす（スクリプトの動きを確かめるとき。数字は使わない）
+ *   node perf/run.mjs --thread             投稿を開く・戻るの動きだけを確かめる（thread.mjs。--ref と使える。混んでいてもよい）
  *   node perf/run.mjs --clean              一時フォルダに残してあるビルドを消す
  *
  * 要るもの: Docker（使い捨ての Postgres）と playwright の chromium。初回はビルドを含めて 1 版 5 分ほど。
@@ -28,6 +29,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { thread } from "./thread.mjs";
 import { META, isWorse, median, summarize } from "./judge.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -408,6 +410,14 @@ const apps = [];
 for (const [i, v] of shas.entries()) apps.push(await startApp(v, db, `v${i}`));
 const browser = await chromium.launch();
 cleanup.push(() => browser.close());
+if (process.argv.includes("--thread")) {
+  let n = 0;
+  for (const app of apps) {
+    console.log(`\n${app.sha}`);
+    n = await thread((a) => open(browser, a, "pc"), app); // 合否は最後の版（--ref）で決める
+  }
+  process.exit(n ? 1 : 0);
+}
 const rows = apps.map(() => []);
 /** いま使われているコア数（30 秒の平均）。uptime の負荷は、待っているだけの処理も数えて実際よりずっと大きく出るので使わない。 */
 async function usedCores() {
