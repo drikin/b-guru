@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionEmail } from "@/lib/session";
-import { getDrinews, isDrikin, sendDrinewsEmail } from "@/lib/drinews";
+import { DrinewsDeliveryError, getDrinews, isDrikin, requestDrinewsEmail } from "@/lib/drinews";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -22,9 +22,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   try {
-    const result = await sendDrinewsEmail(article);
+    const result = await requestDrinewsEmail(article);
     return NextResponse.json(result);
   } catch (e: any) {
+    if (e instanceof DrinewsDeliveryError) {
+      return NextResponse.json({ error: e.message }, { status: e.code === "members_unavailable" ? 503 : 409 });
+    }
     console.error("drinews send:", e.message);
     return NextResponse.json({ error: `配信に失敗しました: ${e.message}` }, { status: 500 });
   }

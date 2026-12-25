@@ -8093,7 +8093,7 @@ export default function Home() {
 
   const dnSendEmail = useCallback(
     async (id: number) => {
-      if (!window.confirm("会員全員にメール配信しますか？")) return;
+      if (!window.confirm("まだ届いていない会員全員にメール配信しますか？")) return;
       setDnError(null);
       try {
         const r = await fetch(`/api/drinews/${id}/send`, { method: "POST" });
@@ -8101,7 +8101,12 @@ export default function Home() {
         if (!r.ok) {
           setDnError(d.error || "配信に失敗しました");
         } else {
-          setDnError(`${d.sent ?? 0} 名に配信しました${d.skipped ? `（失敗 ${d.skipped}）` : ""}`);
+          const again = d.retry ? `。送れなかった分は、あとで自動で送り直します` : "";
+          setDnError(
+            !d.sent && !d.skipped
+              ? `全員に配信済みです（${d.already ?? 0} 名）。同じ人には 2 通目を送りません`
+              : `${d.sent ?? 0} 名に配信しました${d.already ? `（配信済みの ${d.already} 名には送っていません）` : ""}${d.skipped ? `（失敗 ${d.skipped}）` : ""}${again}`
+          );
         }
       } catch {
         setDnError("配信に失敗しました");

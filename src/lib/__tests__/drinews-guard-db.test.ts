@@ -20,14 +20,17 @@ if (URL_) process.env.DATABASE_URL = URL_;
 const d = URL_ ? describe : describe.skip;
 
 const web = vi.hoisted(() => ({ email: null as string | null }));
-const members = vi.hoisted(() => ({ list: [] as { email: string; status: string }[] }));
+const members = vi.hoisted(() => ({ list: [] as { email: string; status: string }[], down: false }));
 const mail = vi.hoisted(() => vi.fn<(m: { to: string; subject: string }) => Promise<void>>(async () => {}));
 vi.mock("@/lib/session", () => ({ getSessionEmail: async () => web.email }));
 vi.mock("../mailgun", () => ({ sendEmail: mail }));
 vi.mock("../ghost", async (orig) => ({
   ...(await orig<typeof import("../ghost")>()), // 有料かどうかの判定は本物
   findMemberByEmail: async () => null,
-  listMembers: async () => members.list,
+  listMembers: async () => {
+    if (members.down) throw new Error("Ghost に届きません");
+    return members.list;
+  },
 }));
 const proofread = vi.hoisted(() => vi.fn(async () => ({ bodyMd: "校正済み" })));
 vi.mock("../ai", async (orig) => ({ ...(await orig<typeof import("../ai")>()), proofreadDrinews: proofread }));
@@ -105,6 +108,7 @@ d("ドリ日記の守り（API と DB）", () => {
     web.email = null;
     mail.mockReset();
     mail.mockResolvedValue(undefined);
+    members.down = false;
     members.list = [
       { email: "reader@test.local", status: "paid" },
       { email: "free@test.local", status: "free" },
@@ -112,6 +116,7 @@ d("ドリ日記の守り（API と DB）", () => {
     vi.unstubAllEnvs();
     // 前のテストの予約が、次の「予約の実行」に混ざらないようにする（使い捨ての DB）
     await m.db.pool.query(`UPDATE drinews_articles SET scheduled_at = NULL`);
+    await m.db.pool.query(`DELETE FROM drinews_deliveries`);
   });
 
   describe("本人だけができる（ほかの会員は 403、ログインなしは 401 で、何も変わらない）", () => {
@@ -430,5 +435,132 @@ d("ドリ日記の守り（API と DB）", () => {
         lock.release();
       }
     }, 30_000);
+  });
+
+  describe("同じ人に 2 通送らない・送れなかった分は後で送る", () => {
+    const paid = (...names: string[]) => names.map((n) => ({ email: `${n}@test.local`, status: "paid" }));
+    const to = () => mail.mock.calls.map(([x]) => x.to.split("@")[0]).sort();
+    const send = async (id: number) => {
+      web.email = OWNER;
+      const r = await m.send.POST(json("POST"), P(id));
+      return { status: r.status, body: await r.json() };
+    };
+    const cron = () => m.lib.processScheduledDrinews();
+
+    it("予約で配信した後に手動で送っても、もう届かない", async () => {
+      members.list = paid("a", "b");
+      const id = await article("draft", PAST);
+      await cron();
+      expect(to()).toEqual(["a", "b"]);
+      const r = await send(id);
+      expect(r).toMatchObject({ status: 200, body: { sent: 0, already: 2, skipped: 0 } });
+      expect(mail).toHaveBeenCalledTimes(2);
+      // 予約の実行が何度来ても同じ
+      await cron();
+      expect(mail).toHaveBeenCalledTimes(2);
+    });
+
+    it("手動で 2 回押しても・同時に押しても、1 人 1 通（後から入会した人には届く）", async () => {
+      members.list = paid("a", "b");
+      const id = await article("published");
+      const both = await Promise.all([send(id), send(id)]);
+      expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect(to()).toEqual(["a", "b"]);
+      members.list = [...paid("a", "b", "c"), { email: "A@Test.local", status: "paid" }];
+      expect((await send(id)).body).toMatchObject({ sent: 1, already: 2 });
+      expect(to()).toEqual(["a", "b", "c"]);
+    });
+
+    it("予約の時刻に Ghost が落ちていたら、公開だけして、復旧後の実行で 1 回だけ送る", async () => {
+      members.list = paid("a", "b");
+      members.down = true;
+      const id = await article("draft", PAST);
+      expect(await cron()).toEqual({ published: [id], emailsSent: 0 });
+      expect((await row(id)).status).toBe("published");
+      expect(await cron()).toEqual({ published: [], emailsSent: 0 });
+      members.down = false;
+      expect(await cron()).toEqual({ published: [], emailsSent: 2 });
+      expect(await cron()).toEqual({ published: [], emailsSent: 0 });
+      expect(to()).toEqual(["a", "b"]);
+    });
+
+    it("手動の配信で Ghost が落ちていたら、そう知らせて、復旧後に自動で送る", async () => {
+      members.down = true;
+      const id = await article("published");
+      const r = await send(id);
+      expect(r.status).toBe(503);
+      expect(r.body.error).toContain("自動で送ります");
+      members.down = false;
+      expect((await cron()).emailsSent).toBe(1);
+    });
+
+    it("途中で送れなかった人にだけ、次の実行で送り直す。宛先が悪い人には繰り返さない", async () => {
+      members.list = paid("a", "b", "c");
+      const id = await article("published");
+      mail.mockImplementation(async (x) => {
+        if (x.to.startsWith("b")) throw new Error("Mailgun error: 503 busy");
+        if (x.to.startsWith("c")) throw new Error("Mailgun error: 400 bad address");
+      });
+      expect((await send(id)).body).toMatchObject({ sent: 1, skipped: 2, retry: 1 });
+      mail.mockClear();
+      mail.mockResolvedValue(undefined);
+      expect((await cron()).emailsSent).toBe(1);
+      expect(to()).toEqual(["b"]);
+      expect((await cron()).emailsSent).toBe(0);
+    });
+
+    it("届いたか分からない失敗（返事が来ない）は、2 通になりうるので送り直さない", async () => {
+      members.list = paid("a", "b");
+      const id = await article("published");
+      mail.mockRejectedValueOnce(new DOMException("timeout", "TimeoutError"));
+      expect((await send(id)).body).toMatchObject({ sent: 1, skipped: 1, retry: 0 });
+      expect((await cron()).emailsSent).toBe(0);
+      expect(mail).toHaveBeenCalledTimes(2);
+    });
+
+    it("メールの送り先ごと落ちていたら、全員は試さずに止めて、次の実行で続きから送る", async () => {
+      members.list = paid(...Array.from({ length: 30 }, (_, i) => `m${i}`));
+      const id = await article("published");
+      mail.mockRejectedValue(new Error("Mailgun error: 502 down"));
+      await send(id);
+      expect(mail.mock.calls.length).toBeLessThan(15);
+      mail.mockClear();
+      mail.mockResolvedValue(undefined);
+      expect((await cron()).emailsSent).toBe(30);
+    });
+
+    it("再起動で途中で切れた配信も、続きから送る", async () => {
+      members.list = paid("a", "b", "c");
+      const id = await article("published");
+      // a まで送ったところで切れた状態を作る
+      await m.db.pool.query(`INSERT INTO drinews_deliveries (article_id) VALUES ($1)`, [id]);
+      await m.db.pool.query(`INSERT INTO drinews_delivery_log (article_id, email, status) VALUES ($1, 'a@test.local', 'sent')`, [id]);
+      expect((await cron()).emailsSent).toBe(2);
+      expect(to()).toEqual(["b", "c"]);
+    });
+
+    it("下書きに戻した記事・1 日より前の頼み・この仕組みより前の記事は、自動で送らない", async () => {
+      members.down = true;
+      const back = await article("draft", PAST);
+      await cron();
+      await m.lib.unpublishDrinews(back);
+      await m.lib.publishDrinews(back); // もう一度公開しても、メールは自分で押すまで出ない
+      const old = await article("published");
+      await send(old);
+      await m.db.pool.query(`UPDATE drinews_deliveries SET requested_at = now() - interval '25 hours' WHERE article_id = $1`, [old]);
+      await article("published"); // 配信の記録が無い
+      members.down = false;
+      expect((await cron()).emailsSent).toBe(0);
+      expect(mail).not.toHaveBeenCalled();
+    });
+
+    it("この仕組みより前に予約で配信した記事は、手動でも送らない（全員に 2 通目が行く）", async () => {
+      const id = await article("published", PAST);
+      await m.db.pool.query(`UPDATE drinews_articles SET published_at = scheduled_at WHERE id = $1`, [id]);
+      const r = await send(id);
+      expect(r.status).toBe(409);
+      expect(r.body.error).toContain("配信済み");
+      expect(mail).not.toHaveBeenCalled();
+    });
   });
 });

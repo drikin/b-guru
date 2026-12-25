@@ -99,6 +99,22 @@ export async function initSchema() {
     );
     CREATE INDEX IF NOT EXISTS idx_drinews_status_at ON drinews_articles(status, published_at DESC);
     CREATE INDEX IF NOT EXISTS idx_drinews_sched ON drinews_articles(status, scheduled_at) WHERE status = 'draft';
+    -- メールの配信（2026-12-25）: 頼まれた配信と、1 人ずつの結果。同じ人に 2 通送らない・送れなかった分を後で送るため。
+    --   completed_at = 送り終えた、closed_at = 下書きに戻したので続きを送らない
+    CREATE TABLE IF NOT EXISTS drinews_deliveries (
+      article_id INTEGER PRIMARY KEY REFERENCES drinews_articles(id) ON DELETE CASCADE,
+      requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      completed_at TIMESTAMPTZ,
+      closed_at TIMESTAMPTZ
+    );
+    --   status: sending（送っている・返事が無くて届いたか分からない）| sent | failed（送れていない。送り直す）| rejected（宛先が悪い）
+    CREATE TABLE IF NOT EXISTS drinews_delivery_log (
+      article_id INTEGER NOT NULL REFERENCES drinews_articles(id) ON DELETE CASCADE,
+      email TEXT NOT NULL,
+      status TEXT NOT NULL,
+      at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (article_id, email)
+    );
     -- Header image for drinews articles (public URL, viewable in email without auth)
     DO $$ BEGIN
       IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='drinews_articles' AND column_name='header_image') THEN
