@@ -420,7 +420,7 @@ async function usedCores() {
 /** ほかの重い処理が終わるのを待つ（最長 60 分）。使っているコアが半分を超えたままなら、その記録は残さない。 */
 let busy = false;
 async function quiet() {
-  for (let i = 0; ; i++) {
+  for (let i = 0; !busy; i++) {
     const used = await usedCores();
     if (used <= cores / 2) return void (peak = Math.max(peak, used));
     if (i === 0) log(`  マシンが混んでいるので待ちます（${cores} コアのうち ${used.toFixed(1)} を使用中）`);
@@ -465,5 +465,5 @@ if (arg("--save") !== undefined && !QUICK && !busy) {
   appendFileSync(HISTORY, JSON.stringify({ date: measured.slice(0, 10), measured, commit: git("rev-parse", REF), note: arg("--save"), method: METHOD, env, result: short }) + "\n");
   log(`記録しました: ${path.relative(ROOT, HISTORY)}`);
 }
-if (apps.length === 2) console.log(bad ? `\n${bad} 件が前より悪くなっています` : "\n悪くなったものはありません");
-process.exit(bad ? 1 : 0);
+if (apps.length === 2 && !busy) console.log(bad ? `\n${bad} 件が前より悪くなっています` : "\n悪くなったものはありません");
+process.exit(busy ? 2 : bad ? 1 : 0); // 混んだままなら合否を出さない
