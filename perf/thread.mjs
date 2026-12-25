@@ -340,6 +340,25 @@ const KEEP = {
     await page.waitForTimeout(1200);
     must((await attached(page)) === 1, "動画が付かない");
   },
+  "見ている未読の投稿は、既読になる": async (page) => {
+    // 未読のカードは背景に色が付く
+    const lit = (id) =>
+      page.evaluate((i) => {
+        const el = document.querySelector(i ? `[data-unread-id="${i}"]` : "[data-unread-id]");
+        const bg = el && getComputedStyle(el).backgroundColor;
+        return { id: el?.getAttribute("data-unread-id"), unread: !!bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent" };
+      }, id);
+    const { id } = await lit(null);
+    if (!id) throw new Error("未読を持つカードが無い（場面を作れていない）");
+    await page.evaluate((i) => {
+      const el = document.querySelector(`[data-unread-id="${i}"]`);
+      el.scrollIntoView({ block: "center" });
+    }, id);
+    const sent = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/posts/read", { timeout: 15000 }).catch(() => null);
+    await page.waitForTimeout(2500);
+    must(!(await lit(id)).unread, "既読にならない");
+    must((await sent)?.ok(), "既読がサーバに届かない");
+  },
   "返信が送れて、その場に出る": async (page) => {
     await go(page, 4);
     const box = page.locator(REPLY).first();
