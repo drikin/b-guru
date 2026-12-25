@@ -102,7 +102,7 @@ export async function pushDeviceOwners(): Promise<string[]> {
     `SELECT DISTINCT d.email FROM push_devices d
        JOIN agent_tokens t ON t.id = d.agent_token_id
       WHERE t.revoked_at IS NULL AND t.expires_at > now()
-        AND NOT EXISTS (SELECT 1 FROM lapsed_members l WHERE l.email = lower(d.email))`
+        AND NOT EXISTS (SELECT 1 FROM lapsed_members l WHERE l.email = lower(d.email) AND l.at > t.created_at)`
   );
   return res.rows.map((r: { email: string }) => r.email);
 }
@@ -128,8 +128,9 @@ export async function activePushDevices(emails: string[] | null): Promise<PushDe
        FROM push_devices d
        JOIN agent_tokens t ON t.id = d.agent_token_id
       WHERE t.revoked_at IS NULL AND t.expires_at > now()
-        -- 解約した人（lib/membership-sweep.ts）。鍵の失効は使ったときなので、開かない人には届き続けていた
-        AND NOT EXISTS (SELECT 1 FROM lapsed_members l WHERE l.email = lower(d.email))
+        -- 解約した人（lib/membership-sweep.ts）。鍵の失効は使ったときなので、開かない人には届き続けていた。
+        -- 印より後に出した鍵（入り直して有料と確かめた）には送る
+        AND NOT EXISTS (SELECT 1 FROM lapsed_members l WHERE l.email = lower(d.email) AND l.at > t.created_at)
         AND ($1::text[] IS NULL OR d.email = ANY($1::text[]))`,
     [emails ? emails.map((e) => e.trim().toLowerCase()) : null]
   );

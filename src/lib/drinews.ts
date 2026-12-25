@@ -384,8 +384,21 @@ export const DELIVERY_RETRY_HOURS = 24;
 const DELIVERY_GIVE_UP_AFTER = 5;
 /** 同じ人に自動で試す回数の上限。 */
 const DELIVERY_MAX_ATTEMPTS = 5;
-/** 1 人ずつの記録を始めた時。これより前に公開して記録の無い号は、送ったかどうか分からない。 */
-const DELIVERY_LOG_SINCE = Date.parse("2026-12-26T05:30:00+09:00");
+/** 1 人ずつの記録を始めた時（本番に出した後の時刻）。テストでは環境変数で動かす。 */
+const deliveryLogSince = () => new Date(process.env.DRINEWS_DELIVERY_SINCE || "2026-12-26T09:00:00+09:00");
+
+/** 記録を始める前に一度公開した号で、配信の記録が無い = 前にもう全員に送ったかもしれない。
+ *  下書きに戻して出し直しても分かるよう、最初の公開のときの告知の投稿（日時が変わらない）も見る。 */
+export async function maybeMailedBefore(articleId: number): Promise<boolean> {
+  const r = await pool.query(
+    `SELECT 1 FROM drinews_articles a
+      WHERE a.id = $1
+        AND NOT EXISTS (SELECT 1 FROM drinews_deliveries d WHERE d.article_id = a.id)
+        AND (a.published_at < $2 OR EXISTS (SELECT 1 FROM posts p WHERE p.drinews_article_id = a.id AND p.created_at < $2))`,
+    [articleId, deliveryLogSince()]
+  );
+  return r.rows.length > 0;
+}
 
 export class DrinewsDeliveryError extends Error {
   constructor(readonly code: "busy" | "already_scheduled" | "no_record" | "members_unavailable", message: string) {
@@ -404,6 +417,8 @@ export interface DeliveryResult {
   unknown: number;
   /** まだ送れていない数。後で自動で送る */
   left: number;
+  /** 送れないと分かった数（宛先の誤り・何度も失敗。前の回の分も） */
+  failed: number;
 }
 
 /** 失敗の見分け。届いていないと言い切れるときだけ、自動で送り直す（言い切れないと 2 通になりうる）。 */
@@ -411,7 +426,7 @@ function deliveryFailure(e: unknown): "failed" | "rejected" | "unknown" {
   const err = e as { message?: string; cause?: { code?: string } };
   const m = /^Mailgun error: (\d+)([\s\S]*)/.exec(err?.message ?? "");
   // 400 でも差出人の設定などの誤りは全員に共通なので、宛先の誤りだと分かるときだけ「宛先が悪い」にする
-  if (m) return m[1] === "400" && /'?to'? parameter|valid address/i.test(m[2]) ? "rejected" : "failed";
+  if (m) return m[1] === "400" && /(^|[^a-z])'?to'? parameter/i.test(m[2]) ? "rejected" : "failed";
   return ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"].includes(err?.cause?.code ?? "") ? "failed" : "unknown";
 }
 
@@ -423,7 +438,7 @@ export async function requestDrinewsEmail(article: DrinewsArticle, opts: { unkno
     // 予約で公開したもの（公開の時刻 = 予約の時刻）は、記録が無くても、そのとき全員に送っている
     if (article.scheduledAt && article.scheduledAt === article.publishedAt)
       throw new DrinewsDeliveryError("already_scheduled", "この記事は、予約の公開のときに配信済みです");
-    if (!opts.force && Date.parse(article.publishedAt ?? "") < DELIVERY_LOG_SINCE)
+    if (!opts.force && (await maybeMailedBefore(article.id)))
       throw new DrinewsDeliveryError("no_record", "この記事は配信の記録を始める前のものです。前に配信していれば、全員に 2 通目が届きます");
   }
   if (delivering.has(article.id)) throw new DrinewsDeliveryError("busy", "いま配信しているところです。終わるまでお待ちください");
@@ -482,7 +497,7 @@ export async function sendDrinewsEmail(article: DrinewsArticle, opts: { manual?:
     ];
     const mail = drinewsMail(article);
 
-    const out: DeliveryResult = { sent: 0, skipped: 0, already: recipients.length - queue.length, unknown: 0, left: 0 };
+    const out: DeliveryResult = { sent: 0, skipped: 0, already: recipients.filter((e) => log.get(e)?.status === "sent").length, unknown: 0, left: 0, failed: 0 };
     let inARow = 0;
     let stopped = "";
     let lastError = "";
@@ -526,6 +541,7 @@ export async function sendDrinewsEmail(article: DrinewsArticle, opts: { manual?:
     const end = (await pool.query(`SELECT email, status, attempts FROM drinews_delivery_log WHERE article_id = $1`, [id])).rows;
     const tried = new Map(end.map((r) => [r.email as string, r as { status: string; attempts: number }]));
     out.unknown = end.filter((r) => r.status === "unknown").length;
+    out.failed = end.filter((r) => r.status === "rejected" || (r.status === "failed" && r.attempts >= DELIVERY_MAX_ATTEMPTS)).length;
     if (stopped !== "closed") {
       out.left = recipients.filter((e) => {
         const l = tried.get(e);
@@ -533,14 +549,16 @@ export async function sendDrinewsEmail(article: DrinewsArticle, opts: { manual?:
       }).length;
       if (!out.left) await pool.query(`UPDATE drinews_deliveries SET completed_at = now() WHERE article_id = $1`, [id]);
       else if (stopped)
-        // 10・20・40・80・160 分と間隔を延ばす
+        // 1 通も送れない間は 10・20・40・80・160 分と間隔を延ばす。少しでも送れたら、たまの失敗なので 10 分後から
         await pool.query(
-          `UPDATE drinews_deliveries SET next_try_at = now() + make_interval(mins => 10 * (2 ^ LEAST(stalls, 4))::int), stalls = stalls + 1 WHERE article_id = $1`,
-          [id]
+          `UPDATE drinews_deliveries SET next_try_at = now() + make_interval(mins => CASE WHEN $2 THEN 10 ELSE 10 * (2 ^ LEAST(stalls, 4))::int END),
+                  stalls = CASE WHEN $2 THEN 0 ELSE stalls + 1 END
+            WHERE article_id = $1`,
+          [id, out.sent > 0]
         );
     }
     console.log(
-      `drinews email #${id}${opts.manual ? " (manual)" : ""}: sent=${out.sent} skipped=${out.skipped} already=${out.already} unknown=${out.unknown} left=${out.left}` +
+      `drinews email #${id}${opts.manual ? " (manual)" : ""}: sent=${out.sent} skipped=${out.skipped} already=${out.already} unknown=${out.unknown} failed=${out.failed} left=${out.left}` +
         `${stopped ? ` stopped=${stopped}` : ""}${lastError ? ` last="${lastError}"` : ""}`
     );
     return out;
@@ -666,6 +684,8 @@ export async function processScheduledDrinews(): Promise<{
   let emailsSent = 0;
 
   for (const row of due.rows) {
+    // 記録を始める前に一度公開した号の出し直し: 公開だけして、メールは本人が確かめて押すまで送らない
+    const mailedBefore = await maybeMailedBefore(row.id);
     // Atomically claim this article as published (prevents double processing), and open its delivery in the
     // same transaction: a crash right after this must not leave a published article that never gets mailed.
     const client = await pool.connect();
@@ -679,7 +699,7 @@ export async function processScheduledDrinews(): Promise<{
        RETURNING *`,
       [row.id]
       );
-      if (claimed.rows.length) await openDelivery(client, row.id);
+      if (claimed.rows.length && !mailedBefore) await openDelivery(client, row.id);
       await client.query("COMMIT");
     } catch (e) {
       await client.query("ROLLBACK").catch(() => {});
@@ -703,6 +723,10 @@ export async function processScheduledDrinews(): Promise<{
       console.error(`drinews feed post failed for #${article.id}:`, e.message);
     }
 
+    if (mailedBefore) {
+      console.error(`drinews email #${article.id}: not mailed automatically (published once before the delivery log began)`);
+      continue;
+    }
     try {
       const result = await sendDrinewsEmail(article);
       emailsSent += result.sent;

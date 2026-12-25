@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionEmail } from "@/lib/session";
-import { isDrikin, scheduleDrinews } from "@/lib/drinews";
+import { isDrikin, maybeMailedBefore, scheduleDrinews } from "@/lib/drinews";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -25,7 +25,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   try {
     const article = await scheduleDrinews(n, body.scheduledAt);
-    return NextResponse.json({ article });
+    const note = (await maybeMailedBefore(n))
+      ? "前に公開した号なので、メールは自動では送りません（全員に 2 通目が届くのを防ぐため）。送るときは、公開の後に「メール配信」を押してください"
+      : null;
+    return NextResponse.json({ article, note });
   } catch (e: any) {
     const status = e.message === "not_found_or_published" ? 404 : 500;
     return NextResponse.json(

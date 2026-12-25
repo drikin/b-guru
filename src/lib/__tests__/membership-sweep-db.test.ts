@@ -71,8 +71,14 @@ d("解約した会員のログインを終える", () => {
     await login("free@x.test", 2);
     await login("gone@x.test");
     ghost.direct["free@x.test"] = { email: "free@x.test", status: "free", subscriptions: [{ status: "canceled" }] };
+    const { whenLapsed } = await import("../personal-live");
+    const closed: string[] = [];
+    for (const e of ["free@x.test", "gone@x.test", "a@x.test"]) whenLapsed(e, () => closed.push(e));
+    expect(await sweep({ dryRun: true })).toMatchObject({ lapsed: 2 });
+    expect(closed).toEqual([]);
     expect(await sweep({ dryRun: false })).toEqual({ people: 5, lapsed: 2, pushOnly: 0, ended: 3, unsure: 0 });
     expect(await left()).toEqual(["a@x.test", "b@x.test", "c@x.test"]);
+    expect(closed.sort()).toEqual(["free@x.test", "gone@x.test"]); // 開いたままの画面の接続も切る
   });
 
   it("一覧に居なくても、直接確かめて有料なら残す。支払いが有効な人・管理者も残す", async () => {
@@ -140,6 +146,14 @@ d("解約した会員のログインを終える", () => {
     expect(await to()).toEqual([["a@x.test", "gone@x.test"], ["a@x.test", "gone@x.test"]]);
     expect(await sweep({ dryRun: false })).toMatchObject({ lapsed: 0, pushOnly: 1, ended: 0 });
     expect(await to()).toEqual([["a@x.test"], ["a@x.test"]]);
+    // アプリで入り直した（鍵は有料と確かめてから出る）: 次の掃除を待たずに届く
+    const t2 = await db.pool.query(
+      `INSERT INTO agent_tokens (token_hash, email, device_name, scopes, created_at, expires_at) VALUES ($1, 'gone@x.test', 'x', '{read}', now() + interval '1 second', now() + interval '9 days') RETURNING id`,
+      [`h2-${Math.random()}`]
+    );
+    await db.pool.query(`INSERT INTO push_devices (email, agent_token_id, apns_token, environment) VALUES ('gone@x.test', $1, 't2', 'production')`, [t2.rows[0].id]);
+    expect((await activePushDevices(null)).map((x) => x.apnsToken).sort()).toEqual(["t-a@x.test", "t2"]);
+    await db.pool.query(`DELETE FROM push_devices WHERE apns_token = 't2'`);
     ghost.list.push(paid("gone@x.test"));
     await sweep({ dryRun: false });
     expect(await to()).toEqual([["a@x.test", "gone@x.test"], ["a@x.test", "gone@x.test"]]);

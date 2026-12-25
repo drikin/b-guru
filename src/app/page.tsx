@@ -8083,7 +8083,7 @@ export default function Home() {
           return;
         }
         setDnEditing(dJson.article);
-        setDnError("18:00 JST に公開予約しました");
+        setDnError(`18:00 JST に公開予約しました${dJson.note ? `。${dJson.note}` : ""}`);
       } catch {
         setDnError("予約設定に失敗しました");
       }
@@ -8114,12 +8114,13 @@ export default function Home() {
         }
         const notes = [
           d.already ? `配信済みの ${d.already} 名には送っていません` : "",
+          d.failed ? `送れない人が ${d.failed} 名います（宛先の誤りなど）` : "",
           d.left ? `残りの ${d.left} 名には、あとで自動で送ります` : "",
           d.unknown ? `届いたか分からない人が ${d.unknown} 名います` : "",
         ].filter(Boolean);
         setDnError([`${d.sent ?? 0} 名に配信しました`, ...notes].join("。"));
       } catch {
-        setDnError("配信の結果を受け取れませんでした。送れなかった分は、あとで自動で送ります");
+        setDnError("配信の結果を受け取れませんでした。少し待ってからもう一度押すと、まだ送っていない人にだけ送ります");
       }
     },
     []

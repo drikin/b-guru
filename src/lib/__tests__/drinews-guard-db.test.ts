@@ -114,6 +114,7 @@ d("ドリ日記の守り（API と DB）", () => {
       { email: "free@test.local", status: "free" },
     ];
     vi.unstubAllEnvs();
+    vi.stubEnv("DRINEWS_DELIVERY_SINCE", "2026-12-20T00:00:00Z"); // 今日公開する号は「記録を始めた後」
     // 前のテストの予約が、次の「予約の実行」に混ざらないようにする（使い捨ての DB）
     await m.db.pool.query(`UPDATE drinews_articles SET scheduled_at = NULL`);
     await m.db.pool.query(`DELETE FROM drinews_deliveries`);
@@ -504,7 +505,7 @@ d("ドリ日記の守り（API と DB）", () => {
         if (x.to.startsWith("b")) throw new Error("Mailgun error: 503 busy");
         if (x.to.startsWith("c")) throw new Error("Mailgun error: 400 {\"message\":\"'to' parameter is not a valid address. please check documentation\"}");
       });
-      expect((await send(id)).body).toMatchObject({ sent: 1, skipped: 2, left: 1 });
+      expect((await send(id)).body).toMatchObject({ sent: 1, skipped: 2, left: 1, failed: 1 });
       mail.mockClear();
       mail.mockResolvedValue(undefined);
       expect((await cron()).emailsSent).toBe(1);
@@ -551,7 +552,7 @@ d("ドリ日記の守り（API と DB）", () => {
     it("メールの送り先ごと落ちていたら、全員は試さずに止めて、次の実行で続きから送る", async () => {
       members.list = many(30);
       // 400 でも、宛先でなく差出人の設定などの誤りは、全員に共通なので同じ扱い
-      for (const why of ["502 down", "400 from parameter is missing"]) {
+      for (const why of ["502 down", "400 from parameter is missing", "400 {\"message\":\"'from' parameter is not a valid address\"}"]) {
         const id = await article("published");
         mail.mockReset();
         mail.mockRejectedValue(new Error(`Mailgun error: ${why}`));
@@ -578,7 +579,27 @@ d("ドリ日記の守り（API と DB）", () => {
       const n = (who: string) => mail.mock.calls.filter(([x]) => x.to.startsWith(who)).length;
       expect(["m05", "m11"].map(n)).toEqual([1, 1]);
       expect(["m00", "m04"].map(n)).toEqual([5, 5]);
+      expect((await send(id)).body).toMatchObject({ sent: 0, already: 7, failed: 5, left: 0 }); // 「配信済み」に混ぜない
       expect((await row(id)).status).toBe("published");
+    });
+
+    it("たまの無応答では間隔を延ばさず、全員が 1 度は試される", async () => {
+      members.list = many(30);
+      const id = await article("published");
+      let n = 0;
+      mail.mockImplementation(async () => {
+        if (++n % 7 === 0) throw new DOMException("timeout", "TimeoutError");
+      });
+      await send(id);
+      for (let i = 0; i < 6; i++) {
+        const w = await m.db.pool.query(`SELECT extract(epoch FROM next_try_at - now()) / 60 AS min FROM drinews_deliveries WHERE article_id = $1 AND completed_at IS NULL`, [id]);
+        if (!w.rows[0]) break;
+        expect(Math.round(Number(w.rows[0].min))).toBe(10);
+        await waited();
+        await cron();
+      }
+      expect(new Set(to()).size).toBe(30);
+      expect(mail).toHaveBeenCalledTimes(30);
     });
 
     it("送っている途中で下書きに戻すと、そこで止まる", async () => {
@@ -636,6 +657,32 @@ d("ドリ日記の守り（API と DB）", () => {
       expect(r).toMatchObject({ status: 409, body: { code: "no_record" } });
       expect(mail).not.toHaveBeenCalled();
       expect((await send(id, { force: true })).body).toMatchObject({ sent: 1 });
+    });
+
+    it("前の号を下書きに戻して出し直しても、確かめずに全員へは送らない（公開し直し・予約し直し）", async () => {
+      const old = async () => {
+        const id = await article("published");
+        await m.db.pool.query(`UPDATE drinews_articles SET published_at = '2026-12-01' WHERE id = $1`, [id]);
+        await m.lib.postDrinewsToFeed((await m.lib.getDrinews(id))!);
+        await m.lib.unpublishDrinews(id);
+        return id;
+      };
+      web.email = OWNER;
+      const a = await old();
+      await m.lib.publishDrinews(a);
+      expect((await send(a)).body.code).toBe("no_record");
+
+      const b = await old();
+      const sch = await m.schedule.POST(json("POST", { scheduledAt: PAST }), P(b));
+      expect((await sch.json()).note).toContain("自動では送りません");
+      expect(await cron()).toEqual({ published: [b], emailsSent: 0 });
+      expect(await cron()).toEqual({ published: [], emailsSent: 0 });
+      expect(mail).not.toHaveBeenCalled();
+
+      // ふつうの新しい下書きの予約には、何も言わずに配信する
+      const c = await article();
+      expect((await (await m.schedule.POST(json("POST", { scheduledAt: PAST }), P(c))).json()).note).toBeNull();
+      expect(await cron()).toEqual({ published: [c], emailsSent: 1 });
     });
   });
 });
