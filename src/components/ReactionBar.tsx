@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Box, Group, Popover, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { createReactionStore, type ReactionStore } from "@/lib/reaction-store";
 import { reactorsMore, sortReactions } from "@/lib/timeline-display";
 
 /**
@@ -587,6 +588,46 @@ export function useReactions(targetType: "post" | "chat", ids: number[]) {
   }, []);
 
   return { reactions: map, setFor };
+}
+
+/**
+ * 投稿のリアクション。useReactions と同じ取り方（出ている投稿をまとめて 1 回）で、置き場だけ投稿ごとに分けたもの。
+ * 届いても呼んだ側は描き直さない。描くのは <PostReactionBar>。
+ */
+export function usePostReactionStore(ids: number[]): ReactionStore {
+  const [store] = useState(createReactionStore);
+  const key = ids.join(",");
+  useEffect(() => {
+    if (!key) return;
+    let cancelled = false;
+    fetch(`/api/reactions?targetType=post&ids=${key}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (cancelled) return;
+        const next = new Map(Object.entries((d.reactions ?? {}) as Record<string, ReactionSummary[]>).map(([k, v]) => [Number(k), v]));
+        // 急がない更新。続きの 50 件分をまとめて描いても、スクロールを止めない。
+        startTransition(() => store.setAll(next));
+      })
+      .catch(() => {
+        /* reactions are decorative — a failure must not break the feed */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [store, key]);
+  return store;
+}
+
+/** 投稿 1 件のリアクションの行。自分の投稿の分が変わったときだけ描き直す。 */
+export function PostReactionBar({ store, postId, ...bar }: { store: ReactionStore; postId: number } & Omit<ComponentProps<typeof ReactionBar>, "reactions">) {
+  const [seen, setSeen] = useState(() => ({ postId, list: store.get(postId) }));
+  useEffect(() => {
+    const read = () => setSeen((s) => (s.postId === postId && s.list === store.get(postId) ? s : { postId, list: store.get(postId) }));
+    read(); // 描いてから聞き始めるまでの間に変わった分
+    return store.subscribe(postId, read);
+  }, [store, postId]);
+  // 仮の番号から本当の番号に替わった直後は、まだ前の番号の分なので読み直す
+  return <ReactionBar {...bar} reactions={seen.postId === postId ? seen.list : store.get(postId)} />;
 }
 
 /** Load the custom emoji catalogue once per page. */

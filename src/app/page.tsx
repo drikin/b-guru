@@ -5,7 +5,7 @@ import ScriptBoard from "./neta/ScriptBoard";
 import GuestShell from "./GuestShell";
 import { useNetaUrlInfo } from "./neta/useNetaUrlInfo";
 import { isAppLoginWebView } from "@/lib/app-login-webview";
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { buildReadPayload, mergeReadState, normalizeReadIds, PG_INT_MAX } from "@/lib/read-state";
 import { sizedAvatarSrc } from "@/lib/avatar-size";
 import { AUTH_ATTEMPT_TIMEOUT_MS, earlyOrFetch, FEED_TIMEOUT_MS, withTimeout } from "@/lib/early-fetch";
@@ -53,7 +53,9 @@ import { mergeLoadedReplies, settleReply } from "@/lib/thread-replies";
 import { orderClubKeys } from "@/lib/club-order";
 import { notifJumpClub } from "@/lib/notif-jump";
 import {
+  PostReactionBar,
   ReactionBar,
+  usePostReactionStore,
   useReactions,
   useCustomEmojis,
   type ReactionSummary,
@@ -7123,6 +7125,7 @@ export default function Home() {
     // 「リロードしないとスクロールできない時が多い」）。応答なしは 20 秒で打ち切り、失敗したら 5 秒おいて
     // 読み込み中を外す（下に居れば見張りがもう一度読む。続けて叩かない）。
     let failed = false;
+    let appended = false;
     const timeout = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20000) : undefined;
     fetch(`/api/posts${q}`, { cache: "no-store", signal: timeout })
       .then((r) => {
@@ -7133,10 +7136,6 @@ export default function Home() {
         // 読み込み中に絞り込みが変わった（loadFeed が走った）なら古い条件のページは捨てる。
         if (seq !== feedSeqRef.current) return;
         const posts = d.posts ?? [];
-        setFeedPosts((prev) => [
-          ...prev,
-          ...posts.filter((np: FeedPost) => !prev.some((p) => p.id === np.id)),
-        ]);
         // ★ ページング時もサーバーの既読を適用する（同梱なので往復ゼロ増）。
         applyServerReadIds(d.readIds);
         if (posts.length > 0) {
@@ -7144,14 +7143,24 @@ export default function Home() {
             posts[posts.length - 1].lastActivityAt ??
             posts[posts.length - 1].createdAt;
         }
-        setFeedHasMore(posts.length === FEED_PAGE);
+        // 急がない更新にして、50 件を小分けに描く（一息に描くと、その間スクロールが止まる。2026-12-25）。
+        // 「読み込み中」も同じまとまりで外す。先に外すと、まだ出ていないうちに次のページを読みに行く。
+        appended = true;
+        startTransition(() => {
+          setFeedPosts((prev) => [
+            ...prev,
+            ...posts.filter((np: FeedPost) => !prev.some((p) => p.id === np.id)),
+          ]);
+          setFeedHasMore(posts.length === FEED_PAGE);
+          setFeedLoadingMore(false);
+        });
       })
       .catch(() => {
         failed = true;
       })
       .finally(() => {
         if (failed) window.setTimeout(() => setFeedLoadingMore(false), 5000);
-        else setFeedLoadingMore(false);
+        else if (!appended) setFeedLoadingMore(false);
       });
   };
 
@@ -9678,7 +9687,7 @@ export default function Home() {
 
   // ---- Reactions (posts) -------------------------------------------------
   // The ids are derived from what is on screen so the batched fetch only asks
-  // for visible posts. `useReactions` re-fetches when the id set changes.
+  // for visible posts. `usePostReactionStore` re-fetches when the id set changes.
   //
   // ★ 返信（threadReplies）も必ず含める。返信は feedPosts とは別の state なので、
   //   feedPosts だけを渡すと**返信のリアクションが一度も取得されない**。
@@ -9709,10 +9718,7 @@ export default function Home() {
     // tempId（int32 を超える楽観 ID）を落とす。上限は read-state.ts が正本。
     return Array.from(new Set(ids)).filter((id) => id > 0 && id <= PG_INT_MAX);
   }, [feedPosts, threadReplies, profilePosts]);
-  const { reactions: postReactions, setFor: setPostReactions } = useReactions(
-    "post",
-    feedPostIds
-  );
+  const reactionStore = usePostReactionStore(feedPostIds);
   const { emojis: customEmojis, reload: reloadCustomEmojis } = useCustomEmojis();
 
   // The name shown for ME in a reaction's 「付けた人」 list until the server answers. Never the
@@ -9724,10 +9730,10 @@ export default function Home() {
   // request is corrected by the next fetch rather than left wrong.
   const handleToggleReaction = useCallback(
     (postId: number, emoji: string) => {
-      const current = postReactions[postId] ?? [];
+      const current = reactionStore.get(postId);
       // 自分が付けていれば外す・まだなら足す（lib/reaction-optimistic.ts）。
       const optimistic: ReactionSummary[] = toggleReactionOptimistic(current, emoji, myReactorName);
-      setPostReactions(postId, optimistic);
+      reactionStore.setFor(postId, optimistic);
 
       fetch("/api/reactions", {
         method: "POST",
@@ -9737,15 +9743,15 @@ export default function Home() {
         .then(async (r) => {
           const d = await r.json();
           if (!r.ok) throw new Error(d.error || "リアクションに失敗しました");
-          setPostReactions(postId, d.reactions ?? []);
+          reactionStore.setFor(postId, d.reactions ?? []);
         })
         .catch((err) => {
           setActionError(err.message);
           // Roll back to the pre-toggle state so the UI never lies.
-          setPostReactions(postId, current);
+          reactionStore.setFor(postId, current);
         });
     },
-    [postReactions, setPostReactions, myReactorName]
+    [reactionStore, myReactorName]
   );
 
   const handleDeleteEmoji = useCallback(
@@ -9772,10 +9778,12 @@ export default function Home() {
   );
 
   // One row per post, built once here so every PostCard gets the same wiring.
+  // ★ リアクションの中身に依存させない。ここが作り直されると、一覧の全カードが描き直される。
   const renderReactionBar = useCallback(
     (postId: number, compact?: boolean) => (
-      <ReactionBar
-        reactions={postReactions[postId] ?? []}
+      <PostReactionBar
+        store={reactionStore}
+        postId={postId}
         customEmojis={customEmojis}
         onToggle={(emoji) => handleToggleReaction(postId, emoji)}
         onRegisterEmoji={auth ? handleRegisterEmoji : undefined}
@@ -9783,7 +9791,7 @@ export default function Home() {
         compact={compact}
       />
     ),
-    [postReactions, customEmojis, handleToggleReaction, handleRegisterEmoji, handleDeleteEmoji, auth]
+    [reactionStore, customEmojis, handleToggleReaction, handleRegisterEmoji, handleDeleteEmoji, auth]
   );
 
   // ---- Reactions (chat) --------------------------------------------------
