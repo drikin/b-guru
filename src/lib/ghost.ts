@@ -86,10 +86,11 @@ export interface GhostMember {
  * applies its 24 h grace).
  */
 export async function findMemberByEmail(
-  email: string
+  email: string,
+  opts: { fresh?: boolean } = {} // fresh = 覚えている答えを使わず、必ず Ghost に聞く
 ): Promise<GhostMember | null> {
   // Try cache first (populated by listMembers or a prior findMemberByEmail)
-  const cached = getCachedMembers();
+  const cached = opts.fresh ? null : getCachedMembers();
   if (cached) {
     const hit = memberByEmail.get(email.toLowerCase());
     if (hit) return hit;

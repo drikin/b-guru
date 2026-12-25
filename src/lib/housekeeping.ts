@@ -71,8 +71,8 @@ export function ensureHousekeeping(): void {
       .catch((e) => console.error("[bsm] camera housekeeping error:", (e as Error)?.message))
       .then(() => endLapsedSessions({ dryRun: LAPSED_DRY_RUN }))
       .then((r) => {
-        if (r.lapsed || r.skipped)
-          console.log(`[bsm] lapsed members${LAPSED_DRY_RUN ? " (count only)" : ""}: ${r.lapsed} of ${r.people} people, ended ${r.ended} sessions${r.skipped ? `, skipped: ${r.skipped}` : ""}`);
+        if (LAPSED_DRY_RUN || r.lapsed || r.skipped)
+          console.log(`[bsm] lapsed members${LAPSED_DRY_RUN ? " (count only)" : ""}: ${r.lapsed} of ${r.people} people (+${r.pushOnly} push only, ${r.unsure} unsure), ended ${r.ended} sessions${r.skipped ? `, skipped: ${r.skipped}` : ""}`);
       })
       .catch((e) => console.error("[bsm] membership sweep error:", (e as Error)?.message));
   run();

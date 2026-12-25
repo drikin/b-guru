@@ -11,7 +11,7 @@ import {
 } from "@/lib/presence";
 import { ensureChatSweeper } from "@/lib/chat";
 import { ensureTrendSweeper } from "@/lib/trends";
-import { personalBus, personalKey, type PersonalEvent } from "@/lib/personal-live";
+import { offLapsed, personalBus, personalKey, whenLapsed, type PersonalEvent } from "@/lib/personal-live";
 import { shogiEnabledFor } from "@/lib/shogi";
 import { commentaryEnabledFor } from "@/lib/shogi-commentary-store";
 import { minigameEnabledFor } from "@/lib/minigame";
@@ -72,6 +72,7 @@ export async function GET(req: NextRequest) {
   let send: (event: LiveEvent | { type: "ping" }) => void = () => {};
   let heartbeat: ReturnType<typeof setInterval> | null = null;
   let disconnected = false;
+  let onLapsed: () => void = () => {};
   let leaveRoom: () => void = () => {};
 
   // Guard against duplicate teardown: both the stream's cancel() and the
@@ -87,6 +88,7 @@ export async function GET(req: NextRequest) {
     liveBus.off("change", send);
     if (shogiKey && onPersonal) personalBus.off(shogiKey, onPersonal);
     if (heartbeat) clearInterval(heartbeat);
+    offLapsed(email, onLapsed);
   };
 
   const stream = new ReadableStream<Uint8Array>({
@@ -165,6 +167,16 @@ export async function GET(req: NextRequest) {
       }, 25000);
 
       liveBus.on("change", send);
+      // 解約してログインを終えたら、開いたままの画面にも流さない（つなぎ直しは 401）
+      onLapsed = () => {
+        disconnect();
+        try {
+          controller.close();
+        } catch {
+          // already closed
+        }
+      };
+      whenLapsed(email, onLapsed);
       if (shogiKey) {
         onPersonal = (ev) => {
           if (ev.type === "shogi" ? !shogiOn : ev.type === "minigame" ? !minigameOn : ev.type === "dm" ? !dmOn : ev.type === "gdm" ? !gdmOn : true) return;

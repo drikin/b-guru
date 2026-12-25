@@ -11,18 +11,25 @@ if (URL_) process.env.DATABASE_URL = URL_;
 const d = URL_ ? describe : describe.skip;
 
 type G = { email: string; status: string; subscriptions?: { status: string }[] };
-const ghost = vi.hoisted(() => ({ list: [] as G[], direct: {} as Record<string, G | null>, down: null as null | "list" | "one" }));
-vi.mock("../ghost", async (orig) => ({
-  ...(await orig<typeof import("../ghost")>()), // 有料かどうかの判定は本物
-  listMembers: async () => {
-    if (ghost.down === "list") throw new Error("Ghost に届きません");
-    return ghost.list;
-  },
-  findMemberByEmail: async (e: string) => {
-    if (ghost.down === "one") throw new Error("Ghost に届きません");
-    return ghost.direct[e] ?? ghost.list.find((m) => m.email.toLowerCase() === e) ?? null;
-  },
-}));
+const ghost = vi.hoisted(() => ({ list: [] as G[], direct: {} as Record<string, G | null | number>, down: null as null | "list" | "one", during: null as null | (() => Promise<unknown>) }));
+vi.mock("../ghost", async (orig) => {
+  const real = await orig<typeof import("../ghost")>(); // 有料かどうかの判定は本物
+  return {
+    ...real,
+    listMembers: async () => {
+      if (ghost.down === "list") throw new Error("Ghost に届きません");
+      return ghost.list;
+    },
+    findMemberByEmail: async (e: string, opts?: { fresh?: boolean }) => {
+      expect(opts?.fresh).toBe(true); // 覚えている答え（最大 60 秒前）で終えない
+      if (ghost.down === "one") throw new real.GhostUnavailableError("届きません", true);
+      await ghost.during?.();
+      const g = ghost.direct[e];
+      if (typeof g === "number") throw new real.GhostUnavailableError("4xx", false, g);
+      return g ?? ghost.list.find((m) => m.email.toLowerCase() === e) ?? null;
+    },
+  };
+});
 const pushed = vi.hoisted(() => [] as string[]);
 vi.mock("web-push", () => {
   const m = { setVapidDetails: () => {}, sendNotification: async (s: { endpoint: string }) => void pushed.push(s.endpoint) };
@@ -46,13 +53,16 @@ d("解約した会員のログインを終える", () => {
     db = await import("../db");
     sweep = (await import("../membership-sweep")).endLapsedSessions;
     await db.initSchema();
-  });
+  }, 60_000);
   beforeEach(async () => {
     await db.pool.query(`DELETE FROM sessions`);
     await db.pool.query(`DELETE FROM lapsed_members`);
     ghost.list = [paid("a@x.test"), paid("B@x.test"), paid("c@x.test")];
     ghost.direct = {};
     ghost.down = null;
+    ghost.during = null;
+    await db.pool.query(`DELETE FROM push_subscriptions`);
+    await db.pool.query(`DELETE FROM push_devices`);
     pushed.length = 0;
     for (const e of ["a@x.test", "b@x.test", "c@x.test"]) await login(e);
   });
@@ -61,7 +71,7 @@ d("解約した会員のログインを終える", () => {
     await login("free@x.test", 2);
     await login("gone@x.test");
     ghost.direct["free@x.test"] = { email: "free@x.test", status: "free", subscriptions: [{ status: "canceled" }] };
-    expect(await sweep({ dryRun: false })).toEqual({ people: 5, lapsed: 2, ended: 3 });
+    expect(await sweep({ dryRun: false })).toEqual({ people: 5, lapsed: 2, pushOnly: 0, ended: 3, unsure: 0 });
     expect(await left()).toEqual(["a@x.test", "b@x.test", "c@x.test"]);
   });
 
@@ -71,7 +81,7 @@ d("解約した会員のログインを終える", () => {
     await login("drikin@gmail.com");
     ghost.direct["new@x.test"] = paid("new@x.test");
     ghost.direct["comped@x.test"] = { email: "comped@x.test", status: "comped", subscriptions: [{ status: "active" }] };
-    expect(await sweep({ dryRun: false })).toEqual({ people: 6, lapsed: 0, ended: 0 });
+    expect(await sweep({ dryRun: false })).toEqual({ people: 6, lapsed: 0, pushOnly: 0, ended: 0, unsure: 0 });
     expect(await left()).toHaveLength(6);
   });
 
@@ -89,9 +99,55 @@ d("解約した会員のログインを終える", () => {
     expect(await left()).toHaveLength(4);
   });
 
+  it("一覧に載っていても、有料でなければ終える", async () => {
+    await login("comped@x.test");
+    ghost.list.push({ email: "comped@x.test", status: "comped", subscriptions: [] });
+    expect((await sweep({ dryRun: false })).lapsed).toBe(1);
+    expect(await left()).toHaveLength(3);
+  });
+
+  it("1 人の問い合わせだけがおかしいときは、その人を残してほかを終える。鍵の誤りなら全体を止める", async () => {
+    await login("odd@x.test");
+    await login("gone@x.test");
+    ghost.direct["odd@x.test"] = 422;
+    expect(await sweep({ dryRun: false })).toMatchObject({ lapsed: 1, unsure: 1, ended: 1 });
+    expect(await left()).toContain("odd@x.test");
+    ghost.direct["odd@x.test"] = 401;
+    expect((await sweep({ dryRun: false })).skipped).toBe("ghost");
+  });
+
+  it("確かめている間に入り直した人のログインは残る", async () => {
+    await login("back@x.test");
+    ghost.during = async () => {
+      ghost.during = null;
+      await db.pool.query(`INSERT INTO sessions (token, email, expires_at) VALUES ('new-login', 'back@x.test', now() + interval '30 days')`);
+    };
+    expect((await sweep({ dryRun: false })).ended).toBe(1);
+    expect((await db.pool.query(`SELECT token FROM sessions WHERE email = 'back@x.test'`)).rows).toEqual([{ token: "new-login" }]);
+  });
+
+  it("先にログアウトしていた解約者にも、ブラウザとアプリの通知を止める。戻ってきたら印を消す", async () => {
+    const { activePushDevices, pushDeviceOwners } = await import("../push-devices");
+    await db.pool.query(`INSERT INTO push_subscriptions (email, endpoint, p256dh, auth) VALUES ('gone@x.test', 'web', 'k', 'k')`);
+    for (const e of ["gone@x.test", "a@x.test"]) {
+      const t = await db.pool.query(
+        `INSERT INTO agent_tokens (token_hash, email, device_name, scopes, expires_at) VALUES ($1, $2, 'x', '{read}', now() + interval '9 days') RETURNING id`,
+        [`h-${e}-${Math.random()}`, e]
+      );
+      await db.pool.query(`INSERT INTO push_devices (email, agent_token_id, apns_token, environment) VALUES ($1, $2, $3, 'production')`, [e, t.rows[0].id, `t-${e}`]);
+    }
+    const to = async () => [(await activePushDevices(null)).map((x) => x.email).sort(), (await pushDeviceOwners()).sort()];
+    expect(await to()).toEqual([["a@x.test", "gone@x.test"], ["a@x.test", "gone@x.test"]]);
+    expect(await sweep({ dryRun: false })).toMatchObject({ lapsed: 0, pushOnly: 1, ended: 0 });
+    expect(await to()).toEqual([["a@x.test"], ["a@x.test"]]);
+    ghost.list.push(paid("gone@x.test"));
+    await sweep({ dryRun: false });
+    expect(await to()).toEqual([["a@x.test", "gone@x.test"], ["a@x.test", "gone@x.test"]]);
+  });
+
   it("数えるだけのときは、何も変えない", async () => {
     await login("gone@x.test");
-    expect(await sweep({ dryRun: true })).toEqual({ people: 4, lapsed: 1, ended: 0 });
+    expect(await sweep({ dryRun: true })).toEqual({ people: 4, lapsed: 1, pushOnly: 0, ended: 0, unsure: 0 });
     expect(await left()).toHaveLength(4);
     expect((await db.pool.query(`SELECT 1 FROM lapsed_members`)).rows).toHaveLength(0);
   });
@@ -100,7 +156,7 @@ d("解約した会員のログインを終える", () => {
     vi.stubEnv("WEB_PUSH_PUBLIC_KEY", "x");
     vi.stubEnv("WEB_PUSH_PRIVATE_KEY", "x");
     const { sendWebPush } = await import("../push");
-    await db.pool.query(`DELETE FROM push_subscriptions`);
+    ghost.direct["idle@x.test"] = paid("idle@x.test");
     for (const e of ["a@x.test", "gone@x.test", "idle@x.test"])
       await db.pool.query(`INSERT INTO push_subscriptions (email, endpoint, p256dh, auth) VALUES ($1, $1, 'k', 'k')`, [e]);
     const send = async () => {

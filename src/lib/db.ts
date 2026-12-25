@@ -110,13 +110,17 @@ export async function initSchema() {
       article_id INTEGER PRIMARY KEY REFERENCES drinews_articles(id) ON DELETE CASCADE,
       requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       completed_at TIMESTAMPTZ,
-      closed_at TIMESTAMPTZ
+      closed_at TIMESTAMPTZ,
+      next_try_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      stalls INTEGER NOT NULL DEFAULT 0
     );
-    --   status: sending（送っている・返事が無くて届いたか分からない）| sent | failed（送れていない。送り直す）| rejected（宛先が悪い）
+    --   next_try_at・stalls = 障害で止まったら、間隔を延ばしながら続ける
+    --   status: sending | sent | failed（送れていない。送り直す）| rejected（宛先が悪い）| unknown（返事が無く、届いたか分からない）
     CREATE TABLE IF NOT EXISTS drinews_delivery_log (
       article_id INTEGER NOT NULL REFERENCES drinews_articles(id) ON DELETE CASCADE,
       email TEXT NOT NULL,
       status TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 1,
       at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (article_id, email)
     );

@@ -8095,21 +8095,31 @@ export default function Home() {
     async (id: number) => {
       if (!window.confirm("まだ届いていない会員全員にメール配信しますか？")) return;
       setDnError(null);
+      const post = async (opts: { unknown?: boolean; force?: boolean }) => {
+        const r = await fetch(`/api/drinews/${id}/send`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(opts),
+        });
+        return { ok: r.ok, d: await r.json() };
+      };
       try {
-        const r = await fetch(`/api/drinews/${id}/send`, { method: "POST" });
-        const d = await r.json();
-        if (!r.ok) {
+        let { ok, d } = await post({});
+        if (d.code === "no_record" && window.confirm(`${d.error}。それでも送りますか？`)) ({ ok, d } = await post({ force: true }));
+        if (ok && d.unknown && !d.left && window.confirm(`届いたか分からない人が ${d.unknown} 名います。送り直しますか？（2 通届く人がいるかもしれません）`))
+          ({ ok, d } = await post({ unknown: true }));
+        if (!ok) {
           setDnError(d.error || "配信に失敗しました");
-        } else {
-          const again = d.retry ? `。送れなかった分は、あとで自動で送り直します` : "";
-          setDnError(
-            !d.sent && !d.skipped
-              ? `全員に配信済みです（${d.already ?? 0} 名）。同じ人には 2 通目を送りません`
-              : `${d.sent ?? 0} 名に配信しました${d.already ? `（配信済みの ${d.already} 名には送っていません）` : ""}${d.skipped ? `（失敗 ${d.skipped}）` : ""}${again}`
-          );
+          return;
         }
+        const notes = [
+          d.already ? `配信済みの ${d.already} 名には送っていません` : "",
+          d.left ? `残りの ${d.left} 名には、あとで自動で送ります` : "",
+          d.unknown ? `届いたか分からない人が ${d.unknown} 名います` : "",
+        ].filter(Boolean);
+        setDnError([`${d.sent ?? 0} 名に配信しました`, ...notes].join("。"));
       } catch {
-        setDnError("配信に失敗しました");
+        setDnError("配信の結果を受け取れませんでした。送れなかった分は、あとで自動で送ります");
       }
     },
     []

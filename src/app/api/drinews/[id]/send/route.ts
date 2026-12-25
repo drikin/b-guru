@@ -21,12 +21,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: "公開済みの記事のみ配信できます" }, { status: 400 });
   }
 
+  // 画面で確かめてからだけ付く印（届いたか分からない人にも送る・記録を始める前の号でも送る）
+  const body = (await req.json().catch(() => null)) as { unknown?: unknown; force?: unknown } | null;
   try {
-    const result = await requestDrinewsEmail(article);
+    const result = await requestDrinewsEmail(article, { unknown: body?.unknown === true, force: body?.force === true });
     return NextResponse.json(result);
   } catch (e: any) {
     if (e instanceof DrinewsDeliveryError) {
-      return NextResponse.json({ error: e.message }, { status: e.code === "members_unavailable" ? 503 : 409 });
+      return NextResponse.json({ error: e.message, code: e.code }, { status: e.code === "members_unavailable" ? 503 : 409 });
     }
     console.error("drinews send:", e.message);
     return NextResponse.json({ error: `配信に失敗しました: ${e.message}` }, { status: 500 });

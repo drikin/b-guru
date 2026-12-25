@@ -23,6 +23,7 @@ vi.mock("@/lib/session", () => ({
 
 import { GET } from "@/app/api/posts/stream/route";
 import { liveBus } from "../live";
+import { emitLapsed } from "../personal-live";
 
 const listeners = () => liveBus.listenerCount("change");
 const open = (signal: AbortSignal, method = "GET") => GET(new NextRequest("http://x/api/posts/stream", { signal, method }));
@@ -53,6 +54,22 @@ describe("GET /api/posts/stream", () => {
       await open(ac.signal);
     }
     expect(listeners()).toBe(before);
+  });
+
+  it("解約してログインを終えたら、開いたままの接続も切れて、その後の知らせは届かない（ほかの人はそのまま）", async () => {
+    const before = listeners();
+    const res = await open(new AbortController().signal);
+    const reader = res.body!.getReader();
+    emitLapsed("someone-else@example.com");
+    expect(listeners()).toBe(before + 1);
+    emitLapsed("ME@example.com");
+    expect(listeners()).toBe(before);
+    expect(room).toEqual({ stay: 1, left: 1 });
+    liveBus.emit("change", { type: "chat", action: "delete", message: { id: 1 } });
+    let text = "";
+    for (let r = await reader.read(); !r.done; r = await reader.read()) text += new TextDecoder().decode(r.value);
+    expect(text).not.toContain("event: chat");
+    emitLapsed("me@example.com"); // 2 回来ても落ちない
   });
 
   it("HEAD は聞き手を作らない", async () => {

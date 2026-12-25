@@ -374,54 +374,67 @@ export async function getDrinewsAuthor(id: number): Promise<string | null> {
   return res.rows.length ? res.rows[0].author_email : null;
 }
 
-/** 配信がいま走っている記事（1 プロセスなのでメモリで足りる。切れた後の続きは DB の記録で分かる）。 */
-const delivering = new Set<number>();
+/** 配信がいま走っている記事（1 プロセスなのでメモリで足りる。切れた後の続きは DB の記録で分かる）。
+ *  モジュールが別々に読まれても 1 つになるよう globalThis に置く。 */
+const g = globalThis as unknown as { __drinewsDelivering?: Set<number> };
+const delivering = (g.__drinewsDelivering ??= new Set<number>());
 /** 頼まれてからこの時間は、送れなかった分を自動で送り直す。古い号が突然届かないように切る。 */
 export const DELIVERY_RETRY_HOURS = 24;
 /** 続けてこの数だけ失敗したら、送り先ごと落ちているとみて今回はやめる（次の実行で続きから）。 */
 const DELIVERY_GIVE_UP_AFTER = 5;
+/** 同じ人に自動で試す回数の上限。 */
+const DELIVERY_MAX_ATTEMPTS = 5;
+/** 1 人ずつの記録を始めた時。これより前に公開して記録の無い号は、送ったかどうか分からない。 */
+const DELIVERY_LOG_SINCE = Date.parse("2026-12-26T05:30:00+09:00");
 
 export class DrinewsDeliveryError extends Error {
-  constructor(readonly code: "busy" | "already_scheduled" | "members_unavailable", message: string) {
+  constructor(readonly code: "busy" | "already_scheduled" | "no_record" | "members_unavailable", message: string) {
     super(message);
   }
 }
 
 export interface DeliveryResult {
+  /** 今回送った数 */
   sent: number;
-  /** 送れなかった数（retry を含む） */
+  /** 今回送れなかった数（retry・宛先の誤り・届いたか不明） */
   skipped: number;
-  /** skipped のうち、後で自動で送り直す数 */
-  retry: number;
   /** 前に送ってあるので送らなかった数 */
   already: number;
+  /** 届いたか分からない人の数（前の回の分も） */
+  unknown: number;
+  /** まだ送れていない数。後で自動で送る */
+  left: number;
 }
 
-/** 失敗したとき、相手に届いていないと言い切れるか。言い切れなければ送り直さない（2 通になりうる）。 */
-function deliveryFailure(e: unknown): "failed" | "rejected" | "sending" {
-  const err = e as { message?: string; name?: string; cause?: { code?: string } };
-  const status = Number(/^Mailgun error: (\d+)/.exec(err?.message ?? "")?.[1] ?? 0);
-  if (status) return status === 400 ? "rejected" : "failed"; // 400 = 宛先が悪い。401・429・5xx は受け付けられていない
-  const code = err?.cause?.code ?? "";
-  return ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"].includes(code) ? "failed" : "sending";
+/** 失敗の見分け。届いていないと言い切れるときだけ、自動で送り直す（言い切れないと 2 通になりうる）。 */
+function deliveryFailure(e: unknown): "failed" | "rejected" | "unknown" {
+  const err = e as { message?: string; cause?: { code?: string } };
+  const m = /^Mailgun error: (\d+)([\s\S]*)/.exec(err?.message ?? "");
+  // 400 でも差出人の設定などの誤りは全員に共通なので、宛先の誤りだと分かるときだけ「宛先が悪い」にする
+  if (m) return m[1] === "400" && /'?to'? parameter|valid address/i.test(m[2]) ? "rejected" : "failed";
+  return ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"].includes(err?.cause?.code ?? "") ? "failed" : "unknown";
 }
 
-/** 手動の配信（📧 メール配信）。まだ送っていない人にだけ送る。 */
-export async function requestDrinewsEmail(article: DrinewsArticle): Promise<DeliveryResult> {
+/** 手動の配信（📧 メール配信）。まだ送っていない人にだけ送る。
+ *  unknown = 届いたか分からない人にも送る、force = 記録を始める前の号でも送る（どちらも画面で確かめてから）。 */
+export async function requestDrinewsEmail(article: DrinewsArticle, opts: { unknown?: boolean; force?: boolean } = {}): Promise<DeliveryResult> {
   const known = await pool.query(`SELECT 1 FROM drinews_deliveries WHERE article_id = $1`, [article.id]);
-  // 1 人ずつの記録を始める前（2026-12-25）の号: 予約で公開したもの（公開の時刻 = 予約の時刻）は、そのとき全員に送っている
-  if (!known.rows[0] && article.scheduledAt && article.scheduledAt === article.publishedAt) {
-    throw new DrinewsDeliveryError("already_scheduled", "この記事は、予約の公開のときに配信済みです");
+  if (!known.rows[0]) {
+    // 予約で公開したもの（公開の時刻 = 予約の時刻）は、記録が無くても、そのとき全員に送っている
+    if (article.scheduledAt && article.scheduledAt === article.publishedAt)
+      throw new DrinewsDeliveryError("already_scheduled", "この記事は、予約の公開のときに配信済みです");
+    if (!opts.force && Date.parse(article.publishedAt ?? "") < DELIVERY_LOG_SINCE)
+      throw new DrinewsDeliveryError("no_record", "この記事は配信の記録を始める前のものです。前に配信していれば、全員に 2 通目が届きます");
   }
   if (delivering.has(article.id)) throw new DrinewsDeliveryError("busy", "いま配信しているところです。終わるまでお待ちください");
   await openDelivery(pool, article.id);
-  return sendDrinewsEmail(article);
+  return sendDrinewsEmail(article, { manual: true, unknown: opts.unknown });
 }
 
 async function openDelivery(db: Pick<typeof pool, "query">, articleId: number): Promise<void> {
   await db.query(
     `INSERT INTO drinews_deliveries (article_id) VALUES ($1)
-     ON CONFLICT (article_id) DO UPDATE SET requested_at = now(), completed_at = NULL, closed_at = NULL`,
+     ON CONFLICT (article_id) DO UPDATE SET requested_at = now(), completed_at = NULL, closed_at = NULL, next_try_at = now(), stalls = 0`,
     [articleId]
   );
 }
@@ -432,9 +445,10 @@ async function openDelivery(db: Pick<typeof pool, "query">, articleId: number): 
  * 1 人ごとに「送る」と記録してから送るので、二度押し・予約と手動・再起動の後でも同じ人には 1 通だけ。
  * 送り終えるまで drinews_deliveries が開いたままになり、processScheduledDrinews が続きを送る。
  */
-export async function sendDrinewsEmail(article: DrinewsArticle): Promise<DeliveryResult> {
+export async function sendDrinewsEmail(article: DrinewsArticle, opts: { manual?: boolean; unknown?: boolean } = {}): Promise<DeliveryResult> {
   if (delivering.has(article.id)) throw new DrinewsDeliveryError("busy", "いま配信しているところです。終わるまでお待ちください");
   delivering.add(article.id);
+  const id = article.id;
   try {
     const { listMembers, isPaidMember } = await import("./ghost");
     const { sendEmail } = await import("./mailgun");
@@ -445,33 +459,48 @@ export async function sendDrinewsEmail(article: DrinewsArticle): Promise<Deliver
       recipients = [...new Set(members.filter(isPaidMember).map((m) => m.email.trim().toLowerCase()))];
       if (!recipients.length) throw new Error("有料会員が 0 人と返ってきた");
     } catch (e) {
-      console.error(`drinews email #${article.id}: members unavailable:`, (e as Error)?.message);
+      console.error(`drinews email #${id}: members unavailable, will retry:`, (e as Error)?.message);
       throw new DrinewsDeliveryError(
         "members_unavailable",
         `会員の一覧を取れないので（Ghost が応答していません）、まだ送っていません。復旧したら自動で送ります（${DELIVERY_RETRY_HOURS} 時間まで）`
       );
     }
-    const done = new Set(
-      (await pool.query(`SELECT email FROM drinews_delivery_log WHERE article_id = $1 AND status <> 'failed'`, [article.id])).rows.map((r) => r.email)
+    // 前の回が途中で切れた（再起動など）: 送っていた 1 人は、届いたか分からない
+    await pool.query(`UPDATE drinews_delivery_log SET status = 'unknown' WHERE article_id = $1 AND status = 'sending'`, [id]);
+    if (opts.unknown) await pool.query(`UPDATE drinews_delivery_log SET status = 'failed' WHERE article_id = $1 AND status = 'unknown'`, [id]);
+    const log = new Map<string, { status: string; attempts: number; at: Date }>(
+      (await pool.query(`SELECT email, status, attempts, at FROM drinews_delivery_log WHERE article_id = $1`, [id])).rows.map((r) => [r.email, r])
     );
+    const again = (e: string) => {
+      const l = log.get(e);
+      return l?.status === "failed" && (opts.manual || l.attempts < DELIVERY_MAX_ATTEMPTS);
+    };
+    // まだ試していない人が先。失敗した人は古い順に後ろ（いつも失敗する人が先頭にいても、残りに届くように）
+    const queue = [
+      ...recipients.filter((e) => !log.has(e)),
+      ...recipients.filter(again).sort((a, b) => log.get(a)!.at.getTime() - log.get(b)!.at.getTime()),
+    ];
     const mail = drinewsMail(article);
 
-    const out: DeliveryResult = { sent: 0, skipped: 0, retry: 0, already: 0 };
+    const out: DeliveryResult = { sent: 0, skipped: 0, already: recipients.length - queue.length, unknown: 0, left: 0 };
     let inARow = 0;
-    let stopped = false;
-    for (const to of recipients) {
-      const claimed =
-        !done.has(to) &&
-        (
-          await pool.query(
-            `INSERT INTO drinews_delivery_log (article_id, email, status) VALUES ($1, $2, 'sending')
-             ON CONFLICT (article_id, email) DO UPDATE SET status = 'sending', at = now()
-               WHERE drinews_delivery_log.status = 'failed'
-             RETURNING email`,
-            [article.id, to]
-          )
-        ).rows.length > 0;
-      if (!claimed) {
+    let stopped = "";
+    let lastError = "";
+    for (const to of queue) {
+      // 下書きに戻した・消したら、そこで止める
+      const open = await pool.query(`SELECT 1 FROM drinews_deliveries WHERE article_id = $1 AND closed_at IS NULL`, [id]);
+      if (!open.rows[0]) {
+        stopped = "closed";
+        break;
+      }
+      const claimed = await pool.query(
+        `INSERT INTO drinews_delivery_log (article_id, email, status) VALUES ($1, $2, 'sending')
+         ON CONFLICT (article_id, email) DO UPDATE SET status = 'sending', attempts = drinews_delivery_log.attempts + 1, at = now()
+           WHERE drinews_delivery_log.status = 'failed'
+         RETURNING email`,
+        [id, to]
+      );
+      if (!claimed.rows.length) {
         out.already++;
         continue;
       }
@@ -482,32 +511,56 @@ export async function sendDrinewsEmail(article: DrinewsArticle): Promise<Deliver
         inARow = 0;
       } catch (e) {
         status = deliveryFailure(e);
+        lastError = String((e as Error)?.message ?? e).split(to).join("***").slice(0, 160);
         out.skipped++;
-        if (status === "failed") out.retry++;
-        if (status !== "rejected") inARow++;
+        inARow++;
       }
-      await pool.query(`UPDATE drinews_delivery_log SET status = $3, at = now() WHERE article_id = $1 AND email = $2`, [article.id, to, status]);
-      if (inARow >= DELIVERY_GIVE_UP_AFTER) {
-        stopped = true;
+      await pool.query(`UPDATE drinews_delivery_log SET status = $3, at = now() WHERE article_id = $1 AND email = $2`, [id, to, status]);
+      // 返事が来ないときは、届いたか分からない人を増やさないよう、すぐ止める
+      if (status === "unknown" || inARow >= DELIVERY_GIVE_UP_AFTER) {
+        stopped = status === "unknown" ? "no_answer" : "failing";
         break;
       }
     }
-    if (!stopped && !out.retry) {
-      await pool.query(`UPDATE drinews_deliveries SET completed_at = now() WHERE article_id = $1`, [article.id]);
+
+    const end = (await pool.query(`SELECT email, status, attempts FROM drinews_delivery_log WHERE article_id = $1`, [id])).rows;
+    const tried = new Map(end.map((r) => [r.email as string, r as { status: string; attempts: number }]));
+    out.unknown = end.filter((r) => r.status === "unknown").length;
+    if (stopped !== "closed") {
+      out.left = recipients.filter((e) => {
+        const l = tried.get(e);
+        return !l || (l.status === "failed" && l.attempts < DELIVERY_MAX_ATTEMPTS);
+      }).length;
+      if (!out.left) await pool.query(`UPDATE drinews_deliveries SET completed_at = now() WHERE article_id = $1`, [id]);
+      else if (stopped)
+        // 10・20・40・80・160 分と間隔を延ばす
+        await pool.query(
+          `UPDATE drinews_deliveries SET next_try_at = now() + make_interval(mins => 10 * (2 ^ LEAST(stalls, 4))::int), stalls = stalls + 1 WHERE article_id = $1`,
+          [id]
+        );
     }
-    if (stopped) out.retry = Math.max(out.retry, 1);
+    console.log(
+      `drinews email #${id}${opts.manual ? " (manual)" : ""}: sent=${out.sent} skipped=${out.skipped} already=${out.already} unknown=${out.unknown} left=${out.left}` +
+        `${stopped ? ` stopped=${stopped}` : ""}${lastError ? ` last="${lastError}"` : ""}`
+    );
     return out;
   } finally {
-    delivering.delete(article.id);
+    delivering.delete(id);
   }
 }
 
 /** 送り終えていない配信の続き。頼まれてから DELIVERY_RETRY_HOURS まで、公開中の記事だけ。 */
 async function resumeDeliveries(skip: ReadonlySet<number>): Promise<number> {
+  const old = await pool.query(
+    `UPDATE drinews_deliveries SET closed_at = now()
+     WHERE completed_at IS NULL AND closed_at IS NULL AND requested_at <= now() - make_interval(hours => $1) RETURNING article_id`,
+    [DELIVERY_RETRY_HOURS]
+  );
+  for (const r of old.rows) console.error(`drinews email #${r.article_id}: gave up after ${DELIVERY_RETRY_HOURS} hours — some members did not get it`);
   const open = await pool.query(
     `SELECT a.* FROM drinews_deliveries d JOIN drinews_articles a ON a.id = d.article_id
      WHERE d.completed_at IS NULL AND d.closed_at IS NULL AND a.status = 'published'
-       AND d.requested_at > now() - make_interval(hours => $1)
+       AND d.requested_at > now() - make_interval(hours => $1) AND d.next_try_at <= now()
      ORDER BY d.requested_at`,
     [DELIVERY_RETRY_HOURS]
   );
@@ -515,9 +568,7 @@ async function resumeDeliveries(skip: ReadonlySet<number>): Promise<number> {
   for (const row of open.rows) {
     if (skip.has(row.id) || delivering.has(row.id)) continue;
     try {
-      const r = await sendDrinewsEmail(await rowToArticle(row, null, null));
-      sent += r.sent;
-      console.log(`drinews email #${row.id} (resumed): sent=${r.sent} skipped=${r.skipped} already=${r.already}`);
+      sent += (await sendDrinewsEmail(await rowToArticle(row, null, null))).sent;
     } catch (e) {
       console.error(`drinews email #${row.id} (resume) failed:`, (e as Error)?.message);
     }
@@ -655,7 +706,6 @@ export async function processScheduledDrinews(): Promise<{
     try {
       const result = await sendDrinewsEmail(article);
       emailsSent += result.sent;
-      console.log(`drinews email #${article.id}: sent=${result.sent} skipped=${result.skipped}`);
     } catch (e: any) {
       console.error(`drinews schedule email failed for #${article.id}:`, e.message);
     }

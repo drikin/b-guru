@@ -57,3 +57,9 @@ export function emitPersonal(email: string, event: PersonalEvent): void {
     console.error("emitPersonal error:", (e as Error)?.message);
   }
 }
+
+/** 解約して Web のログインを終えた合図（lib/membership-sweep.ts → 開いている Web の接続を切る）。 */
+const lapsedKey = (email: string) => `lapsed:${personalKey(email)}`;
+export const emitLapsed = (email: string): void => void personalBus.emit(lapsedKey(email));
+export const whenLapsed = (email: string, fn: () => void): void => void personalBus.on(lapsedKey(email), fn);
+export const offLapsed = (email: string, fn: () => void): void => void personalBus.off(lapsedKey(email), fn);
