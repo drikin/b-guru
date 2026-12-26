@@ -46,7 +46,12 @@ final class BeagleErrand {
     /// `asked` = もう会話に入っている頼みごと（「それについて調べて」など）。
     func begin(_ goal: String, asked said: UUID? = nil) {
         let goal = String(goal.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400))
-        guard !goal.isEmpty, !active, !talk.busy else { return }
+        guard !goal.isEmpty, !active else { return }
+        talk.whenFree { [self] in go(goal, said) }
+    }
+
+    private func go(_ goal: String, _ said: UUID?) {
+        guard !active, !talk.busy else { return }
         let e = Errand(goal: goal)
         now = e
         reply = nil

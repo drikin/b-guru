@@ -736,10 +736,12 @@ final class ChatStore {
 
     /// Optimistic send. Returns immediately; the bubble is already visible (with the
     /// photos' previews). Photos are made small (long side 1280 px) and uploaded first.
-    func send(_ raw: String, photos: OutgoingPhotos? = nil, replyTo: ChatReplyRef? = nil, restore: @escaping (String) -> Void) {
+    /// Returns the message's clientId. `clientId`: sending again what may have arrived (the server keeps one per id).
+    @discardableResult
+    func send(_ raw: String, photos: OutgoingPhotos? = nil, replyTo: ChatReplyRef? = nil, clientId again: String? = nil, restore: @escaping (String) -> Void) -> String? {
         let body = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty || photos != nil else { return }
-        let clientId = UUID().uuidString
+        guard !body.isEmpty || photos != nil else { return nil }
+        let clientId = again ?? UUID().uuidString
         tempSeq += 1
         var pending = ChatMessage(
             id: -tempSeq, authorId: myUserId, authorName: nil, avatar: nil, body: body,
@@ -752,6 +754,7 @@ final class ChatStore {
         unreadCount = 0
         mentionCount = 0
         post(body: body, clientId: clientId, replyTo: replyTo?.id, restore: restore)
+        return clientId
     }
 
     func retry(_ row: ChatRow) {

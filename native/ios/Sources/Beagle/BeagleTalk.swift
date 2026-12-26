@@ -216,6 +216,7 @@ final class BeagleTalk {
     func signedOut() {
         clearAll()
         notes = ""
+        unlearned = []
         token = ""
         try? FileManager.default.removeItem(at: Self.folder)
     }
@@ -234,11 +235,11 @@ final class BeagleTalk {
     }
 
     func newTalk() {
-        let said = mine(from: learned)
+        unlearned = Array((unlearned + mine(from: learned)).suffix(30))
         clearAll()
         save()
         // 前の相談から、覚えておくことを抜き出す（答えを待たせないよう、画面は先に新しくする）。
-        if !said.isEmpty { Task { await running?.value; if !busy { run { [self] in await learn(said) } } } }
+        if !unlearned.isEmpty { Task { await running?.value; if !busy { run { [self] in await learn() } } } }
     }
 
     // MARK: 覚え書き
@@ -247,20 +248,47 @@ final class BeagleTalk {
     /// 相談から覚えるか（既定は入）。
     var remembers: Bool {
         get { access(keyPath: \.remembers); return UserDefaults.standard.object(forKey: Self.notesKey) as? Bool ?? true }
-        set { withMutation(keyPath: \.remembers) { UserDefaults.standard.set(newValue, forKey: Self.notesKey) } }
+        set {
+            withMutation(keyPath: \.remembers) { UserDefaults.standard.set(newValue, forKey: Self.notesKey) }
+            unlearned = []
+            learned = messages.count // 切っていた間の発言は、入れ直しても覚えない
+        }
     }
 
     /// 本人の発言（おまかせの目標や、下書きの頼みごとも含む）。
     private func mine(from i: Int) -> [String] { messages.dropFirst(i).filter { $0.role == .me && TalkPrompts.worthNoting($0.text) }.map(\.text) }
 
-    private func learn(_ said: [String]) async {
-        let owner = token
-        guard remembers, model == .ready, !said.isEmpty,
-              let got = await ask("あなたは覚え書き係です。指示された形だけで書きます。", TalkPrompts.remember(said), max: 220), owner == token else { return }
+    /// まだ覚え書きにしていない、前の相談の発言（途中で止めても、次の機会に使う）。
+    @ObservationIgnored private var unlearned: [String] = []
+    /// 覚え書きを作っている間（人が何か送ったら、すぐ譲る）。
+    @ObservationIgnored private var learning = false
+
+    private func learn() async {
+        guard remembers else { unlearned = []; return }
+        guard model == .ready, !unlearned.isEmpty, !Task.isCancelled else { return }
+        let owner = token, said = unlearned
+        learning = true
+        defer { learning = false }
+        guard let got = await ask("あなたは覚え書き係です。指示された形だけで書きます。", TalkPrompts.remember(said), max: 220), owner == token else { return }
+        unlearned = []
         keepNotes(TalkPrompts.mergeNotes(notes, got))
     }
 
-    func keepNotes(_ s: String) {
+    /// 覚え書きを作っていたら止めて、空いたらすぐ `go`。
+    func whenFree(_ go: @escaping @MainActor () -> Void) {
+        guard learning, let running else { return go() }
+        running.cancel()
+        Task { await running.value; go() }
+    }
+
+    /// 本人が見て直した・忘れさせた: ここまでの発言から、また覚え直さない。
+    func rewriteNotes(_ s: String) {
+        unlearned = []
+        learned = messages.count
+        keepNotes(s)
+    }
+
+    private func keepNotes(_ s: String) {
         notes = String(s.prefix(1200))
         Self.write(notes, token, "notes")
     }
@@ -357,7 +385,10 @@ final class BeagleTalk {
 
     func send() {
         let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty, !busy, model == .ready else { return }
+        guard !q.isEmpty, model == .ready else { return }
+        if learning { return whenFree { [self] in send() } }
+        guard !busy else { return }
+        guard delivering == nil else { notice = "送っている途中です。少し待ってください"; return }
         guard q.count <= 3000 else { notice = "一度に渡せるのは 3,000 字までです（いま \(q.count) 字）"; return }
         if errandOn, q.count > 400 { notice = "おまかせの目標は 400 字までです（いま \(q.count) 字）"; return }
         input = ""
@@ -375,7 +406,7 @@ final class BeagleTalk {
             // もう出ている下書きへの「投稿して」: 送るのは、本人がボタンを押したとき。
             if let open, open.act?.kind == kind {
                 say("上の下書きの「\(kind.doit)」を押すと送るわん。直したいところがあれば言ってね。")
-            } else { run { [self] in await make(kind, q) } }
+            } else { run { [self] in await make(kind, q, instead: open) } }
         case .revise: run { [self] in await revise(open!, q) }
         case .drop: drop(open!.id)
         case .status:
@@ -470,13 +501,20 @@ final class BeagleTalk {
         save()
         // 長くなって手前を落とした: 落ちた分から、覚えておくことを抜き出す。
         if got.dropped > learned {
-            let said = messages[learned..<min(got.dropped, messages.count)].filter { $0.role == .me && TalkPrompts.worthNoting($0.text) }.map(\.text)
+            unlearned += messages[learned..<min(got.dropped, messages.count)].filter { $0.role == .me && TalkPrompts.worthNoting($0.text) }.map(\.text)
             learned = got.dropped
-            await learn(said)
         }
+        if !unlearned.isEmpty { await learn() }
     }
 
     // MARK: 下書きを作って、送る（会話の中のカード）
+
+    /// カードを片付ける（送ったものは残す）。
+    private func remove(_ id: UUID) {
+        guard let i = messages.firstIndex(where: { $0.id == id }), messages[i].act?.sent != true else { return }
+        messages.remove(at: i)
+        if i < learned { learned -= 1 }
+    }
 
     private func say(_ text: String) {
         messages.append(TalkMessage(role: .beagle, text: text))
@@ -485,21 +523,21 @@ final class BeagleTalk {
 
     /// ボタンから: ここまでの相談を下書きにする。
     func make(_ kind: TalkExport) {
-        guard !busy, model == .ready, !messages.isEmpty else { return }
-        run { [self] in await make(kind, nil) }
+        guard !busy, delivering == nil, model == .ready, !messages.isEmpty else { return }
+        run { [self] in await make(kind, nil, instead: nil) }
     }
 
     /// `said` = 話して頼んだときの言葉（会話の最後にもう入っている）。
-    private func make(_ kind: TalkExport, _ said: String?) async {
+    private func make(_ kind: TalkExport, _ said: String?, instead old: TalkMessage?) async {
         var t = turns
         if said != nil { t.removeLast() }
         t.append(.init(mine: true, text: kind.ask(said), tokens: nil))
-        await draft(TalkMessage(role: .beagle, text: "", act: TalkAct(kind: kind)), t, kind.maxTokens, instead: nil)
+        await draft(TalkMessage(role: .beagle, text: "", act: TalkAct(kind: kind)), t, kind.maxTokens, instead: old)
     }
 
     private func revise(_ old: TalkMessage, _ said: String) async {
         guard let act = old.act else { return }
-        await draft(TalkMessage(role: .beagle, text: "", act: act), [.init(mine: true, text: TalkExport.revise(old.text, said), tokens: nil)], act.kind.maxTokens, instead: old)
+        await draft(TalkMessage(role: .beagle, text: "", act: TalkAct(kind: act.kind)), turns.dropLast() + [.init(mine: true, text: TalkExport.revise(old.text, said), tokens: nil)], act.kind.maxTokens, instead: old)
     }
 
     /// 下書きを書く。直すときは、できたら前のカードを片付ける（途中で止めたら、前のカードが残る）。
@@ -524,20 +562,22 @@ final class BeagleTalk {
         if messages[i].text.isEmpty || (old != nil && got.tokens == nil) { messages.remove(at: i) } else {
             messages[i].cut = got.complete ? nil : true
             if got.dropped > 0 { notice = "長い相談なので、最初のほうは下書きに入っていません" }
-            if let old { messages.removeAll { $0.id == old.id } }
+            if let old { remove(old.id) }
         }
         save()
     }
 
     func editDraft(_ id: UUID, _ text: String) {
-        guard delivering != id, let i = messages.firstIndex(where: { $0.id == id }) else { return }
+        guard delivering != id, !busy, let i = messages.firstIndex(where: { $0.id == id }), messages[i].act?.sent != true, messages[i].act?.client == nil else { return }
         messages[i].text = text
+        if messages[i].act?.unsure == true { messages[i].act?.unsure = nil }
     }
 
     /// やめる: 送らずに片付ける。
     func drop(_ id: UUID) {
         guard delivering != id, let i = messages.firstIndex(where: { $0.id == id }) else { return }
-        messages.remove(at: i)
+        guard messages[i].act?.sent != true else { return }
+        remove(id)
         say("わかった、送らずにおくね。")
     }
 
@@ -551,25 +591,75 @@ final class BeagleTalk {
         Task {
             defer { delivering = nil }
             switch act.kind {
-            case .post, .article:
-                if Self.demo == "talk" {
-                    try? await Task.sleep(for: .milliseconds(500))
-                    return delivered(id, post: 1)
-                }
-                guard let timeline else { notice = "送れませんでした。アプリを開き直してみてください"; return }
-                let d = PostDraft(maxImages: 1)
-                d.text = text
-                if let p = await d.send(api: timeline.api, parentId: nil) {
-                    timeline.didPublish(p)
-                    delivered(id, post: p.id)
-                } else { notice = d.error ?? "投稿できませんでした" }
-            case .chat:
-                guard let chat else { notice = "送れませんでした。アプリを開き直してみてください"; return }
-                chat.send(text) { [weak self] _ in self?.notice = "チャットに送れませんでした。もう一度試してください"; self?.undeliver(id) }
-                delivered(id, post: nil)
+            case .post, .article: await publish(id, text, unsure: act.unsure == true)
+            case .chat: await sendToChat(id, text, act.client)
             case .prompt: break
             }
         }
+    }
+
+    private func publish(_ id: UUID, _ text: String, unsure: Bool) async {
+        if Self.demo == "talk" {
+            try? await Task.sleep(for: .milliseconds(500))
+            return delivered(id, post: 1)
+        }
+        guard let timeline else { notice = "送れませんでした。アプリを開き直してみてください"; return }
+        // 前に返事が届かなかった: もう出ているなら、2 つめは出さない。
+        if unsure {
+            guard let mine = await posted(text, timeline.api) else { notice = "まだ通信できないようです。届いているかもしれないので、確かめられるまで送りません"; return }
+            if let p = mine { return delivered(id, post: p.id) }
+        }
+        let d = PostDraft(maxImages: 1)
+        d.text = text
+        if let p = await d.send(api: timeline.api, parentId: nil) {
+            timeline.didPublish(p)
+            return delivered(id, post: p.id)
+        }
+        // 返事が届かなかっただけで、投稿はできていることがある。
+        guard d.error?.hasPrefix("通信できませんでした") == true else { notice = d.error ?? "投稿できませんでした"; return }
+        if let found = await posted(text, timeline.api), let p = found { return delivered(id, post: p.id) }
+        if let i = messages.firstIndex(where: { $0.id == id }) { messages[i].act?.unsure = true; save() }
+        notice = "通信できませんでした。届いているかもしれません。もう一度押すと、先に確かめてから送ります"
+    }
+
+    /// 同じ文の自分の投稿がもうあるか（nil = 確かめられなかった）。
+    private func posted(_ text: String, _ api: APIClient) async -> Post?? {
+        let key = String((text.split(whereSeparator: \.isNewline).first ?? "").prefix(30))
+        guard !key.isEmpty, let hits = try? await api.searchPosts(key) else { return nil }
+        return .some(hits.first { $0.mine && $0.parentId == nil && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == text })
+    }
+
+    /// 届いたのを確かめてから「送りました」にする。
+    private func sendToChat(_ id: UUID, _ text: String, _ again: String?) async {
+        guard let chat else { notice = "送れませんでした。アプリを開き直してみてください"; return }
+        let refused = FailureBox()
+        let client: String?
+        if let again, let row = chat.rows.first(where: { $0.message.clientId == again }) {
+            if row.message.id > 0 { return delivered(id, post: nil) }
+            client = again
+            if row.state == .failed { chat.retry(row) }
+        } else {
+            client = chat.send(text, clientId: again) { _ in refused.text = "x" }
+        }
+        guard let client else { return }
+        setClient(id, client)
+        for _ in 0..<200 { // 40 秒まで
+            if refused.text != nil {
+                setClient(id, nil)
+                notice = "チャットに送れませんでした"
+                return
+            }
+            let row = chat.rows.first { $0.message.clientId == client }
+            if let row, row.message.id > 0 { return delivered(id, post: nil) }
+            if row?.state == .failed { break }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        notice = "チャットに送れませんでした。電波のよい所で、もう一度押してください"
+    }
+    private func setClient(_ id: UUID, _ c: String?) {
+        guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages[i].act?.client = c
+        save()
     }
 
     /// 送った（「写真や部活を付ける」の投稿画面からも）。
@@ -578,11 +668,6 @@ final class BeagleTalk {
         messages[i].act?.sent = true
         messages[i].act?.post = post
         if let text { messages[i].text = text }
-        save()
-    }
-    private func undeliver(_ id: UUID) {
-        guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
-        messages[i].act?.sent = nil
         save()
     }
 

@@ -205,6 +205,7 @@ struct ActCard: View {
                         .lineLimit(1...16)
                         .padding(10)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.07)))
+                        .disabled(talk.busy || talk.delivering != nil || act.client != nil)
                         .accessibilityIdentifier("beagle-act-text")
                     Text("\(act.kind.place)　\(message.text.count) 字").font(.footnote).foregroundStyle(tooLong ? .red : .secondary)
                     if message.cut == true { Text("途中で切れています").font(.footnote).foregroundStyle(.orange) }
@@ -233,13 +234,13 @@ struct ActCard: View {
                 Button(copied ? "コピーしました" : "コピー") { UIPasteboard.general.string = message.text; copied = true }.buttonStyle(.borderedProminent)
             } else {
                 Button { Keyboard.dismiss(); talk.deliver(message.id) } label: {
-                    if going { ProgressView().controlSize(.small).padding(.horizontal, 20) } else { Text(act.kind.doit) }
+                    if going { ProgressView().controlSize(.small).padding(.horizontal, 20) } else { Text(act.client != nil || act.unsure == true ? "もう一度送る" : act.kind.doit) }
                 }
                 .buttonStyle(.borderedProminent).disabled(!allowed || tooLong || talk.delivering != nil)
                 .accessibilityIdentifier("beagle-act-send")
             }
             if act.kind == .post || act.kind == .article {
-                Button("写真・部活を付ける") { compose(message) }.buttonStyle(.bordered).disabled(!allowed)
+                Button("写真・部活を付ける") { compose(message) }.buttonStyle(.bordered).disabled(!allowed || act.unsure == true)
             }
             ShareLink(item: message.text) { Image(systemName: "square.and.arrow.up") }.buttonStyle(.bordered).accessibilityLabel("共有")
             Button("やめる") { talk.drop(message.id) }.buttonStyle(.bordered)
@@ -260,17 +261,17 @@ struct TalkNotesSheet: View {
             Form {
                 Section {
                     Toggle("相談から覚える", isOn: $talk.remembers)
-                } footer: { Text("相談を新しくしたときや、長くなったときに、あなたの発言から好みや予定を抜き出して覚えます。この端末の中だけに置き、ログアウトで消えます。投稿などの下書きには使いません。") }
+                } footer: { Text("相談を新しくしたときや、長くなったときに、あなたの発言から好みや予定を抜き出して覚えます。この端末の中だけに置き、ログアウトで消えます。覚えたことそのものは、投稿などの下書きには渡しません。") }
                 Section("覚えていること") {
                     TextEditor(text: $text).frame(minHeight: 200).accessibilityIdentifier("beagle-talk-notes")
-                    Button("全部忘れる", role: .destructive) { text = ""; talk.keepNotes("") }.disabled(text.isEmpty)
+                    Button("全部忘れる", role: .destructive) { text = ""; talk.rewriteNotes("") }.disabled(text.isEmpty)
                 }
             }
             .navigationTitle("ビーグルが覚えていること")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("保存") { talk.keepNotes(text); dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("保存") { talk.rewriteNotes(text); dismiss() } }
             }
         }
         .onAppear { text = talk.notes }
