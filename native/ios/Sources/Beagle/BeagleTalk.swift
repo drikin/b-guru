@@ -152,6 +152,7 @@ final class BeagleTalk {
         cellular = false
         engine = nil
         loadSeconds = nil
+        UserDefaults.standard.removeObject(forKey: Self.warmKey)
         model = .none
         let old = worker
         guard let f = fetcher() else { return }
@@ -214,11 +215,13 @@ final class BeagleTalk {
         guard engine != nil || UserDefaults.standard.string(forKey: Self.warmKey) == files?.spec.version || Self.demo == "talk" else { return nil }
         if learning { running?.cancel(); await running?.value }
         guard !busy else { return nil }
-        answeringChat = true
-        defer { answeringChat = false }
         let kept = notice
         var out: String?
+        answeringChat = true
         run { [self] in
+            // ここで下ろす: 待っている人（whenFree）が動き出すときには、もう空いている（外で下ろすと、空くのを待つ側が
+            // 先に動いて送信と順番待ちを往復し続け、アプリが落ちた: 2026-12-26 のレビュー）。
+            defer { answeringChat = false }
             // 天気と「〇〇って何」は、先に調べて渡す（遅ければ、なしで答える）。
             let facts = Self.demo == "talk" ? nil : await Self.within(.seconds(3)) { await BeagleLookup.facts(for: q) }
             guard !Task.isCancelled else { return }
@@ -227,13 +230,13 @@ final class BeagleTalk {
                                 maxTokens: 400, temperature: 0.3, aside: true)
             let got = await generate(r) { said = $0 }
             guard !Task.isCancelled, got.tokens != nil else { return }
-            out = ChatCall.clean(said, complete: got.complete)
+            out = ChatCall.clean(said, complete: got.complete, looked: facts != nil)
         }
         let mine = running
         let limit = Task { try? await Task.sleep(for: ChatCall.deadline); if !Task.isCancelled { mine?.cancel() } }
         await mine?.value
         limit.cancel()
-        notice = kept // タブの案内は、チャットの答えで消したり増やしたりしない
+        if notice == nil || notice == Self.halfway { notice = kept } // タブの案内は、チャットの答えで消したり増やしたりしない
         return out
     }
 
@@ -340,7 +343,11 @@ final class BeagleTalk {
     func whenFree(_ go: @escaping @MainActor () -> Void) {
         guard learning || answeringChat, let running else { return go() }
         if learning { running.cancel() } // チャットの答えは数秒なので、終わるのを待つ
-        Task { await running.value; go() }
+        Task {
+            await running.value
+            guard !learning, !answeringChat else { return } // 念のため: 空いていないなら、押し直してもらう
+            go()
+        }
     }
 
     /// 本人が見て直した・忘れさせた: ここまでの発言から、また覚え直さない。
@@ -818,11 +825,13 @@ final class BeagleTalk {
         phase = .idle // おまかせの通信待ちの間は、計器も休む
         if let f = failure.text {
             NSLog("[beagle-talk] %@", f)
-            notice = "途中で止まりました。もう一度試してください"
+            notice = Self.halfway
         }
         measure()
         return (tokens, complete, left)
     }
+
+    private static let halfway = "途中で止まりました。もう一度試してください"
 
     private final class FailureBox: @unchecked Sendable { var text: String? } // 書くのは job、読むのは job が終わってから
 
@@ -861,7 +870,7 @@ final class DemoTalkEngine: TalkEngine, @unchecked Sendable {
         let asked = r.turns.last?.text ?? ""
         let say: String
         if asked == "" { say = "" }
-        else if asked.contains("さんからビーグルへ】") { say = "端末のビーグルだわん。" }
+        else if asked.contains("さんからビーグルへ】") { say = "端末のビーグルだわん。" + (asked.hasSuffix("slow") ? String(repeating: "ゆっくり答えるわん。", count: 12) : "") }
         else if asked.contains("使える道具") { say = "百科事典｜吸音\nB-guru｜吸音パネル" }
         else if asked.contains("済んだ下調べ") { say = "百科事典｜残響" }
         else if asked.contains("事実を、資料から") { say = "・吸音パネルで反響が減った" }

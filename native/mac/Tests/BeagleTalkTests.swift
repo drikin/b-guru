@@ -325,6 +325,7 @@ final class BeagleTalkTests: XCTestCase {
         XCTAssertGreaterThan(e.reminder.count, 10)
         for s in e.reminder { XCTAssertTrue(ChatCall.needsServer(s), s) }
         for s in e.other { XCTAssertFalse(ChatCall.needsServer(s), s) }
+        for s in ["昨日の M-1 誰が優勝した？", "GR IV っていくら？", "今日のニュース教えて", "iPhone の発売日は？"] { XCTAssertTrue(ChatCall.needsServer(s), s) }
         XCTAssertTrue(ChatCall.needsServer("訳して: " + String(repeating: "long text ", count: 60)))
     }
 
@@ -344,6 +345,12 @@ final class BeagleTalkTests: XCTestCase {
         XCTAssertEqual(ChatCall.clean("ビーグル（あなた）: **391** だわん。 @たろう https://example.com/x", complete: true), "391 だわん。 たろう")
         XCTAssertNil(ChatCall.clean("一つめ。二つめの途中", complete: false), "途中までの答えで、サーバの答えをふさいでいる")
         XCTAssertNil(ChatCall.clean("途中だけ", complete: false))
+        XCTAssertEqual(ChatCall.clean("じろうさん、GR IV がおすすめわん。", complete: true), "GR IV がおすすめわん。")
+        XCTAssertEqual(ChatCall.clean("たろうさん、じろうさんが来るわん。", complete: true), "たろうさん、じろうさんが来るわん。", "1 人目の名前が消えた")
+        XCTAssertEqual(ChatCall.clean("ごろうさんから、オフ会は何人来るか聞かれたわん。\n4人くらいわん。", complete: true), "4人くらいわん。")
+        XCTAssertEqual(ChatCall.clean("調べた結果、actor は仕組みわん。\n（出どころ：公式ドキュメント）", complete: true, looked: false), "actor は仕組みわん。")
+        XCTAssertEqual(ChatCall.clean("音が出る現象わん（出どころ：Wikipedia）", complete: true), "音が出る現象わん（出どころ：Wikipedia）")
+        XCTAssertEqual(ChatCall.clean("たろうさんが18時と言っていたわん。", complete: true), "たろうさんが18時と言っていたわん。")
         XCTAssertNil(ChatCall.clean("  ", complete: true))
         XCTAssertNil(ChatCall.clean(String(repeating: "長い文。", count: 300), complete: true))
         XCTAssertTrue(ChatCall.system(today: Date(timeIntervalSince1970: 1_798_000_000), timeZone: TimeZone(identifier: "Asia/Tokyo")!).contains("2026年12月23日"))

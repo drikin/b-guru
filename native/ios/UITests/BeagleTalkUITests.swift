@@ -114,6 +114,22 @@ final class BeagleTalkUITests: XCTestCase {
         shot("chatcall")
     }
 
+    /// チャットで呼んだ直後に、ビーグルのタブで送っても落ちず、両方に答えが出る（2026-12-26 のレビュー: 落ちる作りだった）。
+    func testTalkWhileAnsweringTheChat() throws {
+        let app = launch("talk")
+        guard app.windows.firstMatch.frame.width > 700 else { throw XCTSkip("左右に並ぶ iPad だけ") }
+        XCTAssertTrue(app.buttons["beagle-talk-meter"].firstMatch.waitForExistence(timeout: 10))
+        let boxes = app.textViews.allElementsBoundByIndex.filter { $0.isHittable }.sorted { $0.frame.minX < $1.frame.minX }
+        XCTAssertGreaterThanOrEqual(boxes.count, 2)
+        boxes.first!.tap(); boxes.first!.typeText("Hello")
+        boxes.last!.tap(); boxes.last!.typeText("@ビーグル slow")
+        app.buttons["送信"].firstMatch.tap()
+        app.buttons["ビーグルに送る"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '端末のビーグルだわん'")).firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'いい案だわん'")).firstMatch.waitForExistence(timeout: 20), "タブの答えが出ない")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     /// 新しい相談にしても、覚えていることが残る（見て直せる）。
     func testNotesAreKeptForTheNextTalk() throws {
         let app = launch("talk")

@@ -557,7 +557,7 @@ final class ChatStore {
         latestId = max(latestId, m.id)
         if m.isAuthor { myUserId = m.authorId }
         let alreadyShown = rows.contains { $0.message.id == m.id }
-        if m.isBeagleAI, let q = beagleWaitingFor, m.replyToId == q { beagleWaitingFor = nil; beagleThinking = false }
+        if m.isBeagleAI, let q = beagleWaitingFor, m.replyToId == q { beagleWaitingFor = nil; beagleThinking = localAnswers > 0 }
         rows = Self.reconcile(rows, with: m)
         trimHidden()
         if (m.isNotice || m.kind == "shogi"), !isVisible, !alreadyShown { onAnnouncement?(m) }
@@ -891,7 +891,8 @@ final class ChatStore {
                 do {
                     try await api.askBeagle(questionId: m.id)
                 } catch {
-                    beagleThinking = false
+                    if beagleWaitingFor == m.id { beagleWaitingFor = nil }
+                    beagleThinking = localAnswers > 0
                     return
                 }
                 // The answer comes on the stream; stop waiting after a while either way.
