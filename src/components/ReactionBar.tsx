@@ -340,6 +340,9 @@ export function ReactionBar({
       >
         <Popover.Target>
           <UnstyledButton
+            // 開くより先に枠を作る。同時に作ると「初めから開いていた」扱いになり、ふわっと出る動きが飛ぶ
+            onPointerDown={() => setPickerUsed(true)}
+            onFocus={() => setPickerUsed(true)}
             onClick={() => {
               setPickerUsed(true);
               setPickerOpen((o) => !o);

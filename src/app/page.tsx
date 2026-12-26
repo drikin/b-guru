@@ -2506,7 +2506,7 @@ function PostCard({
  *  (useStableHandler) and the feed keeps unchanged posts as the same objects. */
 type PostCardProps = React.ComponentProps<typeof PostCard>;
 const FeedPostCard = memo(
-  function FeedPostCard(allProps: PostCardProps & { reactionBarSource?: unknown; catalogVersion?: number }) {
+  function FeedPostCard(allProps: PostCardProps & { reactionBarSource?: unknown; catalogVersion?: string }) {
     const { reactionBarSource, catalogVersion, ...props } = allProps;
     void reactionBarSource; // only used by the comparator below
     void catalogVersion; // 部活の名前は props の外（club-catalog）にあるので、届いたら描き直すための印
@@ -3873,8 +3873,8 @@ const TimelineFeed = memo(function TimelineFeed({
   skipFirstDate,
   catalogVersion,
 }: {
-  /** 部活の一覧が届くたびに増える数。カードの部活名を新しくするため */
-  catalogVersion?: number;
+  /** 部活の名前の並び。変わったらカードの部活名を描き直すため */
+  catalogVersion?: string;
   groups: FeedGroup[];
   auth: { email: string; isAdmin?: boolean };
   avatarSrc?: string | null;
@@ -6901,7 +6901,9 @@ export default function Home() {
     }[];
     categories: { name: string; keys: string[] }[];
   }>({ clubs: [], categories: [] });
-  const [catalogTick, setCatalogTick] = useState(0); // ライブカタログ反映後の再レンダー用
+  const [, setCatalogTick] = useState(0); // ライブカタログ反映後の再レンダー用
+  // カードに渡す印。つなぎ直すたびに一覧は届くので、名前が変わったときだけ替わる値にする（替わると全カードを描き直す）
+  const clubNames = useMemo(() => clubCatalogState.clubs.map((c) => `${c.key}=${c.name}`).join("\n"), [clubCatalogState]);
   const [clubManagerOpen, setClubManagerOpen] = useState(false); // admin「部活管理」モーダル
   const [onlineOthersOpen, setOnlineOthersOpen] = useState(false); // 右のオンライン: 離席中などを開くか
   const [settingsOpen, setSettingsOpen] = useState(false); // ⚙ 設定（左サイドバーから移した設定をまとめる）
@@ -14149,7 +14151,7 @@ export default function Home() {
                 <>
                 <TimelineFeed
                   renderReactionBar={renderReactionBar}
-                  catalogVersion={catalogTick}
+                  catalogVersion={clubNames}
                   groups={feedGroups}
                   skipFirstDate={
                     activeNav === "feed" && !threadPost && !searchActive && !!topDateKey

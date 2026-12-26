@@ -25,6 +25,40 @@ async function more(page, n) {
   await page.waitForTimeout(2500); // リアクションが届くまで
 }
 
+/** 続きの返事を画面が読み終えた直後に、window.__onPage を 1 回呼ぶ。「届いたが、まだ描いている」間に操作するため。 */
+const ARM = () => {
+  const json = Response.prototype.json;
+  Response.prototype.json = async function () {
+    const d = await json.call(this);
+    if (/\/api\/posts\?.*before=/.test(this.url) && window.__onPage) {
+      const f = window.__onPage;
+      window.__onPage = null;
+      setTimeout(f, 0);
+    }
+    return d;
+  };
+};
+/** 下まで動かして続きを読ませ、描いている間に act（画面の中で動く関数）を実行する → 実行した時に出ていた件数 */
+async function whileDrawing(page, cdp, act, arg) {
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 10 });
+  await page.evaluate(
+    ([src, a]) => {
+      window.__acted = null;
+      window.__onPage = () => {
+        const n = document.querySelectorAll("[data-post-id]").length;
+        window.__acted = { n, r: (0, eval)(`(${src})`)(a) };
+      };
+      window.scrollTo(0, document.body.scrollHeight);
+    },
+    [act.toString(), arg]
+  );
+  await page.waitForFunction(() => window.__acted, null, { timeout: 20000 });
+  const got = await page.evaluate(() => window.__acted);
+  await page.waitForTimeout(9000);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  await page.waitForTimeout(1500);
+  return got;
+}
 export async function feed(open, app) {
   let bad = 0;
   const say = (name, ok, detail = "") => {
@@ -44,6 +78,7 @@ export async function feed(open, app) {
       if (d?.posts) want.push(d.posts.map((p) => p.id));
       if (d?.posts && u.searchParams.has("search")) d.posts.forEach((p) => found.add(p.id));
     });
+    await o.page.addInitScript(ARM);
     await before?.(o.page);
     await o.page.goto(app.url, { waitUntil: "load" });
     await o.page.waitForSelector("[data-post-id]");
@@ -158,18 +193,14 @@ export async function feed(open, app) {
   {
     // 続きが届いた直後（まだ描いている間）に検索する。計算を遅くして、その間を広げる
     const { ctx, page, cdp, found } = await start();
-    await page.locator('[aria-label^="右の列を開く"]').first().click().catch(() => {});
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 10 });
-    const got = page.waitForResponse((r) => isPage(new URL(r.url())));
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await got;
-    await page.locator('input[placeholder="タイムラインを検索"]').first().fill("カメラ");
-    await page.waitForTimeout(6000);
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-    await page.waitForTimeout(3000);
+    const act = await whileDrawing(page, cdp, () => {
+      const box = document.querySelector('input[placeholder="タイムラインを検索"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(box, "カメラ");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     const now = await ids(page);
     const wrong = now.filter((i) => !found.has(i)).length;
-    say("続きを描いている間に検索しても、結果に混ざらない", wrong === 0 && now.length > 0 && found.size > 0, `混ざった ${wrong} / ${now.length}`);
+    say("続きを描いている間に検索しても、結果に混ざらない", wrong === 0 && now.length > 0 && found.size > 0, `混ざった ${wrong} / ${now.length}・押した時 ${act.n} 件`);
     await ctx.close();
   }
   {
@@ -188,25 +219,93 @@ export async function feed(open, app) {
     await page.locator('[aria-label^="右の列を開く"]').first().click().catch(() => {});
     await page.waitForTimeout(500);
     const there = (await ids(page)).includes(target);
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 10 });
-    const got = page.waitForResponse((r) => isPage(new URL(r.url())));
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await got;
-    let reads = 0;
+    let reads = -1; // 1 回目は、描いている続きそのもの
     page.on("request", (r) => isPage(new URL(r.url())) && reads++);
-    const pressed = await page.evaluate(() => {
+    const act = await whileDrawing(page, cdp, () => {
       const e = [...document.querySelectorAll("*")].filter((x) => !x.children.length && x.textContent.includes("計測の知らせ"))[0];
       e?.click();
       return !!e;
     });
-    await page.waitForTimeout(9000);
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-    await page.waitForTimeout(1000);
+    const pressed = act.r;
     const seen = await page.evaluate((id) => {
       const b = document.querySelector(`[data-post-id="${id}"]`)?.getBoundingClientRect();
       return !!b && b.top < innerHeight && b.bottom > 0;
     }, target);
-    say("続きを描いている間に知らせを押しても、その投稿へ飛ぶ", pressed && !there && seen && reads <= 3, `押せた ${pressed}・初めは無い ${!there}・見えている ${seen}・読み足し ${reads} 回`);
+    say("続きを描いている間に知らせを押しても、その投稿へ飛ぶ", pressed && !there && seen && reads <= 3, `押せた ${pressed}・初めは無い ${!there}・見えている ${seen}・読み足し ${reads} 回・押した時 ${act.n} 件`);
+    await ctx.close();
+  }
+  {
+    // ブックマークの一覧で、続きを描いている間に 1 件外して失敗した → 1 枚だけ戻る
+    const { ctx, page, cdp } = await start((p) => p.route((u) => u.pathname === "/api/bookmarks", async (r) => {
+      if (r.request().method() !== "DELETE") return r.continue();
+      await new Promise((ok) => setTimeout(ok, 200));
+      await r.fulfill({ status: 500, json: { error: "計測用の失敗" } });
+    }));
+    await page.evaluate(async () => {
+      const list = (await (await fetch("/api/posts?limit=100")).json()).posts;
+      for (const p of list) await fetch("/api/bookmarks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ postId: p.id }) });
+    });
+    await page.reload({ waitUntil: "load" });
+    await page.waitForSelector("[data-post-id]");
+    await page.waitForTimeout(1000);
+    await page.evaluate(() => [...document.querySelectorAll('[data-cx="feedtab"]')].find((e) => e.textContent.includes("ブックマーク"))?.click());
+    await page.waitForTimeout(2500);
+    const all = await ids(page);
+    const target = all[5];
+    const act = await whileDrawing(page, cdp, (id) => {
+      const b = document.querySelector(`[data-post-id="${id}"] [aria-label="ブックマークから外す"]`);
+      b?.click();
+      return !!b;
+    }, target);
+    const n = (await ids(page)).filter((x) => x === target).length;
+    say("続きを描いている間に外したブックマークが失敗したら、1 枚だけ戻る", act.r && n === 1, `${n} 枚・押した時 ${act.n} 件`);
+    await ctx.close();
+  }
+  {
+    // よその端末で読んだ印が、続きと一緒に届いた → もう出ているカードの未読も消える
+    let other = null;
+    const { ctx, page } = await start((p) => p.route(isPage, async (r) => {
+      const response = await r.fetch();
+      const json = await response.json();
+      if (other) json.readIds = [...(json.readIds ?? []), other];
+      await r.fulfill({ response, json });
+    }));
+    const look = (id) => page.evaluate((x) => document.querySelector(`[data-unread-id="${x}"]`)?.getAttribute("style"), id);
+    // 画面の外にある未読の投稿を 2 つ選ぶ（画面の中だと、見ているうちに既読になる）
+    const list = await page.evaluate(() => [...document.querySelectorAll("[data-post-id] > [data-unread-id]")].filter((e) => e.style.backgroundColor.includes("unread") && e.getBoundingClientRect().top > innerHeight * 2).map((e) => Number(e.dataset.unreadId)));
+    other = list[0];
+    const [was, near] = [await look(other), await look(list[1])];
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.waitForTimeout(3500);
+    say("よその端末で読んだ印が届くと、出ているカードの未読の色も消える", list.length > 1 && was === near && (await look(other)) !== was && (await look(list[1])) === near);
+    await ctx.close();
+  }
+  {
+    // 投票の残り時間が、触らなくても進む ・ 絵文字の小窓が、初めて開くときもふわっと出る
+    const { ctx, page } = await start((p) => p.route((u) => u.pathname === "/api/posts", async (r) => {
+      if (r.request().method() !== "GET") return r.continue();
+      const response = await r.fetch();
+      const json = await response.json();
+      if (json.posts?.[1]) json.posts[1].poll = { question: "計測の投票", options: [{ id: 1, text: "はい", votes: 0 }, { id: 2, text: "いいえ", votes: 0 }], totalVotes: 0, endsAt: new Date(Date.now() + 10.4 * 60000).toISOString(), closed: false, editable: false, myOptionId: null };
+      await r.fulfill({ response, json });
+    }));
+    const left = () => page.evaluate(() => /あと\d+分/.exec(document.querySelector("[data-post-id]").parentElement.textContent)?.[0]);
+    const t0 = await left();
+    await page.evaluate(() => {
+      window.__fade = [];
+      const step = () => {
+        const d = document.querySelector('.mantine-Popover-dropdown');
+        if (d) window.__fade.push(Number(getComputedStyle(d).opacity));
+        if (window.__fade.length < 60) requestAnimationFrame(step);
+      };
+      step();
+    });
+    await page.locator('[data-post-id] [data-cx="reaction-add"]').first().click();
+    await page.waitForTimeout(1500);
+    const fade = await page.evaluate(() => window.__fade);
+    say("絵文字の小窓は、初めて開くときもふわっと出る", fade.length > 5 && Math.min(...fade) < 0.5 && fade.at(-1) === 1, `薄いとき ${Math.min(...fade).toFixed(2)}`);
+    await page.waitForTimeout(62000);
+    say("投票の残り時間が、触らなくても進む", !!t0 && (await left()) !== t0, `${t0} → ${await left()}`);
     await ctx.close();
   }
   {
