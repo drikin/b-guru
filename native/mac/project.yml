@@ -274,6 +274,7 @@ targets:
       - path: ../ios/Sources/Beagle/GemmaDownloader.swift
       - path: ../ios/Sources/Beagle/BeagleTalkLogic.swift
       - path: ../ios/Sources/Beagle/ErrandLogic.swift
+      - path: ../ios/Sources/Beagle/ChatCallLogic.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: fm.backspace.bguru.chat.tests

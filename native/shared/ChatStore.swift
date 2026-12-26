@@ -829,9 +829,47 @@ final class ChatStore {
     /// The question waiting for the server's answer (the 考え中 line stays until it comes).
     @ObservationIgnored private var beagleWaitingFor: Int?
 
+    /// iPhone / iPad with 🐶 ビーグルと話す's model on it: the Gemma on the Neural Engine answers the chat's @ビーグル too
+    /// (オーナー 2026-12-26). (question, asker, what was said just before) → the answer, or nil: not now, too slow,
+    /// something only the server does. Set by the app.
+    @ObservationIgnored var localBeagle: (@MainActor (_ question: String, _ asker: String, _ recent: [(name: String, text: String, beagle: Bool)], _ posts: [BeagleOnDevice.Note]) async -> String?)?
+
     /// My message just went out and calls @ビーグル: write the answer here and post it for everyone.
     private func askBeagleIfCalled(_ m: ChatMessage) {
         guard m.id > 0, canAskBeagle, BeagleOnDevice.asksBeagle(m.body) else { return }
+        guard let localBeagle, capabilities?.beagleOnDevice == true else { return askOtherBeagles(m) }
+        let q = m.body.replacingOccurrences(of: "@" + BeagleOnDevice.name, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let before = rows.filter { $0.message.id > 0 && $0.message.id < m.id && !$0.message.isNotice && !$0.message.isShogiCard && !$0.message.body.isEmpty }
+            .suffix(14).map { (name: $0.message.authorName ?? "?", text: $0.message.body, beagle: $0.message.isBeagleAI) }
+        let asker = rows.last(where: { $0.message.id == m.id })?.message.authorName ?? "会員"
+        let posts = BeagleOnDevice.pick(question: m.body, chat: [], posts: beagleTimeline?() ?? []).posts
+        beagleThinking = true
+        Task {
+            if let answer = await localBeagle(q, asker, before, posts), await postLocalAnswer(answer, to: m, asker: asker) {
+                beagleThinking = false
+                return
+            }
+            beagleThinking = false
+            askOtherBeagles(m) // the server answers once per question: nothing doubles if ours did arrive
+        }
+    }
+
+    private func postLocalAnswer(_ answer: String, to m: ChatMessage, asker: String) async -> Bool {
+        #if DEBUG
+        if debugOffline {
+            received(ChatMessage(id: m.id + 1, authorId: "beagle", authorName: "ビーグル（\(asker)さんの端末）", avatar: nil, body: answer,
+                                 createdAt: ISO8601DateFormatter().string(from: Date()), edited: false, editedAt: nil,
+                                 isAuthor: false, mentionsMe: false, clientId: nil, reactions: nil, kind: "beagle_ai"))
+            return true
+        }
+        #endif
+        guard let posted = try? await api.postBeagleAnswer(questionId: m.id, body: answer, app: Self.appVersion + " gemma") else { return false }
+        received(posted)
+        return true
+    }
+
+    /// The server's Beagle, or Apple's on-device model.
+    private func askOtherBeagles(_ m: ChatMessage) {
         // Small talk on this device (instant, private); everything else to the server's Beagle — much
         // smarter (drikin 2026-10-24「流石にバカすぎるのでさくらの AI engine も使う」, 併用).
         if serverBeagle, !(onDeviceBeagle && BeagleOnDevice.isSmallTalk(m.body)) {

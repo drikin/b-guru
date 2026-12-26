@@ -99,6 +99,21 @@ final class BeagleTalkUITests: XCTestCase {
         shot("chat")
     }
 
+    /// 💬 チャットで @ビーグル と呼ぶと、この端末のビーグルが答える。
+    func testAnswersTheChatCall() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["BGURU_DEMO"] = "1"
+        app.launchEnvironment["BGURU_DEMO_BEAGLE"] = "talk"
+        app.launch()
+        let box = app.textViews.allElementsBoundByIndex.last { $0.isHittable }
+        XCTAssertNotNil(box)
+        box!.tap()
+        box!.typeText("@ビーグル 17 x 23?")
+        app.buttons["送信"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '端末のビーグルだわん'")).firstMatch.waitForExistence(timeout: 12), "端末のビーグルが答えていない")
+        shot("chatcall")
+    }
+
     /// 新しい相談にしても、覚えていることが残る（見て直せる）。
     func testNotesAreKeptForTheNextTalk() throws {
         let app = launch("talk")

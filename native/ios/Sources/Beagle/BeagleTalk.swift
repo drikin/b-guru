@@ -194,6 +194,49 @@ final class BeagleTalk {
         if wantsModel { f.start(cellular: cellular) }
     }
 
+    // MARK: 💬 チャットの @ビーグル
+
+    private static let chatKey = "beagleTalkAnswersChat"
+    /// チャットで自分が @ビーグル と呼んだとき、この端末のビーグルが答えるか（既定は入）。
+    var answersChat: Bool {
+        get { access(keyPath: \.answersChat); return UserDefaults.standard.object(forKey: Self.chatKey) as? Bool ?? true }
+        set { withMutation(keyPath: \.answersChat) { UserDefaults.standard.set(newValue, forKey: Self.chatKey) } }
+    }
+
+    /// 自分の @ビーグル への答え。nil = いまは答えない（モデルがない・使っている最中・間に合わない・サーバの仕事）→ サーバのビーグルへ。
+    func answerChat(_ q: String, asker: String, recent: [ChatCall.Line], posts: [ChatCall.Line]) async -> String? {
+        guard Self.supported, answersChat, model == .ready, !ChatCall.needsServer(q), UIApplication.shared.applicationState != .background else { return nil }
+        if learning { running?.cancel(); await running?.value }
+        guard !busy else { return nil }
+        var out: String?
+        run { [self] in
+            // 天気と「〇〇って何」は、先に調べて渡す（遅ければ、なしで答える）。
+            let facts = Self.demo == "talk" ? nil : await Self.within(.seconds(3)) { await BeagleLookup.facts(for: q) }
+            guard !Task.isCancelled else { return }
+            var said = ""
+            let r = TalkRequest(system: ChatCall.system, turns: [.init(mine: true, text: ChatCall.prompt(q, asker: asker, recent: recent, posts: posts, facts: facts), tokens: nil)],
+                                maxTokens: 260, temperature: 0.3, aside: true)
+            let got = await generate(r) { said = $0 }
+            guard !Task.isCancelled, got.tokens != nil else { return }
+            out = ChatCall.clean(said, complete: got.complete)
+        }
+        let mine = running
+        let limit = Task { try? await Task.sleep(for: ChatCall.deadline); if !Task.isCancelled { mine?.cancel() } }
+        await mine?.value
+        limit.cancel()
+        return out
+    }
+
+    private nonisolated static func within(_ d: Duration, _ work: @escaping @Sendable () async -> String?) async -> String? {
+        await withTaskGroup(of: String?.self) { g in
+            g.addTask { await work() }
+            g.addTask { try? await Task.sleep(for: d); return nil }
+            let first = await g.next() ?? nil
+            g.cancelAll()
+            return first
+        }
+    }
+
     // MARK: 会話
 
     /// 相談の置き場所: iCloud のバックアップに入れないフォルダ（「端末の中だけ」）。ファイルは人ごと、ログアウトで全部消す。
@@ -205,6 +248,10 @@ final class BeagleTalk {
     /// ログインした人の会話を開く。
     func attach(token: String, chat: ChatStore, timeline: TimelineStore) {
         self.chat = chat
+        chat.localBeagle = { q, asker, recent, posts in
+            await BeagleTalk.shared.answerChat(q, asker: asker, recent: recent.map { .init(name: $0.name, text: $0.text, mine: $0.beagle) },
+                                               posts: posts.map { .init(name: $0.name, text: $0.text) })
+        }
         self.timeline = timeline
         guard token != self.token else { return }
         clearAll()
@@ -797,6 +844,7 @@ final class DemoTalkEngine: TalkEngine, @unchecked Sendable {
         let asked = r.turns.last?.text ?? ""
         let say: String
         if asked == "" { say = "" }
+        else if asked.contains("さんからビーグルへ】") { say = "端末のビーグルだわん。" }
         else if asked.contains("使える道具") { say = "百科事典｜吸音\nB-guru｜吸音パネル" }
         else if asked.contains("済んだ下調べ") { say = "百科事典｜残響" }
         else if asked.contains("事実を、資料から") { say = "・吸音パネルで反響が減った" }

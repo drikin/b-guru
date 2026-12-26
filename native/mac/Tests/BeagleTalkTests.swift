@@ -315,6 +315,31 @@ final class BeagleTalkTests: XCTestCase {
         XCTAssertEqual(TalkPrompts.cleanGoal(String(repeating: "あ", count: 300), or: "元の頼み"), "元の頼み")
     }
 
+    // MARK: 💬 チャットの @ビーグル
+
+    func testRemindersStayWithTheServer() {
+        for s in ["3分後に教えて", "25分タイマー", "明日の9時に起こして", "毎朝天気を教えて", "リマインドの一覧", "19時半に会議って知らせて", "30 秒たったら教えて"] { XCTAssertTrue(ChatCall.needsServer(s), s) }
+        for s in ["こんにちは", "オフ会って何時からだっけ？", "3分クッキングって何？", "明日の東京の天気は？", "ここまでの話をまとめて", "この文を訳して"] { XCTAssertFalse(ChatCall.needsServer(s), s) }
+    }
+
+    func testChatPrompt() {
+        let r = (0..<30).map { ChatCall.Line(name: "人\($0)", text: String(repeating: "あ", count: 400), mine: $0 == 29) }
+        let p = ChatCall.prompt("それ何？", asker: "たろう", recent: r, posts: r, facts: String(repeating: "い", count: 5000))
+        XCTAssertLessThan(p.count, 6500, "読める長さを超える")
+        XCTAssertTrue(p.contains("ビーグル（あなた）"))
+        XCTAssertFalse(p.contains("人10: "), "古いやりとりまで入れている")
+        XCTAssertTrue(p.hasSuffix("【たろうさんからビーグルへ】\nそれ何？"))
+        XCTAssertEqual(ChatCall.prompt("", asker: "た", recent: [], posts: [], facts: nil), "【たさんからビーグルへ】\nビーグル！")
+    }
+
+    func testChatAnswerIsCleaned() {
+        XCTAssertEqual(ChatCall.clean("ビーグル（あなた）: **391** だわん。 @たろう https://example.com/x", complete: true), "391 だわん。 たろう")
+        XCTAssertEqual(ChatCall.clean("一つめ。二つめの途中", complete: false), "一つめ。")
+        XCTAssertNil(ChatCall.clean("途中だけ", complete: false))
+        XCTAssertNil(ChatCall.clean("  ", complete: true))
+        XCTAssertLessThanOrEqual(ChatCall.clean(String(repeating: "長い文。", count: 300), complete: true)!.count, 500)
+    }
+
     // MARK: 🐾 おまかせ
 
     func testKeys() {

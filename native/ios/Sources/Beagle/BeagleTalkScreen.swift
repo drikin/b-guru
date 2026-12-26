@@ -67,6 +67,7 @@ private struct TalkMenu: View {
             .disabled(empty || busy)
             Section {
                 Button("ビーグルが覚えていること…", systemImage: "brain") { showNotes = true }.disabled(busy)
+                Toggle("チャットの @ビーグル にも、この端末で答える", systemImage: "bubble.left.and.bubble.right", isOn: Bindable(talk).answersChat)
                 Button("新しい相談を始める", systemImage: "plus.bubble") { confirmNew = true }.disabled(empty)
                 Button("モデルを消す（\(ByteCountFormatter.string(fromByteCount: Int64(talk.downloadBytes), countStyle: .file))）", systemImage: "trash", role: .destructive) { confirmDelete = true }
             }
