@@ -21,7 +21,7 @@ final class TabArrangement {
     /// Before anyone arranges them: the tabs the switch had before (nothing moves away), the new ones under 「⋯」.
     nonisolated static let defaultBar: [MainTab] = [.timeline, .chat, .dm, .neta, .jukebox, .script]
     /// The order under 「⋯」 and in the iPhone's pages after the switch's ones.
-    static let order: [MainTab] = [.timeline, .chat, .dm, .room, .shogi, .game, .offkai, .watch, .neta, .jukebox, .script]
+    static let order: [MainTab] = [.timeline, .chat, .dm, .room, .shogi, .game, .offkai, .watch, .beagle, .neta, .jukebox, .script]
     /// How many sit in the switch at most (then 「⋯」): the iPhone's title bar, the iPad's left column.
     nonisolated static let phoneMax = 6
     nonisolated static let padMax = 5
@@ -58,6 +58,12 @@ final class TabArrangement {
             case .offkai: store.offkai.enabled
             case .watch: store.watch.enabled
             case .clubs: false
+            case .beagle:
+                #if os(iOS)
+                BeagleTalk.supported
+                #else
+                false
+                #endif
             }
         }
     }
@@ -98,6 +104,7 @@ final class TabArrangement {
         case .game: "🎮"
         case .offkai: "🍻"
         case .watch: "📺"
+        case .beagle: "🐶"
         }
     }
 
@@ -115,6 +122,7 @@ final class TabArrangement {
         case .game: "ゲーム"
         case .offkai: "オフ会"
         case .watch: "みんなで見る"
+        case .beagle: "ビーグルと話す"
         }
     }
 }

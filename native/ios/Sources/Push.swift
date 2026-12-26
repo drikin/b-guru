@@ -254,9 +254,19 @@ final class PushCenter: NSObject, UNUserNotificationCenterDelegate {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        MainActor.assumeIsolated { PushCenter.shared.configure() }
+        MainActor.assumeIsolated {
+            PushCenter.shared.configure()
+            if BeagleTalk.supported { BeagleTalk.shared.resumeDownload() } // 🐶 モデルを受け取っている途中なら続ける
+        }
         return true
     }
+
+    /// 🐶 裏で受け取っていたモデルが進んだ。
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        let done = BackgroundDone(run: completionHandler)
+        MainActor.assumeIsolated { BeagleTalk.shared.backgroundEvents(identifier) { done.run() } }
+    }
+    private struct BackgroundDone: @unchecked Sendable { let run: () -> Void } // メインスレッドでだけ呼ぶ
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         MainActor.assumeIsolated { PushCenter.shared.didRegister(deviceToken) }

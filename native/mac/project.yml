@@ -269,6 +269,9 @@ targets:
       - path: ../shared/StreamResume.swift
       - path: ../shared/DictationLogic.swift
       - path: ../shared/MemberSearchLogic.swift
+      - path: ../ios/Sources/Beagle/GemmaModelFiles.swift
+      - path: ../ios/Sources/Beagle/GemmaTokenizer.swift
+      - path: ../ios/Sources/Beagle/BeagleTalkLogic.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: fm.backspace.bguru.chat.tests

@@ -293,14 +293,16 @@ struct ComposeSheet: View {
     enum ImportKind: Identifiable { case images, video, audio; var id: Self { self } }
 
     init(api: APIClient, parentId: Int?, maxImages: Int, actions: PostActionsModel? = nil, clubs: [ClubInfo] = [],
-         onClose: (() -> Void)? = nil, onPosted: @escaping (Post) -> Void) {
+         initialText: String = "", onClose: (() -> Void)? = nil, onPosted: @escaping (Post) -> Void) {
         self.api = api
         self.parentId = parentId
         self.onPosted = onPosted
         self.actions = actions
         self.clubs = clubs
         self.onClose = onClose
-        _draft = State(initialValue: PostDraft(maxImages: maxImages))
+        let d = PostDraft(maxImages: maxImages)
+        d.text = initialText
+        _draft = State(initialValue: d)
     }
 
     #if DEBUG

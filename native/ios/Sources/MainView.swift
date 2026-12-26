@@ -80,6 +80,7 @@ struct MainView: View {
             .environment(\.screenVisibility, visibility)
             .background(PagerWatcher(pager: pager, visibility: visibility, store: store, timeline: timeline, jukeboxOn: jukeboxOn, paged: hSize != .regular))
             .background(FeatureTabSync(store: store, pager: pager, paged: hSize != .regular))
+            .background(BeagleTabWatch(pager: pager, paged: hSize != .regular))
             .onAppear {
                 let pager = pager
                 store.showChat = { pager.tab = .chat }
@@ -134,6 +135,8 @@ struct MainView: View {
             if let scriptPath { NetaScreen(path: scriptPath, title: "台本", web: .script, tabPicker: picker) }
         case .room, .shogi, .game, .offkai, .watch:
             FeatureTabScreen(tab: t, store: store, tabPicker: picker)
+        case .beagle:
+            BeagleTalkScreen(store: store, timeline: timeline, tabPicker: picker)
         case .clubs:
             EmptyView()
         }
@@ -230,6 +233,8 @@ private struct LeftColumn: View {
              .offkai where store.offkai.enabled, .watch where store.watch.enabled:
             // ルーム・☗・🎮・🍻・📺 on the left, the chat on the right (オーナー 2026-12-06).
             FeatureTabScreen(tab: pager.leftTab, store: store, tabPicker: picker)
+        case .beagle where BeagleTalk.supported:
+            BeagleTalkScreen(store: store, timeline: timeline, tabPicker: picker)
         default:
             TimelineScreen(timeline: timeline, capabilities: store.capabilities,
                            tabPicker: TabArrangement.available(store: store, jukeboxOn: jukeboxOn, pad: true).count > 1 ? picker : nil,

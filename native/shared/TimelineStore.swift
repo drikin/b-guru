@@ -14,6 +14,8 @@ enum MainTab: String, Hashable, CaseIterable {
     /// timeline — on the iPad beside the chat (オーナー 2026-12-06「タイムラインとか Podcast Player の並びにこれらの
     /// 機能を全部実装してしまった方が、特に画面の広い iPad などでは 2 ペインになって…便利」). By default under 「⋯」.
     case room, shogi, game, offkai, watch
+    /// iPhone / iPad: 🐶 ビーグルと話す — the AI inside this device (オーナー 2026-12-26). Under 「⋯」 first.
+    case beagle
 }
 
 /// The timeline (root posts, newest activity first) for the native apps.
