@@ -597,7 +597,7 @@ final class BeagleTalk {
             defer { delivering = nil }
             switch act.kind {
             case .post, .article: await publish(id, text, tried: act.tried)
-            case .chat: await sendToChat(id, text, act.client)
+            case .chat: await sendToChat(id, text, act.client, act.tried)
             case .prompt: break
             }
         }
@@ -646,7 +646,7 @@ final class BeagleTalk {
     }
 
     /// 届いたのを確かめてから「送りました」にする。
-    private func sendToChat(_ id: UUID, _ text: String, _ again: String?) async {
+    private func sendToChat(_ id: UUID, _ text: String, _ again: String?, _ tried: Date?) async {
         guard let chat else { notice = "送れませんでした。アプリを開き直してみてください"; return }
         let refused = FailureBox()
         let client: String?
@@ -654,16 +654,18 @@ final class BeagleTalk {
             if row.message.id > 0 { return delivered(id, post: nil) }
             client = again
             if row.state == .failed { chat.retry(row) }
-        } else if again != nil, chat.rows.contains(where: { $0.message.id > 0 && $0.message.isAuthor && $0.message.body == text }) {
+        } else if let tried, chat.rows.contains(where: { $0.message.id > 0 && $0.message.isAuthor && TalkAct.isSame($0.message.body, at: $0.message.createdAt, as: text, since: tried) }) {
             return delivered(id, post: nil) // 行に印が残っていなくても、もう出ている
         } else {
             client = chat.send(text, clientId: again) { _ in refused.text = "x" }
         }
         guard let client else { return }
         setClient(id, client)
+        setTried(id, tried ?? Date())
         for _ in 0..<200 { // 40 秒まで
             if refused.text != nil {
                 setClient(id, nil)
+                setTried(id, nil)
                 notice = "チャットに送れませんでした"
                 return
             }
@@ -672,7 +674,7 @@ final class BeagleTalk {
             if row?.state == .failed { break }
             try? await Task.sleep(for: .milliseconds(200))
         }
-        notice = "チャットに送れませんでした。電波のよい所で、もう一度押してください"
+        notice = "チャットに届いたか確かめられませんでした。電波のよい所で、もう一度押してください（2 つは出ません）"
     }
     private func setClient(_ id: UUID, _ c: String?) {
         guard let i = messages.firstIndex(where: { $0.id == id }) else { return }

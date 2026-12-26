@@ -62,7 +62,7 @@ final class BeagleTalkUITests: XCTestCase {
         ask(app, "チャットにも送って")
         XCTAssertTrue(app.buttons["チャットに送る"].firstMatch.waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["投稿する"].firstMatch.exists, "頼んでいないのに、投稿の下書きが消えた")
-        app.buttons["やめる"].allElementsBoundByIndex.last!.tap()
+        app.buttons.matching(NSPredicate(format: "label == 'やめる'")).allElementsBoundByIndex.last!.tap()
         ask(app, "投稿できた？")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'まだだわん'")).firstMatch.waitForExistence(timeout: 5), "送っていないのに、そう答えていない")
         send.tap()
