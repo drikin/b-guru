@@ -243,14 +243,14 @@ final class BeagleTalkTests: XCTestCase {
 
     func testIntent() {
         func t(_ s: String, _ want: TalkIntent, draft: Bool = false, line: UInt = #line) { XCTAssertEqual(TalkIntent.of(s, draftShown: draft), want, s, line: line) }
-        for s in ["タイムラインに投稿して", "それ、投稿したいんだけど。タイムラインに投稿して。", "投稿しておいて", "TLに上げて", "タイムラインに載せて", "今日は寒いって投稿して", "これを投稿してください", "投稿お願い", "投稿したい", "投稿してくれる？", "タイムラインに書いて", "投稿をお願いします", "投稿しちゃって", "投稿してもらえますか？", "タイムラインにシェアして", "YouTube の話を投稿して"] { t(s, .make(.post)) }
-        for s in ["チャットに送って", "チャットに投稿して", "みんなに聞きたいからチャットに投げて", "チャットで聞いて", "チャットで共有して"] { t(s, .make(.chat)) }
+        for s in ["タイムラインに投稿して", "それ、投稿したいんだけど。タイムラインに投稿して。", "投稿しておいて", "TLに上げて", "タイムラインに載せて", "今日は寒いって投稿して", "これを投稿してください", "投稿お願い", "投稿したい", "投稿してくれる？", "タイムラインに書いて", "投稿をお願いします", "投稿しちゃって", "投稿してもらえますか？", "タイムラインにシェアして", "YouTube の話を投稿して", "投稿頼む", "これ投稿", "タイムラインにアップして"] { t(s, .make(.post)) }
+        for s in ["チャットに送って", "チャットに投稿して", "みんなに聞きたいからチャットに投げて", "チャットで聞いて", "チャットで共有して", "チャットに貼って", "チャットにも送って"] { t(s, .make(.chat)) }
         for s in ["記事にして", "これを記事にまとめて", "記事を書いて"] { t(s, .make(.article)) }
         for s in ["ChatGPT に渡すプロンプトを作って", "依頼文にして"] { t(s, .make(.prompt)) }
         for s in ["それについて調べて", "明日の天気を調べて", "調べてみて", "ちょっと調べておいて", "GR IV を検索して", "調べてくれる？"] { t(s, .research) }
         // 頼みではない
-        for s in ["投稿できた？", "もう投稿した？", "投稿されてる？", "送れた？", "投稿できたかな？", "投稿できましたか？", "投稿しましたか？"] { t(s, .status); t(s, .status, draft: true) }
-        for s in ["投稿していい？", "これ投稿しても大丈夫かな？", "昨日タイムラインに投稿したんだけど反応がない", "投稿しているうちに慣れた", "自分で調べてみたけど分からない", "もう調べてある", "YouTube に投稿したいけどネタがない", "チャットに送ったら怒られた", "記事を読んだ", "タイムラインを見てる", "どっちがいいと思う？", "京都に行くんだ", "投稿してくれてありがとう", "投稿してくれた？", "投稿してないよ", "投稿してよかった", "投稿したいけど怖い", "調べてないけど", "彼が調べてくれた", "この記事を短くして", "チャットに送っても大丈夫？"] { t(s, .talk) }
+        for s in ["投稿できた？", "もう投稿した？", "投稿されてる？", "送れた？", "投稿できたかな？", "投稿できましたか？", "投稿しましたか？", "投稿済み？"] { t(s, .status); t(s, .status, draft: true) }
+        for s in ["投稿していい？", "これ投稿しても大丈夫かな？", "昨日タイムラインに投稿したんだけど反応がない", "投稿しているうちに慣れた", "自分で調べてみたけど分からない", "もう調べてある", "YouTube に投稿したいけどネタがない", "チャットに送ったら怒られた", "記事を読んだ", "タイムラインを見てる", "どっちがいいと思う？", "京都に行くんだ", "投稿してくれてありがとう", "投稿してくれた？", "投稿してないよ", "投稿してよかった", "投稿したいけど怖い", "調べてないけど", "彼が調べてくれた", "この記事を短くして", "チャットに送っても大丈夫？", "投稿してほしくない", "投稿して後悔した", "投稿してって言われた", "調べて分かったんだけど"] { t(s, .talk) }
         // 下書きが出ているとき
         for s in ["もっと短くして", "カジュアルにして", "最後の一文を消して", "予算の話も入れて", "敬語で書き直して"] { t(s, .revise, draft: true) }
         for s in ["やっぱりやめる", "やめて", "キャンセルして", "いらない。"] { t(s, .drop, draft: true) }
@@ -258,6 +258,10 @@ final class BeagleTalkTests: XCTestCase {
         for s in ["チャットにして", "短くしてチャットに送って"] { t(s, .make(.chat), draft: true) }
         t("記事にして", .make(.article), draft: true)
         t("この記事を短くして", .revise, draft: true)
+        for s in ["もっと教えて", "丁寧に教えてくれてありがとう"] { t(s, .talk, draft: true) }
+        // 「〜にして」だけが元の下書きを置き換える。「〜にも」「〜に送って」は両方残す。
+        for s in ["チャットにして", "記事に変えて"] { XCTAssertTrue(TalkIntent.replaces(s), s) }
+        for s in ["チャットにも送って", "チャットに送って", "プロンプトも作って", "記事にもして"] { XCTAssertFalse(TalkIntent.replaces(s), s) }
         t("投稿して", .make(.post), draft: true)
         t("これでいいかな？", .talk, draft: true)
         t("GR IV の弱点も調べて", .research, draft: true)
@@ -273,6 +277,18 @@ final class BeagleTalkTests: XCTestCase {
         XCTAssertEqual(TalkMessage(role: .me, text: "a").given, "a")
         XCTAssertTrue(TalkExport.post.ask("短めに投稿して").contains("短めに投稿して"))
         XCTAssertEqual(TalkExport.post.ask(nil), TalkExport.post.ask)
+    }
+
+    func testSamePostOnlyAfterItWasSent() {
+        let t = Date(timeIntervalSince1970: 1_798_000_000), f = ISO8601DateFormatter()
+        func at(_ d: TimeInterval) -> String { f.string(from: t.addingTimeInterval(d)) }
+        XCTAssertTrue(TalkAct.isSame(" おはよう\n", at: at(3), as: "おはよう", since: t))
+        XCTAssertFalse(TalkAct.isSame("おはよう", at: at(-86_400), as: "おはよう", since: t), "昨日の同じ文を、今の投稿とみなしている")
+        XCTAssertFalse(TalkAct.isSame("おはよう！", at: at(3), as: "おはよう", since: t))
+        XCTAssertFalse(TalkAct.isSame("おはよう", at: "壊れた日付", as: "おはよう", since: t))
+        XCTAssertTrue(TalkAct.isSame("おはよう", at: "2026-12-22T06:26:43.123Z", as: "おはよう", since: Date(timeIntervalSince1970: 1_797_920_000)))
+        XCTAssertTrue(TalkAct(kind: .post, tried: t).maybeSent)
+        XCTAssertFalse(TalkAct(kind: .post, sent: true, tried: t).maybeSent)
     }
 
     func testNotes() {

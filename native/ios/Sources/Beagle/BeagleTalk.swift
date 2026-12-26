@@ -208,6 +208,7 @@ final class BeagleTalk {
         self.timeline = timeline
         guard token != self.token else { return }
         clearAll()
+        unlearned = []
         self.token = token
         messages = Self.file(token).flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([TalkMessage].self, from: $0) } ?? []
         notes = Self.file(token, "notes").flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(String.self, from: $0) } ?? ""
@@ -261,7 +262,7 @@ final class BeagleTalk {
     /// まだ覚え書きにしていない、前の相談の発言（途中で止めても、次の機会に使う）。
     @ObservationIgnored private var unlearned: [String] = []
     /// 覚え書きを作っている間（人が何か送ったら、すぐ譲る）。
-    @ObservationIgnored private var learning = false
+    private(set) var learning = false
 
     private func learn() async {
         guard remembers else { unlearned = []; return }
@@ -404,13 +405,17 @@ final class BeagleTalk {
         case .research: BeagleErrand.shared.begin(q, asked: messages.last!.id)
         case .make(let kind):
             // もう出ている下書きへの「投稿して」: 送るのは、本人がボタンを押したとき。
-            if let open, open.act?.kind == kind {
-                say("上の下書きの「\(kind.doit)」を押すと送るわん。直したいところがあれば言ってね。")
-            } else { run { [self] in await make(kind, q, instead: open) } }
-        case .revise: run { [self] in await revise(open!, q) }
+            if let open, open.act?.kind == kind, TalkIntent.wantsEdit(q), open.act?.maybeSent != true {
+                run { [self] in await revise(open, q) }
+            } else if let open, open.act?.kind == kind {
+                say("上の下書きのボタンを押すと送るわん。直したいところがあれば言ってね。")
+            } else { run { [self] in await make(kind, q, instead: TalkIntent.replaces(q) && open?.act?.maybeSent != true ? open : nil) } }
+        case .revise:
+            if open!.act!.maybeSent { say("その下書きは、もう届いているかもしれないわん。先に「もう一度送る」で確かめてね。") } else { run { [self] in await revise(open!, q) } }
         case .drop: drop(open!.id)
         case .status:
             guard let act = messages.last(where: { $0.act != nil })?.act else { return run { [self] in await answer() } }
+            if act.maybeSent { return say("届いたか、まだ分からないわん。「もう一度送る」を押すと、先に確かめるよ。") }
             say(act.sent == true ? "うん、\(act.kind == .chat ? "チャットに送って" : "投稿して")あるわん。" : act.kind == .prompt ? "依頼文は、コピーして使ってね。" : "まだだわん。下書きの「\(act.kind.doit)」を押すと送るよ。")
         }
     }
@@ -568,17 +573,17 @@ final class BeagleTalk {
     }
 
     func editDraft(_ id: UUID, _ text: String) {
-        guard delivering != id, !busy, let i = messages.firstIndex(where: { $0.id == id }), messages[i].act?.sent != true, messages[i].act?.client == nil else { return }
+        guard delivering != id, !busy, let i = messages.firstIndex(where: { $0.id == id }), messages[i].act?.sent != true, messages[i].act?.maybeSent != true else { return }
         messages[i].text = text
-        if messages[i].act?.unsure == true { messages[i].act?.unsure = nil }
     }
 
     /// やめる: 送らずに片付ける。
     func drop(_ id: UUID) {
         guard delivering != id, let i = messages.firstIndex(where: { $0.id == id }) else { return }
         guard messages[i].act?.sent != true else { return }
+        let maybe = messages[i].act?.maybeSent == true
         remove(id)
-        say("わかった、送らずにおくね。")
+        say(maybe ? "わかった、もう送らないね。前の分は届いているかもしれないから、見てみてね。" : "わかった、送らずにおくね。")
     }
 
     /// 「投稿する」「チャットに送る」: 本人が押したときだけ。
@@ -591,42 +596,53 @@ final class BeagleTalk {
         Task {
             defer { delivering = nil }
             switch act.kind {
-            case .post, .article: await publish(id, text, unsure: act.unsure == true)
+            case .post, .article: await publish(id, text, tried: act.tried)
             case .chat: await sendToChat(id, text, act.client)
             case .prompt: break
             }
         }
     }
 
-    private func publish(_ id: UUID, _ text: String, unsure: Bool) async {
+    private func publish(_ id: UUID, _ text: String, tried: Date?) async {
         if Self.demo == "talk" {
             try? await Task.sleep(for: .milliseconds(500))
             return delivered(id, post: 1)
         }
-        guard let timeline else { notice = "送れませんでした。アプリを開き直してみてください"; return }
+        guard let api = timeline?.api else { notice = "送れませんでした。アプリを開き直してみてください"; return }
         // 前に返事が届かなかった: もう出ているなら、2 つめは出さない。
-        if unsure {
-            guard let mine = await posted(text, timeline.api) else { notice = "まだ通信できないようです。届いているかもしれないので、確かめられるまで送りません"; return }
+        if let tried {
+            guard let mine = await posted(text, tried, api) else { notice = "まだ通信できないようです。届いているかもしれないので、確かめられるまで送りません"; return }
             if let p = mine { return delivered(id, post: p.id) }
         }
-        let d = PostDraft(maxImages: 1)
-        d.text = text
-        if let p = await d.send(api: timeline.api, parentId: nil) {
-            timeline.didPublish(p)
-            return delivered(id, post: p.id)
+        let now = Date()
+        setTried(id, tried ?? now)
+        do {
+            let p = try await api.publish(PublishBody(text: text, parentId: nil, whisper: false))
+            timeline?.didPublish(p)
+            delivered(id, post: p.id)
+        } catch let APIError.http(status, code, message) where (400..<500).contains(status) {
+            setTried(id, tried) // はっきり断られた: 今回の分は出ていない
+            notice = code == "rate_limited" ? "少し時間をおいてから試してください" : (message ?? "投稿できませんでした")
+        } catch APIError.unauthorized {
+            setTried(id, tried)
+            notice = "ログインが切れました。つなぎ直してください"
+        } catch {
+            // 返事が届かなかっただけで、投稿はできていることがある。
+            if let found = await posted(text, tried ?? now, api), let p = found { return delivered(id, post: p.id) }
+            notice = "通信できませんでした。届いているかもしれません。もう一度押すと、先に確かめてから送ります"
         }
-        // 返事が届かなかっただけで、投稿はできていることがある。
-        guard d.error?.hasPrefix("通信できませんでした") == true else { notice = d.error ?? "投稿できませんでした"; return }
-        if let found = await posted(text, timeline.api), let p = found { return delivered(id, post: p.id) }
-        if let i = messages.firstIndex(where: { $0.id == id }) { messages[i].act?.unsure = true; save() }
-        notice = "通信できませんでした。届いているかもしれません。もう一度押すと、先に確かめてから送ります"
+    }
+    private func setTried(_ id: UUID, _ d: Date?) {
+        guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages[i].act?.tried = d
+        save()
     }
 
-    /// 同じ文の自分の投稿がもうあるか（nil = 確かめられなかった）。
-    private func posted(_ text: String, _ api: APIClient) async -> Post?? {
+    /// 同じ文の自分の投稿が、送り始めたあとに出ているか（nil = 確かめられなかった）。
+    private func posted(_ text: String, _ since: Date, _ api: APIClient) async -> Post?? {
         let key = String((text.split(whereSeparator: \.isNewline).first ?? "").prefix(30))
-        guard !key.isEmpty, let hits = try? await api.searchPosts(key) else { return nil }
-        return .some(hits.first { $0.mine && $0.parentId == nil && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == text })
+        guard !key.isEmpty, let hits = try? await api.searchPosts(key, limit: 50) else { return nil }
+        return .some(hits.first { $0.mine && $0.parentId == nil && TalkAct.isSame($0.text, at: $0.createdAt, as: text, since: since) })
     }
 
     /// 届いたのを確かめてから「送りました」にする。
@@ -638,6 +654,8 @@ final class BeagleTalk {
             if row.message.id > 0 { return delivered(id, post: nil) }
             client = again
             if row.state == .failed { chat.retry(row) }
+        } else if again != nil, chat.rows.contains(where: { $0.message.id > 0 && $0.message.isAuthor && $0.message.body == text }) {
+            return delivered(id, post: nil) // 行に印が残っていなくても、もう出ている
         } else {
             client = chat.send(text, clientId: again) { _ in refused.text = "x" }
         }
@@ -667,6 +685,7 @@ final class BeagleTalk {
         guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
         messages[i].act?.sent = true
         messages[i].act?.post = post
+        messages[i].act?.tried = nil
         if let text { messages[i].text = text }
         save()
     }

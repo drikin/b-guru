@@ -205,7 +205,7 @@ struct ActCard: View {
                         .lineLimit(1...16)
                         .padding(10)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.07)))
-                        .disabled(talk.busy || talk.delivering != nil || act.client != nil)
+                        .disabled(talk.busy || talk.delivering != nil || act.maybeSent)
                         .accessibilityIdentifier("beagle-act-text")
                     Text("\(act.kind.place)　\(message.text.count) 字").font(.footnote).foregroundStyle(tooLong ? .red : .secondary)
                     if message.cut == true { Text("途中で切れています").font(.footnote).foregroundStyle(.orange) }
@@ -234,13 +234,13 @@ struct ActCard: View {
                 Button(copied ? "コピーしました" : "コピー") { UIPasteboard.general.string = message.text; copied = true }.buttonStyle(.borderedProminent)
             } else {
                 Button { Keyboard.dismiss(); talk.deliver(message.id) } label: {
-                    if going { ProgressView().controlSize(.small).padding(.horizontal, 20) } else { Text(act.client != nil || act.unsure == true ? "もう一度送る" : act.kind.doit) }
+                    if going { ProgressView().controlSize(.small).padding(.horizontal, 20) } else { Text(act.maybeSent ? "もう一度送る" : act.kind.doit) }
                 }
                 .buttonStyle(.borderedProminent).disabled(!allowed || tooLong || talk.delivering != nil)
                 .accessibilityIdentifier("beagle-act-send")
             }
             if act.kind == .post || act.kind == .article {
-                Button("写真・部活を付ける") { compose(message) }.buttonStyle(.bordered).disabled(!allowed || act.unsure == true)
+                Button("写真・部活を付ける") { compose(message) }.buttonStyle(.bordered).disabled(!allowed || act.maybeSent)
             }
             ShareLink(item: message.text) { Image(systemName: "square.and.arrow.up") }.buttonStyle(.bordered).accessibilityLabel("共有")
             Button("やめる") { talk.drop(message.id) }.buttonStyle(.bordered)

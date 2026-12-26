@@ -304,7 +304,7 @@ struct TalkComposer: View {
                     .contentShape(Rectangle())
                     .onTapGesture { focused = true }
                 DictationButton(text: $talk.input, size: 21, height: 36, isOn: $dictating)
-                if talk.busy {
+                if talk.busy, !talk.learning {
                     Button { talk.stop() } label: { Image(systemName: "stop.circle.fill").font(.system(size: 30)) }
                         .accessibilityLabel("止める")
                 } else {

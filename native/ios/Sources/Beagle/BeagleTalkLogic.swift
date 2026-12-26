@@ -31,8 +31,19 @@ struct TalkAct: Codable, Equatable, Sendable {
     var post: Int?
     /// チャットに送ったときの印（送り直しても 2 つ出ないよう、同じ印を使う）。
     var client: String?
-    /// 投稿の返事が届かなかった（届いているかもしれない）: 次に押したら、先にタイムラインを確かめる。
-    var unsure: Bool?
+    /// 投稿を送り始めた時刻。はっきり断られるか、できたと分かるまで残す（途中でアプリが終わっても）: 次に押したら、先に
+    /// タイムラインを確かめる。
+    var tried: Date?
+    /// 届いているかもしれない（直すと、別の文で 2 つ出うる）。
+    var maybeSent: Bool { sent != true && (client != nil || tried != nil) }
+
+    /// 送り始めたあとの、同じ文の自分の投稿か。
+    static func isSame(_ posted: String, at: String, as text: String, since: Date) -> Bool {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let d = f.date(from: at) ?? ISO8601DateFormatter().date(from: at) else { return false }
+        return posted.trimmingCharacters(in: .whitespacesAndNewlines) == text && d > since.addingTimeInterval(-120) // 時計のずれ
+    }
 }
 
 /// 話し言葉の頼みごと（AI に決めさせず、言い回しで決める: 小さな AI は「できません」と言ったり、したつもりになったりする）。
@@ -46,28 +57,37 @@ enum TalkIntent: Equatable, Sendable {
     static func of(_ s: String, draftShown: Bool = false) -> TalkIntent {
         func has(_ p: String) -> Bool { s.range(of: p, options: [.regularExpression, .caseInsensitive]) != nil }
         // 「〜して」の頼み。「して(い)た」「していい？」「しても」「してくれた」「してない」などは頼みではない。
-        let no = "(?!い|る|た|も(?!らえ|らって)|は|から|き(?!て)|あ|な|よ(?!ろ)|しま|くれた|くれて|みた|みて(い|る|も)|おいた|おいて(い|る|も))"
-        let please = "(を|も)?(して\(no)|しといて|しちゃって(?!た|る|い)|お願い|よろしく|したい(です|な|んだけど|んですが|んだ)?[。！!]*\\s*$)"
+        let no = "(?!い|る|た|も(?!らえ|らって)|は|から|き(?!て)|あ|な|よ(?!ろ)|しま|くれた|くれて|ほしくない|後悔|って(言|いわ|頼)|分か|わか|みた|みて(い|る|も)|おいた|おいて(い|る|も))"
+        let please = "(を|も)?(して\(no)|しといて|しちゃって(?!た|る|い)|お願い|頼む|たのむ|よろしく|したい(です|な|んだけど|んですが|んだ)?[。！!]*\\s*$)"
         let go = "(て\(no)|といて|ちゃって(?!た|る|い)|たい(です|な|んだけど|んですが|んだ)?[。！!]*\\s*$)"
         let end = "[^。]{0,4}[？?]\\s*$"
-        if s.count <= 24, has("(投稿|送信|ポスト)(は|って)?(でき|出来|され|し)(た|てる|ている|ました|てます|ています)(か|かな|の|っけ)?[？?]\\s*$|(送れ|送っ|届い)(た|てる|ている|ました|てます)(か|かな|の|っけ)?[？?]\\s*$") { return .status }
+        if s.count <= 24, has("(投稿|送信|ポスト)(は|って)?(でき|出来|され|し)(た|てる|ている|ました|てます|ています)(か|かな|の|っけ)?[？?]\\s*$|(送れ|送っ|届い)(た|てる|ている|ました|てます)(か|かな|の|っけ)?[？?]\\s*$|(投稿|送信)済み[？?]\\s*$") { return .status }
         let asking = has("(どう|できる|できた|した|いい|良い|大丈夫|べき|かな|思う|くれた)\(end)")
         // 行き先を言った頼みが先（下書きが出ていても「チャットにして」は、送り先を変える頼み）。
         if !asking {
             if has("(調べ|検索し|リサーチし|調査し|ググっ)\(go)") { return .research }
-            if has("チャット(に|へ|で)[^。？?]{0,14}((投げ|送っ|書い|流し|聞い|出し|入れ)\(go)|(投稿|共有|シェア|送信)\(please))|チャット(用)?に(して|変えて|変更して)") { return .make(.chat) }
+            if has("チャット(に|へ|で)[^。？?]{0,14}((投げ|送っ|書い|流し|聞い|出し|入れ|貼っ)\(go)|(投稿|共有|シェア|送信)\(please))|チャット(用)?に(して|変えて|変更して)") { return .make(.chat) }
             if has("(プロンプト|依頼文)(を|に)?[^。？?]{0,8}((作っ|書い|まとめ)\(go)|\(please))") { return .make(.prompt) }
             if has("記事(に|を|の下書き(を|に)?)\\s*((まとめ|書い|作っ)\(go)|\(please)|変えて)|記事化\(please)") { return .make(.article) }
-            if has("(タイムライン|TL)(に|へ|で)[^。？?]{0,14}((投稿|ポスト|シェア|共有)\(please)|(載せ|上げ|あげ|流し|書い|出し)\(go))") { return .make(.post) }
+            if has("(タイムライン|TL)(に|へ|で)[^。？?]{0,14}((投稿|ポスト|シェア|共有|アップ)\(please)|(載せ|上げ|あげ|流し|書い|出し)\(go))") { return .make(.post) }
             if has("(投稿|ポスト)\(please)"), !has("(YouTube|インスタ|Instagram|ブログ|note|ツイッター|Twitter|Threads|フェイスブック|Facebook|\\bX)\\s*(に|へ)") { return .make(.post) }
             if draftShown, has("^投稿(用)?に(して|変えて)") { return .make(.post) }
+            if has("^(これ|それ|じゃあ)?[、\\s]*投稿[。！!]?$") { return .make(.post) }
         }
         if draftShown, s.count <= 80 {
             // 下書きを消すのは、それだけを言ったとき（「いらない部分を消して」「やめたほうがいい？」は違う）。
             if has("^(やっぱり?|もう)?[、\\s]*((この)?下書き(は|を)?)?(やめる|やめて|やめとく|やめておく|やめます|キャンセル(して|する|で)?|いらない|取り消(して|す))(ね|わ|よ|です|[。！!])*\\s*$") { return .drop }
-            if !asking, has("(短く|長く|もっと|直して|変えて|書き直|言い換え|足して|追加して|付けて|つけて|入れて|消して|削って|抜いて|カジュアル|丁寧|やわらか|柔らか|固く|硬く|敬語|タメ口|(に|く)して[。！!]?$)") { return .revise }
+            if !asking, wantsEdit(s) { return .revise }
         }
         return .talk
+    }
+
+    /// 送り先を変える（元の下書きは要らない）。「チャットにも」「チャットに送って」は、両方ほしい。
+    static func replaces(_ s: String) -> Bool { s.range(of: "(チャット|記事|投稿|依頼文|プロンプト)(用)?に(して|変えて|変更して)", options: .regularExpression) != nil }
+
+    static func wantsEdit(_ s: String) -> Bool {
+        s.range(of: "教えて", options: .regularExpression) == nil
+            && s.range(of: "(短く|長く|もっと|直して|変えて|書き直|言い換え|足して|追加して|付けて|つけて|入れて|消して|削って|抜いて|カジュアル|丁寧|やわらか|柔らか|固く|硬く|敬語|タメ口|(に|く)して[。！!]?$)", options: .regularExpression) != nil
     }
 }
 
