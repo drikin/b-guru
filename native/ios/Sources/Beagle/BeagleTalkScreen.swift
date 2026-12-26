@@ -7,7 +7,8 @@ struct BeagleTalkScreen: View {
     let timeline: TimelineStore
     var tabPicker: PagePicker? = nil
     private var talk: BeagleTalk { .shared }
-    @State private var export: TalkExport?
+    @State private var composing: TalkMessage?
+    @State private var showNotes = false
     @State private var confirmNew = false
     @State private var confirmDelete = false
 
@@ -15,7 +16,7 @@ struct BeagleTalkScreen: View {
         NavigationStack {
             Group {
                 if talk.model == .ready {
-                    TalkRoom(store: store, timeline: timeline, export: $export)
+                    TalkRoom(store: store, timeline: timeline, composing: $composing)
                 } else {
                     TalkSetup()
                 }
@@ -26,14 +27,22 @@ struct BeagleTalkScreen: View {
             .toolbar {
                 if let tabPicker { ToolbarItem(placement: .principal) { tabPicker } }
                 if talk.model == .ready {
-                    ToolbarItem(placement: .topBarTrailing) { TalkMenu(export: $export, confirmNew: $confirmNew, confirmDelete: $confirmDelete) }
+                    ToolbarItem(placement: .topBarTrailing) { TalkMenu(showNotes: $showNotes, confirmNew: $confirmNew, confirmDelete: $confirmDelete) }
                 }
             }
-            .sheet(item: $export) { TalkExportSheet(kind: $0, store: store, timeline: timeline) }
+            .sheet(isPresented: $showNotes) { TalkNotesSheet() }
+            .sheet(item: $composing) { m in
+                ComposeSheet(api: timeline.api, parentId: nil, maxImages: store.capabilities?.maxImages ?? 5, actions: timeline.actions,
+                             clubs: timeline.clubList, initialText: m.text) { post in
+                    timeline.didPublish(post)
+                    talk.delivered(m.id, post: post.id, text: post.text)
+                }
+                .task { if timeline.clubList.isEmpty, timeline.actions.canPickClub { await timeline.loadClubs() } }
+            }
             .alert("新しい相談を始めますか？", isPresented: $confirmNew) {
                 Button("始める", role: .destructive) { talk.newTalk() }
                 Button("やめる", role: .cancel) {}
-            } message: { Text("いまの相談は消えます。残したいものは、先に投稿や記事の下書きにしてください。") }
+            } message: { Text("いまの相談は消えます。\(talk.remembers ? "あなたの好みや予定などは、ビーグルが短く覚えておきます。" : "")") }
             .alert("モデルを消しますか？", isPresented: $confirmDelete) {
                 Button("消す", role: .destructive) { talk.deleteModel() }
                 Button("やめる", role: .cancel) {}
@@ -44,7 +53,7 @@ struct BeagleTalkScreen: View {
 
 /// 右上の ⋯。会話を読むのはここだけ（書いている間に画面の外枠まで描き直さない）。
 private struct TalkMenu: View {
-    @Binding var export: TalkExport?
+    @Binding var showNotes: Bool
     @Binding var confirmNew: Bool
     @Binding var confirmDelete: Bool
     private var talk: BeagleTalk { .shared }
@@ -53,10 +62,11 @@ private struct TalkMenu: View {
         let empty = talk.empty, busy = talk.busy
         Menu {
             Section("相談をまとめて使う") {
-                ForEach(TalkExport.allCases) { k in Button(k.title, systemImage: k.icon) { export = k } }
+                ForEach(TalkExport.allCases) { k in Button(k.title, systemImage: k.icon) { talk.make(k) } }
             }
             .disabled(empty || busy)
             Section {
+                Button("ビーグルが覚えていること…", systemImage: "brain") { showNotes = true }.disabled(busy)
                 Button("新しい相談を始める", systemImage: "plus.bubble") { confirmNew = true }.disabled(empty)
                 Button("モデルを消す（\(ByteCountFormatter.string(fromByteCount: Int64(talk.downloadBytes), countStyle: .file))）", systemImage: "trash", role: .destructive) { confirmDelete = true }
             }
@@ -143,15 +153,15 @@ private struct TalkSetup: View {
 private struct TalkRoom: View {
     let store: ChatStore
     let timeline: TimelineStore
-    @Binding var export: TalkExport?
+    @Binding var composing: TalkMessage?
 
     var body: some View {
         VStack(spacing: 0) {
             TalkMeterBar()
             Divider()
-            TalkList(store: store, timeline: timeline)
+            TalkList(store: store, timeline: timeline, composing: $composing)
             Divider()
-            TalkBottom(export: $export)
+            TalkBottom()
         }
     }
 }
@@ -159,6 +169,7 @@ private struct TalkRoom: View {
 private struct TalkList: View {
     let store: ChatStore
     let timeline: TimelineStore
+    @Binding var composing: TalkMessage?
     @State private var link: URL?
     private var talk: BeagleTalk { .shared }
 
@@ -170,9 +181,14 @@ private struct TalkList: View {
                     Text("長くなったので、ビーグルは最初のほうのやりとりを忘れています。").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                 }
                 ForEach(talk.messages) { m in
-                    TalkBubble(message: m, writing: talk.busy && m.id == talk.messages.last?.id && m.role == .beagle,
-                               toChat: store.capabilities?.canSend == true ? { store.pendingQuote = $0; store.showChat?() } : nil,
-                               toPost: { timeline.openThread = $0 })
+                    let writing = talk.busy && m.id == talk.messages.last?.id && m.role == .beagle
+                    if let act = m.act {
+                        ActCard(message: m, act: act, writing: writing, store: store, toPost: { timeline.openThread = $0 }, compose: { composing = $0 })
+                    } else {
+                        TalkBubble(message: m, writing: writing,
+                                   toChat: store.capabilities?.canSend == true ? { store.pendingQuote = $0; store.showChat?() } : nil,
+                                   toPost: { timeline.openThread = $0 })
+                    }
                 }
                 ErrandCard()
                 if let n = talk.notice { Text(n).font(.footnote).foregroundStyle(.orange).frame(maxWidth: .infinity) }
@@ -249,7 +265,6 @@ private struct TalkBubble: View {
 }
 
 struct TalkComposer: View {
-    @Binding var export: TalkExport?
     @Bindable private var talk = BeagleTalk.shared
     @State private var focused = false
     @State private var dictating = false
@@ -260,11 +275,11 @@ struct TalkComposer: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
                         ForEach(TalkExport.allCases) { k in
-                            Button { export = k } label: { Label(k.short, systemImage: k.icon) }
+                            Button { talk.make(k) } label: { Label(k.short, systemImage: k.icon) }
                                 .accessibilityLabel(k.title)
                                 .accessibilityIdentifier("beagle-talk-\(k.rawValue)")
                         }
-                        if !talk.lastIsErrand { Button(talk.unanswered ? "答えて" : "言い直して", systemImage: "arrow.clockwise") { talk.retry() } }
+                        if !talk.lastIsCard { Button(talk.unanswered ? "答えて" : "言い直して", systemImage: "arrow.clockwise") { talk.retry() } }
                     }
                     .buttonStyle(.bordered).buttonBorderShape(.capsule)
                 }
@@ -283,7 +298,7 @@ struct TalkComposer: View {
                     .accessibilityAddTraits(talk.errandOn ? .isSelected : [])
                 }
                 ComposerTextView(text: $talk.input, isFocused: $focused,
-                                 placeholder: talk.errandOn ? "何を調べる？" : "ビーグルに相談", onSubmit: send)
+                                 placeholder: talk.errandOn ? "何を調べる？" : "相談、「投稿して」「調べて」も", onSubmit: send)
                     .padding(.vertical, 8).padding(.horizontal, 12)
                     .background(RoundedRectangle(cornerRadius: 18).fill(Color(.secondarySystemBackground)))
                     .contentShape(Rectangle())
@@ -422,114 +437,6 @@ private struct TalkMeterBar: View {
             Text(value).font(.callout.weight(.medium)).monospacedDigit()
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-// MARK: - 出口
-
-/// 相談をまとめた下書き。直してから、投稿の画面・チャットの入力欄・コピー・共有へ。ここからは何も送らない。
-struct TalkExportSheet: View {
-    let kind: TalkExport
-    let store: ChatStore
-    let timeline: TimelineStore
-    private var talk: BeagleTalk { .shared }
-    @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
-    @State private var writing = false
-    @State private var cut = false
-    @State private var dropped = 0
-    @State private var composing = false
-    @State private var posted = false
-    @State private var copied = false
-
-    private var chatLimit: Int { store.capabilities?.maxBody ?? 1000 }
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 10) {
-                if writing, text.isEmpty {
-                    HStack { ProgressView().controlSize(.small); Text("相談を読み返しています…").foregroundStyle(.secondary) }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    TextEditor(text: $text)
-                        .disabled(writing)
-                        .scrollContentBackground(.hidden)
-                        .padding(8)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
-                        .accessibilityIdentifier("beagle-talk-draft")
-                }
-                if talk.usesPosts, kind == .article || kind == .prompt {
-                    Label("会員の投稿をもとにした文が入っています。B-guru の外に出すときは気をつけてください。", systemImage: "person.2").font(.footnote).foregroundStyle(.orange)
-                }
-                HStack {
-                    Text("\(text.count) 字").monospacedDigit()
-                    if cut { Text(text.isEmpty ? talk.notice ?? "作れませんでした" : "途中で切れています") }
-                    if kind == .chat, text.count > chatLimit { Text("チャットは \(chatLimit) 字までです").foregroundStyle(.red) }
-                    if dropped > 0 { Text("長い相談なので、最初のほうは入っていません") }
-                    Spacer()
-                    Button(writing ? "止める" : "作り直す") { if writing { talk.stop() } else { make() } }
-                }
-                .font(.footnote).foregroundStyle(.secondary)
-                actions
-            }
-            .padding()
-            .navigationTitle(kind.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
-        }
-        .task { if text.isEmpty, !writing { make() } }
-        .onDisappear { if writing { talk.stop() } }
-        .sheet(isPresented: $composing, onDismiss: { if posted { dismiss() } }) {
-            ComposeSheet(api: timeline.api, parentId: nil, maxImages: store.capabilities?.maxImages ?? 5, actions: timeline.actions,
-                         clubs: timeline.clubList, initialText: text) { post in
-                timeline.didPublish(post)
-                posted = true
-            }
-            .task { if timeline.clubList.isEmpty, timeline.actions.canPickClub { await timeline.loadClubs() } }
-        }
-        .interactiveDismissDisabled(writing)
-    }
-
-    @ViewBuilder private var actions: some View {
-        let empty = writing || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        VStack(spacing: 8) {
-            if kind == .post || kind == .article {
-                main("投稿の画面で仕上げる", "square.and.pencil") { composing = true }
-                    .disabled(empty || store.capabilities?.canPublish != true)
-            }
-            if kind == .chat {
-                main("チャットの入力欄に入れる", "bubble.left") {
-                    store.pendingQuote = text
-                    dismiss()
-                    store.showChat?()
-                }
-                .disabled(empty || text.count > chatLimit || store.capabilities?.canSend != true)
-            }
-            HStack {
-                Button { UIPasteboard.general.string = text; copied = true } label: {
-                    Label(copied ? "コピーしました" : "コピー", systemImage: copied ? "checkmark" : "doc.on.doc").frame(maxWidth: .infinity)
-                }
-                ShareLink(item: text) { Label("共有…", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }
-            }
-            .buttonStyle(.bordered).controlSize(.large)
-            .disabled(empty)
-        }
-        .onChange(of: text) { copied = false }
-    }
-
-    private func main(_ title: String, _ icon: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Label(title, systemImage: icon).frame(maxWidth: .infinity) }
-            .buttonStyle(.borderedProminent).controlSize(.large)
-    }
-
-    private func make() {
-        writing = true
-        cut = false
-        talk.draft(kind, { text = $0 }, finished: { ok, n in
-            writing = false
-            cut = !ok
-            dropped = n
-        })
     }
 }
 

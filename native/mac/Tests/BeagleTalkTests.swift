@@ -239,6 +239,62 @@ final class BeagleTalkTests: XCTestCase {
         XCTAssertEqual(TalkPrompts.cleanDraft("上\n\n---\n\n下"), "上\n\n---\n\n下", "本文の区切り線を消している")
     }
 
+    // MARK: 話し言葉の頼みごと
+
+    func testIntent() {
+        func t(_ s: String, _ want: TalkIntent, draft: Bool = false, line: UInt = #line) { XCTAssertEqual(TalkIntent.of(s, draftShown: draft), want, s, line: line) }
+        for s in ["タイムラインに投稿して", "それ、投稿したいんだけど。タイムラインに投稿して。", "投稿しておいて", "TLに上げて", "タイムラインに載せて", "今日は寒いって投稿して", "これを投稿してください", "投稿お願い", "投稿したい", "投稿してくれる？", "タイムラインに書いて"] { t(s, .make(.post)) }
+        for s in ["チャットに送って", "チャットに投稿して", "みんなに聞きたいからチャットに投げて", "チャットで聞いて"] { t(s, .make(.chat)) }
+        for s in ["記事にして", "これを記事にまとめて", "記事を書いて"] { t(s, .make(.article)) }
+        for s in ["ChatGPT に渡すプロンプトを作って", "依頼文にして"] { t(s, .make(.prompt)) }
+        for s in ["それについて調べて", "明日の天気を調べて", "調べてみて", "ちょっと調べておいて", "GR IV を検索して", "調べてくれる？"] { t(s, .research) }
+        // 頼みではない
+        for s in ["投稿できた？", "もう投稿した？", "投稿されてる？", "送れた？", "投稿できたかな？"] { t(s, .status); t(s, .status, draft: true) }
+        for s in ["投稿していい？", "これ投稿しても大丈夫かな？", "昨日タイムラインに投稿したんだけど反応がない", "投稿しているうちに慣れた", "自分で調べてみたけど分からない", "もう調べてある", "YouTube に投稿したいけどネタがない", "チャットに送ったら怒られた", "記事を読んだ", "タイムラインを見てる", "どっちがいいと思う？", "京都に行くんだ"] { t(s, .talk) }
+        // 下書きが出ているとき
+        for s in ["もっと短くして", "カジュアルにして", "最後の一文を消して", "予算の話も入れて", "敬語で書き直して"] { t(s, .revise, draft: true) }
+        t("やっぱりやめる", .drop, draft: true)
+        t("投稿して", .make(.post), draft: true)
+        t("これでいいかな？", .talk, draft: true)
+        t("GR IV の弱点も調べて", .research, draft: true)
+        t("もっと短くして", .talk)
+    }
+
+    func testDraftStateIsTold() {
+        var m = TalkMessage(role: .beagle, text: "本文", act: TalkAct(kind: .post))
+        XCTAssertTrue(m.given.contains("まだ送っていない"))
+        XCTAssertTrue(m.given.contains("本文"))
+        m.act?.sent = true
+        XCTAssertTrue(m.given.contains("送信済み"))
+        XCTAssertEqual(TalkMessage(role: .me, text: "a").given, "a")
+        XCTAssertTrue(TalkExport.post.ask("短めに投稿して").contains("短めに投稿して"))
+        XCTAssertEqual(TalkExport.post.ask(nil), TalkExport.post.ask)
+    }
+
+    func testNotes() {
+        XCTAssertEqual(TalkPrompts.mergeNotes("", "・娘と京都に行く\n- なし\n# 見出し\n・雨の日の過ごし方を尋ねた"), "・娘と京都に行く")
+        let m = TalkPrompts.mergeNotes("・来週、娘と京都に行く\n・猫を飼っている", "・娘と京都に行くのは再来週")
+        XCTAssertEqual(m.split(separator: "\n").count, 2, "似た行が 2 つ残っている: \(m)")
+        XCTAssertTrue(m.hasPrefix("・娘と京都に行くのは再来週"))
+        let many = (0..<40).map { "・\(["赤", "青", "緑", "白", "黒"][$0 % 5])\(String(repeating: "あいうえおかきくけこ".dropFirst($0 % 10).first!, count: 3))\($0)番" }.joined(separator: "\n")
+        XCTAssertLessThanOrEqual(TalkPrompts.mergeNotes(many, "・新しいこと").split(separator: "\n").count, TalkPrompts.notesMax)
+        XCTAssertTrue(TalkPrompts.mergeNotes(many, "・新しいこと").hasPrefix("・新しいこと"))
+        XCTAssertFalse(TalkPrompts.writer(today: .now).contains("覚えて"))
+        XCTAssertTrue(TalkPrompts.system(today: .now, notes: "・猫").contains("前から覚えていること:\n・猫"))
+    }
+
+    func testWhatIsWorthNoting() {
+        for s in ["来週、娘と京都に行くんだ。", "GR IV にする。"] { XCTAssertTrue(TalkPrompts.worthNoting(s), s) }
+        for s in ["雨の日はどうしたらいい？", "2 日目の予定を作って。", "投稿して", "それについて調べて"] { XCTAssertFalse(TalkPrompts.worthNoting(s), s) }
+        XCTAssertEqual(TalkPrompts.mergeNotes("", "・雨の日はどうしたらいい？\n・2日目の予定を作って\n・明日の天気を調べる"), "")
+    }
+
+    func testGoal() {
+        XCTAssertEqual(TalkPrompts.cleanGoal("「RX100 VII と GR IV を比べてください。」🔍\n補足", or: "x"), "RX100 VII と GR IV を比べてください。")
+        XCTAssertEqual(TalkPrompts.cleanGoal("", or: "元の頼み"), "元の頼み")
+        XCTAssertEqual(TalkPrompts.cleanGoal(String(repeating: "あ", count: 300), or: "元の頼み"), "元の頼み")
+    }
+
     // MARK: 🐾 おまかせ
 
     func testKeys() {

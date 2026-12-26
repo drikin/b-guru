@@ -26,6 +26,7 @@ struct ErrandCard: View {
     // MARK: 計画
 
     @ViewBuilder private func plan(_ e: Errand) -> some View {
+        Text(e.goal).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
         Text(e.steps.isEmpty ? "調べる言葉を足してわん" : "この \(e.steps.count) つを調べるわん").font(.headline)
         ForEach(e.steps) { s in
             VStack(alignment: .leading, spacing: 4) {
@@ -173,8 +174,105 @@ struct ErrandSources: View {
 
 /// 下の欄: おまかせが動いている間は入力欄を隠す（計画のボタンがキーボードの下に隠れない・自分の番がはっきりする）。
 struct TalkBottom: View {
-    @Binding var export: TalkExport?
     var body: some View {
-        if !BeagleErrand.shared.active { TalkComposer(export: $export) }
+        if !BeagleErrand.shared.active { TalkComposer() }
+    }
+}
+
+/// 会話の中の下書きのカード: 直して、「投稿する」。押すまで何も送らない。
+struct ActCard: View {
+    let message: TalkMessage
+    let act: TalkAct
+    let writing: Bool
+    let store: ChatStore
+    let toPost: (Int) -> Void
+    let compose: (TalkMessage) -> Void
+    private var talk: BeagleTalk { .shared }
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(act.sent == true ? sentTitle : "\(act.kind.short)の下書き", systemImage: act.sent == true ? "checkmark.circle.fill" : act.kind.icon)
+                .font(.headline).foregroundStyle(act.sent == true ? Color.accentGreen : .primary)
+            if act.sent == true {
+                Text(message.text).lineLimit(6)
+                if let id = act.post { Button("投稿を見る") { toPost(id) }.buttonStyle(.bordered) }
+            } else {
+                if writing {
+                    if message.text.isEmpty { ProgressView().controlSize(.small) } else { Text(message.text) }
+                } else {
+                    TextField("本文", text: Binding { message.text } set: { talk.editDraft(message.id, $0) }, axis: .vertical)
+                        .lineLimit(1...16)
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.07)))
+                        .accessibilityIdentifier("beagle-act-text")
+                    Text("\(act.kind.place)　\(message.text.count) 字").font(.footnote).foregroundStyle(tooLong ? .red : .secondary)
+                    if message.cut == true { Text("途中で切れています").font(.footnote).foregroundStyle(.orange) }
+                    if talk.usesPosts, act.kind == .prompt {
+                        Label("会員の投稿をもとにした文が入っています。B-guru の外に出すときは気をつけてください。", systemImage: "person.2").font(.footnote).foregroundStyle(.orange)
+                    }
+                    buttons
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18).fill(Color(.secondarySystemBackground)))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Color.accentGreen.opacity(0.35)))
+    }
+
+    private var sentTitle: String { act.kind == .chat ? "チャットに送りました" : "投稿しました" }
+    private var tooLong: Bool { act.kind == .chat && message.text.count > (store.capabilities?.maxBody ?? 1000) }
+    private var allowed: Bool { act.kind == .chat ? store.capabilities?.canSend == true : store.capabilities?.canPublish == true }
+
+    @ViewBuilder private var buttons: some View {
+        let empty = message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let going = talk.delivering == message.id
+        FlowRow(spacing: 8) {
+            if act.kind == .prompt {
+                Button(copied ? "コピーしました" : "コピー") { UIPasteboard.general.string = message.text; copied = true }.buttonStyle(.borderedProminent)
+            } else {
+                Button { Keyboard.dismiss(); talk.deliver(message.id) } label: {
+                    if going { ProgressView().controlSize(.small).padding(.horizontal, 20) } else { Text(act.kind.doit) }
+                }
+                .buttonStyle(.borderedProminent).disabled(!allowed || tooLong || talk.delivering != nil)
+                .accessibilityIdentifier("beagle-act-send")
+            }
+            if act.kind == .post || act.kind == .article {
+                Button("写真・部活を付ける") { compose(message) }.buttonStyle(.bordered).disabled(!allowed)
+            }
+            ShareLink(item: message.text) { Image(systemName: "square.and.arrow.up") }.buttonStyle(.bordered).accessibilityLabel("共有")
+            Button("やめる") { talk.drop(message.id) }.buttonStyle(.bordered)
+        }
+        .disabled(empty || talk.busy || going)
+        if !allowed, act.kind != .prompt { Text("このアプリの連携では送れません。設定からつなぎ直してください。").font(.footnote).foregroundStyle(.orange) }
+    }
+}
+
+/// ビーグルが覚えていること: 見て、直して、消せる。
+struct TalkNotesSheet: View {
+    @Bindable private var talk = BeagleTalk.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle("相談から覚える", isOn: $talk.remembers)
+                } footer: { Text("相談を新しくしたときや、長くなったときに、あなたの発言から好みや予定を抜き出して覚えます。この端末の中だけに置き、ログアウトで消えます。投稿などの下書きには使いません。") }
+                Section("覚えていること") {
+                    TextEditor(text: $text).frame(minHeight: 200).accessibilityIdentifier("beagle-talk-notes")
+                    Button("全部忘れる", role: .destructive) { text = ""; talk.keepNotes("") }.disabled(text.isEmpty)
+                }
+            }
+            .navigationTitle("ビーグルが覚えていること")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("保存") { talk.keepNotes(text); dismiss() } }
+            }
+        }
+        .onAppear { text = talk.notes }
     }
 }

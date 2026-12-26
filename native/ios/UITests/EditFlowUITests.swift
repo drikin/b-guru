@@ -75,9 +75,14 @@ final class EditFlowUITests: XCTestCase {
         let app = launch(action: "edit")
         let text = editSheet(app)
         waitFocused(text)
-        text.tap() // the edit menu (Paste)
-        let paste = app.menuItems["Paste"].exists ? app.menuItems["Paste"] : app.menuItems["ペースト"]
-        XCTAssertTrue(paste.waitForExistence(timeout: 4), "no Paste in the edit menu")
+        // The edit menu, in either language. Look for it only after the tap has brought it up (picking the language
+        // before that missed it on a busy Mac, 2026-12-26); a tap that only moved the caret gets another.
+        let paste = app.menuItems.matching(NSPredicate(format: "label IN {'Paste', 'ペースト'}")).firstMatch
+        for _ in 0..<3 {
+            text.tap()
+            if paste.waitForExistence(timeout: 4) { break }
+        }
+        XCTAssertTrue(paste.exists, "no Paste in the edit menu")
         paste.tap()
         XCTAssertTrue(((text.value as? String) ?? "").contains("25 行目"), "the long text was not pasted")
         // Pasted at the end: the box shows its last lines, scrolled.

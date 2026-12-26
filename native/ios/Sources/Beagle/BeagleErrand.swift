@@ -43,20 +43,25 @@ final class BeagleErrand {
     // MARK: 進める
 
     /// 1. 計画を立てる。
-    func begin(_ goal: String) {
+    /// `asked` = もう会話に入っている頼みごと（「それについて調べて」など）。
+    func begin(_ goal: String, asked said: UUID? = nil) {
         let goal = String(goal.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400))
         guard !goal.isEmpty, !active, !talk.busy else { return }
         let e = Errand(goal: goal)
         now = e
         reply = nil
-        asked = talk.errandAsked(goal)
+        asked = said ?? talk.errandAsked(goal)
         plan(e.id)
     }
 
     private func plan(_ id: UUID) {
         stage = .planning
         talk.perform { [self] in
-            guard let goal = now?.goal else { return }
+            guard let first = now?.goal else { return }
+            // 会話の流れを踏まえて、目標を 1 文に直す（カードに出す）。
+            guard let goal = await talk.standalone(first, before: asked) else { if now?.id == id { stage = .paused }; return }
+            guard now?.id == id else { return }
+            now?.goal = goal
             let said = await talk.ask(ErrandLogic.system, ErrandLogic.planAsk(goal), max: 100)
             guard now?.id == id else { return }
             guard let said else { stage = .paused; return }

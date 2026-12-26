@@ -9,10 +9,55 @@ struct TalkMessage: Codable, Identifiable, Equatable, Sendable {
     var text: String
     /// 🐾 おまかせの結果（ビーグルの発言に付く）。
     var errand: Errand?
+    /// 投稿・チャット・記事・依頼文の下書き（ビーグルの発言に付く。text = 下書き）。
+    var act: TalkAct?
     /// ビーグルの答えの単語の番号（次に渡すとき、同じ並びなら読み直さずに済む）。
     var tokens: [Int32]?
     /// 途中で止めた・続けられなかった。
     var cut: Bool?
+
+    /// ビーグルに渡す文。下書きは、出したか・まだかも伝える（「投稿できた？」に答えられるように）。
+    var given: String {
+        guard let act else { return text }
+        let state = act.sent == true ? "本人が確かめて送信済み" : "下書きを見せた。まだ送っていない（本人が「\(act.kind.doit)」を押すと送られる）"
+        return "［\(act.kind.short)の下書き: \(state)］\n\(text)"
+    }
+}
+
+struct TalkAct: Codable, Equatable, Sendable {
+    var kind: TalkExport
+    var sent: Bool?
+    /// できた投稿の番号。
+    var post: Int?
+}
+
+/// 話し言葉の頼みごと（AI に決めさせず、言い回しで決める: 小さな AI は「できません」と言ったり、したつもりになったりする）。
+enum TalkIntent: Equatable, Sendable {
+    case talk, research, make(TalkExport)
+    /// 出ている下書きへの直し / やめる。
+    case revise, drop
+    /// 「投稿できた？」: 本当の状態を答える（AI に聞くと、送っていなくても「できたよ」と言う）。
+    case status
+
+    static func of(_ s: String, draftShown: Bool = false) -> TalkIntent {
+        func has(_ p: String) -> Bool { s.range(of: p, options: [.regularExpression, .caseInsensitive]) != nil }
+        // 「〜して」の頼み。「して(い)た」「していい？」「しても」などは頼みではない。
+        let please = "(して(?!い|る|た|も|は|から|きた|しま)|しといて|しとい|してください|お願い|よろしく|したい(?!へん)|てくれ|てほしい|てもらえ)"
+        let asking = has("(どう|できる|できた|した|いい|良い|大丈夫|べき|かな|思う)[^。]{0,6}[？?]\\s*$")
+        if draftShown, s.count <= 80 {
+            if has("^(やっぱり?)?\\s*(やめ|キャンセル|いらない|取り消)") { return .drop }
+            if !asking, has("(短く|長く|もっと|直して|変えて|書き直|言い換え|足して|追加して|入れて|消して|削って|抜いて|カジュアル|丁寧|やわらか|柔らか|固く|硬く|敬語|タメ口|(に|く)して$|(に|く)して[。！!]?$)"), !has("(調べ|検索)") { return .revise }
+        }
+        if has("(投稿|送信|送)(は|って)?(でき|出来|され|れ|し|っ)(た|てる|ている)[^。]{0,4}[？?]?\\s*$"), has("(た|てる|ている)(かな|の|っけ)?[？?]\\s*$"), s.count <= 24 { return .status }
+        guard !asking else { return .talk }
+        if has("(調べ|検索し|リサーチし|調査し|ググっ)(て(?!い|る|た|も|は|から|き|あ|みた|みて(い|る|も))|といて|てください|てほしい|てくれ|てもらえ)") { return .research }
+        if has("チャット(に|へ|で)[^。？?]{0,14}(投げ|送|書い|書き|流|投稿|聞い|出|入れ)") && has("(て(?!い|る|た|も|は|から)|といて|たい|お願い)") { return .make(.chat) }
+        if has("(プロンプト|依頼文)(を|に)?[^。？?]{0,8}(作|して|書|まとめ)") { return .make(.prompt) }
+        if has("記事(に|を|の下書き)[^。？?]{0,8}(\(please)|まとめて|書いて|作って)|記事化") { return .make(.article) }
+        if has("(タイムライン|TL)(に|へ|で)[^。？?]{0,14}((投稿|ポスト)\(please)|(載せ|上げ|あげ|流し|書い|出し)(て(?!い|る|た|も|は|から)|といて|たい))") { return .make(.post) }
+        if has("(投稿|ポスト)\(please)"), !has("(YouTube|インスタ|Instagram|ブログ|note|ツイッター|Twitter|\\bX\\b)") { return .make(.post) }
+        return .talk
+    }
 }
 
 /// ビーグルに渡すひとまとまり。
@@ -27,7 +72,7 @@ struct TalkRequest: Sendable {
 }
 
 /// 相談の出口。
-enum TalkExport: String, CaseIterable, Identifiable, Sendable {
+enum TalkExport: String, Codable, CaseIterable, Identifiable, Sendable {
     case post, chat, article, prompt
     var id: Self { self }
 
@@ -39,6 +84,10 @@ enum TalkExport: String, CaseIterable, Identifiable, Sendable {
         case .prompt: "他の AI への依頼文にする"
         }
     }
+    /// カードのボタン。
+    var doit: String { switch self { case .post, .article: "投稿する"; case .chat: "チャットに送る"; case .prompt: "コピー" } }
+    /// 誰が見るか。
+    var place: String { switch self { case .post, .article: "タイムライン（会員みんなに見えます）"; case .chat: "チャット（会員みんなに見えます）"; case .prompt: "コピーして、ほかの AI に貼ります" } }
     var short: String {
         switch self { case .post: "投稿"; case .chat: "チャット"; case .article: "記事"; case .prompt: "AI への依頼文" }
     }
@@ -46,6 +95,17 @@ enum TalkExport: String, CaseIterable, Identifiable, Sendable {
         switch self { case .post: "square.and.pencil"; case .chat: "bubble.left"; case .article: "doc.text"; case .prompt: "sparkles" }
     }
     var maxTokens: Int { switch self { case .chat: 200; case .post: 450; case .article: 1000; case .prompt: 900 } }
+
+    /// 会話の最後に足す頼みごと。`said` = 本人がどう頼んだか。
+    func ask(_ said: String?) -> String {
+        guard let said else { return ask }
+        return ask + "\n本人の頼み方:「\(said.prefix(600))」。載せる文がその中に書いてあれば、それをほぼそのまま使います。中身や長さの希望があれば、上の決まりより優先します。"
+    }
+
+    /// 出ている下書きを直す。
+    static func revise(_ draft: String, _ said: String) -> String {
+        "次の下書きを、頼みのとおりに直してください。頼まれていない所は変えず、直した下書きの文だけを出してください。\n\n頼み: \(said)\n\n下書き:\n\(draft)"
+    }
 
     /// 会話の最後に足す頼みごと。
     var ask: String {
@@ -64,15 +124,80 @@ enum TalkExport: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum TalkPrompts {
-    static func system(today: Date, timeZone: TimeZone = .current) -> String {
+    static func day(_ today: Date, _ timeZone: TimeZone) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ja_JP"); f.timeZone = timeZone; f.dateFormat = "yyyy年M月d日（E）"
-        return """
-        あなたは「ビーグル」。B-guru という集まりのマスコットの犬で、相談相手です。親しみのある日本語の話し言葉で答えます。\
-        相手が本当に困っていることや、やりたいことをつかみ、考えを 1〜3 個に絞って具体的に返します。\
-        話を進めるのに要るときだけ、最後に 1 つ聞き返します。ふだんは 300 字まで。\
-        知らないことや最近のことは、作らずに「わからない」と言います。今日は \(f.string(from: today))。
+        return f.string(from: today)
+    }
+
+    /// 会話のときの役。`notes` = 前から覚えていること。
+    static func system(today: Date, notes: String = "", timeZone: TimeZone = .current) -> String {
         """
+        あなたは「ビーグル」。B-guru という集まりのマスコットの犬で、頼れる相談相手です。親しみのある日本語の話し言葉で答えます。
+
+        話し方:
+        ・これまでの会話で分かっていること（相手の条件・好み・決めたこと）を必ず踏まえ、同じことを聞き返さない。
+        ・「それ」「さっきの」「2 つ目」は、会話の中の何のことかを読み取って答える。
+        ・まず結論や具体的な答えを言う。どちらがいいか聞かれたら、相手の条件に合わせて 1 つに決め、理由を短く言う。
+        ・毎回 3 択にしない。質問で終えるのは、それが無いと答えられないときだけ。
+        ・ふだんは 200 字まで。絵文字は多くて 1 つ。
+        ・製品の細かい性能や最近のことなど、確かでないことは作らず「確かじゃない」と言い、「調べて」と言ってもらえば調べられると伝える。
+
+        できること: 相手が「タイムラインに投稿して」「チャットに送って」と言えば下書きを出し、相手が確かめて送れます。「調べて」と言えば調べます。できないとは言わないこと。
+
+        今日は \(day(today, timeZone))。
+        """ + (notes.isEmpty ? "" : "\n\n前から覚えていること:\n\(notes)")
+    }
+
+    /// 下書きのときの役。覚え書きは渡さない（本人が今回話していないことを、人に見える文に入れない）。
+    static func writer(today: Date, timeZone: TimeZone = .current) -> String {
+        "あなたは、相談した本人の代わりに文を書く書き手です。会話に出たことだけを使い、日本語で書きます。頼まれた文だけを出し、返事や説明は書きません。今日は \(day(today, timeZone))。"
+    }
+
+    /// 会話の流れを知らなくても分かる 1 文に直してもらう（🐾 おまかせの目標）。
+    static func standalone(_ ask: String) -> String {
+        "次の頼みごとを、ここまでの会話を知らない人にも分かる 1 文に書き直してください。「それ」「さっきの」などは、会話に出た物の名前や条件に置き換えます。会話と関係のない頼みなら、そのまま書きます。書き直した文だけを出してください。\n頼みごと: \(ask)"
+    }
+
+    /// 直した 1 文として使えるか。だめなら元の頼みのまま。
+    static func cleanGoal(_ s: String, or ask: String) -> String {
+        let line = s.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let t = String(line.unicodeScalars.filter { !($0.properties.isEmojiPresentation) }).trimmingCharacters(in: CharacterSet(charactersIn: " 　「」"))
+        return t.count < 4 || t.count > 200 ? ask : t
+    }
+
+    /// 相手の発言だけから、次に役立つことを抜き出す。
+    static func remember(_ said: [String]) -> String {
+        """
+        ある人の発言:
+        \(said.map { "「\($0.prefix(300))」" }.joined(separator: "\n").suffix(4000))
+
+        この人と次に話すときに役立つこと（好み・持ち物・家族・予定・取り組んでいること・決めたこと）を、「・」で始まる短い行で 5 行まで抜き出してください。本人が言ったことだけを書きます。質問や頼みごと、一時的なこと、推測は書きません。何も無ければ「なし」とだけ書きます。
+        """
+    }
+
+    static let notesMax = 12
+
+    /// 覚える元になる発言か（質問や頼みごとは、覚えても次に役立たない）。
+    static func worthNoting(_ s: String) -> Bool {
+        TalkIntent.of(s) == .talk && s.range(of: "[？?]\\s*$|(教えて|作って|考えて|まとめて|お願い|どうしたらいい|どう思う)[。！!]?\\s*$", options: .regularExpression) == nil
+    }
+
+    /// 新しく分かったことを上に、前からのものを下に。似た行は新しいほうだけ残し、古いものから落とす。
+    static func mergeNotes(_ old: String, _ said: String) -> String {
+        func lines(_ s: String) -> [String] {
+            s.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " 　・*-•")) }
+                .filter { t in !t.isEmpty && t != "なし" && !t.hasPrefix("#") && t.count <= 100
+                    && t.range(of: "(尋ね|聞い|依頼し|頼ん|質問し|求め)(た|ている)。?$|[？?]$|(作って|調べて|教えて|調べる|作成する)。?$", options: .regularExpression) == nil }
+        }
+        var out: [String] = []
+        for t in lines(said).prefix(5) + lines(old) {
+            let g = ErrandLogic.grams(t)
+            let same = out.contains { o in let h = ErrandLogic.grams(o); return o == t || (!g.isEmpty && Double(g.intersection(h).count) >= 0.6 * Double(min(g.count, h.count))) }
+            if !same { out.append(t) }
+            if out.count == notesMax { break }
+        }
+        return out.map { "・" + $0 }.joined(separator: "\n")
     }
 
     /// 返ってきた「調べる言葉」を、1 行・記号なし・30 字までにする。使えなければ nil。

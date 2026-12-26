@@ -81,7 +81,7 @@ final class Session {
             let t = TimelineStore(api: APIClient(token: "demo"))
             t.debugLoadDemo()
             timeline = t
-            if BeagleTalk.supported { BeagleTalk.shared.debugLoadDemo() }
+            if BeagleTalk.supported { BeagleTalk.shared.attach(token: "demo", chat: s, timeline: t); BeagleTalk.shared.debugLoadDemo() }
             s.beagleTimeline = { [weak t] in t?.beagleNotes() ?? [] }
             // Dev only: BGURU_DEMO_TAP=chat:<message id> | post:<post id> [BGURU_DEMO_TAP_AFTER=<s>]: as if a
             // notification was tapped — at launch, or after that many seconds with the app on screen.
@@ -149,7 +149,7 @@ final class Session {
         s.beagleTimeline = { [weak t] in t?.beagleNotes() ?? [] }
         s.onPostCreated = { [weak t] in t?.postCreated() }
         MediaCache.shared.token = token
-        if BeagleTalk.supported { BeagleTalk.shared.attach(token: token); BeagleErrand.shared.attach(api: api) }
+        if BeagleTalk.supported { BeagleTalk.shared.attach(token: token, chat: s, timeline: t); BeagleErrand.shared.attach(api: api) }
         s.start()
         observeSignOut(s)
         PushCenter.shared.attach(s)

@@ -48,29 +48,67 @@ final class BeagleTalkUITests: XCTestCase {
         XCTAssertTrue(gone(stop, 20), "終わらない")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '正面の壁'")).firstMatch.exists)
         shot("answered")
-        // 投稿の下書き → 投稿画面に入る
-        app.buttons["beagle-talk-post"].firstMatch.tap()
-        let next = app.buttons["投稿の画面で仕上げる"].firstMatch
-        XCTAssertTrue(next.waitForExistence(timeout: 5))
-        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: next)], timeout: 15) == .completed, "下書きが終わらない")
+        // 話して頼む → 下書きのカード → 直す → 押すと投稿
+        ask(app, "投稿して")
+        let send = app.buttons["beagle-act-send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 20), "「投稿して」で下書きが出ない")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '会員みんなに見えます'")).firstMatch.exists, "誰が見るかを出していない")
         shot("draft")
-        next.tap()
-        XCTAssertTrue(app.navigationBars["新しい投稿"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.textViews.matching(NSPredicate(format: "value CONTAINS '吸音パネル'")).firstMatch.waitForExistence(timeout: 3), "下書きが投稿画面に入っていない")
-        shot("compose")
+        ask(app, "もっと短くして")
+        let short = app.descendants(matching: .any).matching(NSPredicate(format: "value == '週末に吸音パネルを貼る。'")).firstMatch
+        XCTAssertTrue(short.waitForExistence(timeout: 15), "直した下書きになっていない")
+        XCTAssertEqual(app.buttons.matching(identifier: "beagle-act-send").count, 1, "前の下書きが残っている")
+        XCTAssertFalse(app.staticTexts["投稿しました"].exists, "押す前に投稿している")
+        ask(app, "投稿できた？")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'まだだわん'")).firstMatch.waitForExistence(timeout: 5), "送っていないのに、そう答えていない")
+        send.tap()
+        XCTAssertTrue(app.staticTexts["投稿しました"].firstMatch.waitForExistence(timeout: 5))
+        shot("posted")
     }
 
-    func testDraftGoesToTheChatBox() throws {
+    /// 投稿画面で写真や部活を付ける道と、やめる道。
+    func testDraftToComposerAndDrop() throws {
+        let app = launch("talk")
+        app.buttons["beagle-talk-post"].firstMatch.waitForExistence(timeout: 10)
+        app.buttons["beagle-talk-post"].firstMatch.tap()
+        let more = app.buttons["写真・部活を付ける"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 20))
+        more.tap()
+        XCTAssertTrue(app.navigationBars["新しい投稿"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textViews.matching(NSPredicate(format: "value CONTAINS '吸音パネル'")).firstMatch.waitForExistence(timeout: 3), "下書きが投稿画面に入っていない")
+        app.buttons["キャンセル"].firstMatch.tap()
+        let drop = app.buttons["やめる"].firstMatch
+        XCTAssertTrue(drop.waitForExistence(timeout: 5))
+        drop.tap()
+        XCTAssertTrue(gone(app.buttons["beagle-act-send"].firstMatch, 5))
+    }
+
+    func testDraftGoesToTheChat() throws {
         let app = launch("talk")
         let chat = app.buttons["beagle-talk-chat"].firstMatch
         XCTAssertTrue(chat.waitForExistence(timeout: 10))
         chat.tap()
-        let put = app.buttons["チャットの入力欄に入れる"].firstMatch
-        XCTAssertTrue(put.waitForExistence(timeout: 5))
-        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: put)], timeout: 15) == .completed)
-        put.tap()
-        XCTAssertTrue(app.textViews.matching(NSPredicate(format: "value CONTAINS '吸音パネル'")).firstMatch.waitForExistence(timeout: 5), "チャットの入力欄に入っていない")
+        let send = app.buttons["beagle-act-send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 20))
+        send.tap()
+        XCTAssertTrue(app.staticTexts["チャットに送りました"].firstMatch.waitForExistence(timeout: 5))
         shot("chat")
+    }
+
+    /// 新しい相談にしても、覚えていることが残る（見て直せる）。
+    func testNotesAreKeptForTheNextTalk() throws {
+        let app = launch("talk")
+        let menu = app.buttons["ビーグルとの相談のメニュー"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        app.buttons["新しい相談を始める"].firstMatch.tap()
+        app.alerts.buttons["始める"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["なんでも相談してわん"].firstMatch.waitForExistence(timeout: 5))
+        sleep(3)
+        menu.tap()
+        app.buttons["ビーグルが覚えていること…"].firstMatch.tap()
+        XCTAssertTrue(app.textViews.matching(NSPredicate(format: "value CONTAINS '静かな部屋を作りたい'")).firstMatch.waitForExistence(timeout: 5), "覚えていない")
+        shot("notes")
     }
 
     private func ask(_ app: XCUIApplication, _ text: String) {
@@ -104,7 +142,7 @@ final class BeagleTalkUITests: XCTestCase {
         XCTAssertTrue(app.buttons["beagle-talk-post"].firstMatch.waitForExistence(timeout: 40), "続きの調べものが終わらない")
         // 外に出す下書きでは、会員の投稿が入っていることを知らせる。
         app.buttons["beagle-talk-prompt"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '会員の投稿をもとに'")).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '会員の投稿をもとに'")).firstMatch.waitForExistence(timeout: 25))
     }
 
     /// 途中で止めて、続ける・やめる。

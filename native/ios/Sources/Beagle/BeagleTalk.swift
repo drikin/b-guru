@@ -37,6 +37,10 @@ final class BeagleTalk {
     var notice: String?
     /// 書きかけ（タブを移っても残る）。
     var input = ""
+    /// 覚え書き: 相談をまたいで覚えていること（本人が見て直せる。送り先は端末の中の AI だけ）。
+    var notes = ""
+    /// 投稿・送信の途中（二度押しで 2 つ出さない）。
+    private(set) var delivering: UUID?
     /// 🐾 送ると「おまかせ」になる。
     var errandOn = false
 
@@ -50,6 +54,10 @@ final class BeagleTalk {
     private var running: Task<Void, Never>?
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var token = ""
+    @ObservationIgnored private weak var chat: ChatStore?
+    @ObservationIgnored private weak var timeline: TimelineStore?
+    /// 会話のここまでは、もう覚え書きにした。
+    @ObservationIgnored private var learned = 0
     /// 書き出すたびに変わる番号: 新しい会話にしたあと、前の答えが書き込まない。
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var onScreen = false
@@ -195,15 +203,19 @@ final class BeagleTalk {
     }
 
     /// ログインした人の会話を開く。
-    func attach(token: String) {
+    func attach(token: String, chat: ChatStore, timeline: TimelineStore) {
+        self.chat = chat
+        self.timeline = timeline
         guard token != self.token else { return }
         clearAll()
         self.token = token
         messages = Self.file(token).flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([TalkMessage].self, from: $0) } ?? []
+        notes = Self.file(token, "notes").flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(String.self, from: $0) } ?? ""
     }
 
     func signedOut() {
         clearAll()
+        notes = ""
         token = ""
         try? FileManager.default.removeItem(at: Self.folder)
     }
@@ -217,12 +229,40 @@ final class BeagleTalk {
         BeagleErrand.shared.reset()
         notice = nil
         meter = TalkMeter()
+        learned = 0
         contextUsed = 0; dropped = 0; reused = 0; firstWord = nil
     }
 
     func newTalk() {
+        let said = mine(from: learned)
         clearAll()
         save()
+        // 前の相談から、覚えておくことを抜き出す（答えを待たせないよう、画面は先に新しくする）。
+        if !said.isEmpty { Task { await running?.value; if !busy { run { [self] in await learn(said) } } } }
+    }
+
+    // MARK: 覚え書き
+
+    private static let notesKey = "beagleTalkNotes"
+    /// 相談から覚えるか（既定は入）。
+    var remembers: Bool {
+        get { access(keyPath: \.remembers); return UserDefaults.standard.object(forKey: Self.notesKey) as? Bool ?? true }
+        set { withMutation(keyPath: \.remembers) { UserDefaults.standard.set(newValue, forKey: Self.notesKey) } }
+    }
+
+    /// 本人の発言（おまかせの目標や、下書きの頼みごとも含む）。
+    private func mine(from i: Int) -> [String] { messages.dropFirst(i).filter { $0.role == .me && TalkPrompts.worthNoting($0.text) }.map(\.text) }
+
+    private func learn(_ said: [String]) async {
+        let owner = token
+        guard remembers, model == .ready, !said.isEmpty,
+              let got = await ask("あなたは覚え書き係です。指示された形だけで書きます。", TalkPrompts.remember(said), max: 220), owner == token else { return }
+        keepNotes(TalkPrompts.mergeNotes(notes, got))
+    }
+
+    func keepNotes(_ s: String) {
+        notes = String(s.prefix(1200))
+        Self.write(notes, token, "notes")
     }
 
     private func save() {
@@ -242,8 +282,8 @@ final class BeagleTalk {
     /// 会話がまだない / 最後の質問に答えていない（1 文字ごとに変わらないので、読む画面は描き直されない）。
     private(set) var empty = true
     private(set) var unanswered = false
-    /// 最後がおまかせの結果 / 会話に、会員の投稿をもとにした結果がある。
-    var lastIsErrand: Bool { messages.last?.errand != nil }
+    /// 最後がおまかせの結果か下書き / 会話に、会員の投稿をもとにした結果がある。
+    var lastIsCard: Bool { messages.last?.errand != nil || messages.last?.act != nil }
     var usesPosts: Bool { messages.contains { $0.errand?.usesPosts == true } }
 
     /// タブが見えた: モデルを読み込んでおく。
@@ -253,7 +293,7 @@ final class BeagleTalk {
     }
 
     /// アプリが裏に回った: 計算を止める（途中まで書いた分は残る）。
-    func background() { if phase != .loading { stop() } } // 準備中の質問は、戻ってから答える
+    func background() { save(); if phase != .loading { stop() } } // 準備中の質問は、戻ってから答える
 
     private func warmUp() {
         guard model == .ready, engine == nil, loading == nil else { return }
@@ -325,14 +365,28 @@ final class BeagleTalk {
             errandOn = false
             return BeagleErrand.shared.begin(q)
         }
+        let open = messages.last { $0.act != nil && $0.act?.sent != true }.flatMap { m in messages.suffix(3).contains { $0.id == m.id } ? m : nil }
         messages.append(TalkMessage(role: .me, text: q))
         save()
-        run { [self] in await answer() }
+        switch TalkIntent.of(q, draftShown: open != nil) {
+        case .talk: run { [self] in await answer() }
+        case .research: BeagleErrand.shared.begin(q, asked: messages.last!.id)
+        case .make(let kind):
+            // もう出ている下書きへの「投稿して」: 送るのは、本人がボタンを押したとき。
+            if let open, open.act?.kind == kind {
+                say("上の下書きの「\(kind.doit)」を押すと送るわん。直したいところがあれば言ってね。")
+            } else { run { [self] in await make(kind, q) } }
+        case .revise: run { [self] in await revise(open!, q) }
+        case .drop: drop(open!.id)
+        case .status:
+            guard let act = messages.last(where: { $0.act != nil })?.act else { return run { [self] in await answer() } }
+            say(act.sent == true ? "うん、\(act.kind == .chat ? "チャットに送って" : "投稿して")あるわん。" : act.kind == .prompt ? "依頼文は、コピーして使ってね。" : "まだだわん。下書きの「\(act.kind.doit)」を押すと送るよ。")
+        }
     }
 
     /// 最後の答えを作り直す。
     func retry() {
-        guard !busy, model == .ready, let last = messages.last, last.errand == nil else { return }
+        guard !busy, model == .ready, let last = messages.last, last.errand == nil, last.act == nil else { return }
         let old = last.role == .beagle ? messages.removeLast() : nil
         guard messages.last?.role == .me else { if let old { messages.append(old) }; return }
         let gen = generation
@@ -396,12 +450,12 @@ final class BeagleTalk {
         save()
     }
 
-    private var turns: [TalkRequest.Turn] { messages.map { .init(mine: $0.role == .me, text: $0.text, tokens: $0.tokens) } }
+    private var turns: [TalkRequest.Turn] { messages.map { .init(mine: $0.role == .me, text: $0.given, tokens: $0.tokens) } }
 
     private func answer() async {
         let gen = generation
         let m = TalkMessage(role: .beagle, text: "")
-        let r = TalkRequest(system: TalkPrompts.system(today: .now), turns: turns, maxTokens: 700, temperature: 0.7)
+        let r = TalkRequest(system: TalkPrompts.system(today: .now, notes: remembers ? notes : ""), turns: turns, maxTokens: 700, temperature: 0.7)
         messages.append(m)
         let got = await generate(r) { [self] s in
             guard gen == generation, let i = messages.lastIndex(where: { $0.id == m.id }) else { return }
@@ -414,20 +468,132 @@ final class BeagleTalk {
             messages[i].cut = got.complete ? nil : true
         }
         save()
+        // 長くなって手前を落とした: 落ちた分から、覚えておくことを抜き出す。
+        if got.dropped > learned {
+            let said = messages[learned..<min(got.dropped, messages.count)].filter { $0.role == .me && TalkPrompts.worthNoting($0.text) }.map(\.text)
+            learned = got.dropped
+            await learn(said)
+        }
     }
 
-    /// 相談を、投稿・チャット・記事・依頼文の下書きにする。画面（TalkExportSheet）が文を受け取る。
-    func draft(_ kind: TalkExport, _ show: @escaping @MainActor (String) -> Void, finished: @escaping @MainActor (_ complete: Bool, _ dropped: Int) -> Void) {
-        guard !busy, model == .ready, !messages.isEmpty else { finished(false, 0); return }
-        let r = TalkRequest(system: TalkPrompts.system(today: .now), turns: turns + [.init(mine: true, text: kind.ask, tokens: nil)],
-                            maxTokens: kind.maxTokens, temperature: 0.4, aside: true)
-        run { [self] in
-            var last = ""
-            // 新しい文が出るまでは、前の下書きを残す。
-            let got = await generate(r) { last = $0; if !last.isEmpty { show(last) } }
-            if !last.isEmpty { show(TalkPrompts.cleanDraft(last)) }
-            finished(got.complete, got.dropped)
+    // MARK: 下書きを作って、送る（会話の中のカード）
+
+    private func say(_ text: String) {
+        messages.append(TalkMessage(role: .beagle, text: text))
+        save()
+    }
+
+    /// ボタンから: ここまでの相談を下書きにする。
+    func make(_ kind: TalkExport) {
+        guard !busy, model == .ready, !messages.isEmpty else { return }
+        run { [self] in await make(kind, nil) }
+    }
+
+    /// `said` = 話して頼んだときの言葉（会話の最後にもう入っている）。
+    private func make(_ kind: TalkExport, _ said: String?) async {
+        var t = turns
+        if said != nil { t.removeLast() }
+        t.append(.init(mine: true, text: kind.ask(said), tokens: nil))
+        await draft(TalkMessage(role: .beagle, text: "", act: TalkAct(kind: kind)), t, kind.maxTokens, instead: nil)
+    }
+
+    private func revise(_ old: TalkMessage, _ said: String) async {
+        guard let act = old.act else { return }
+        await draft(TalkMessage(role: .beagle, text: "", act: act), [.init(mine: true, text: TalkExport.revise(old.text, said), tokens: nil)], act.kind.maxTokens, instead: old)
+    }
+
+    /// 下書きを書く。直すときは、できたら前のカードを片付ける（途中で止めたら、前のカードが残る）。
+    private func draft(_ m: TalkMessage, _ t: [TalkRequest.Turn], _ max: Int, instead old: TalkMessage?) async {
+        let gen = generation
+        messages.append(m)
+        let r = TalkRequest(system: TalkPrompts.writer(today: .now), turns: t, maxTokens: max, temperature: 0.4, aside: true)
+        let show: @MainActor (String) -> Void = { [self] s in
+            guard gen == generation, let i = messages.lastIndex(where: { $0.id == m.id }) else { return }
+            messages[i].text = s
         }
+        var got = await generate(r, show)
+        // 直していない（小さな AI は、頼みを聞き流すことがある）: 1 度だけ、選び方を散らしてやり直す。
+        if let old, got.complete, gen == generation, messages.last(where: { $0.id == m.id }).map({ TalkPrompts.cleanDraft($0.text) }) == old.text {
+            var again = r
+            again.temperature = 1
+            got = await generate(again, show)
+            if gen == generation, messages.last(where: { $0.id == m.id }).map({ TalkPrompts.cleanDraft($0.text) }) == old.text { notice = "うまく直せませんでした。カードの文を押すと、直接直せます" }
+        }
+        guard gen == generation, let i = messages.lastIndex(where: { $0.id == m.id }) else { return }
+        messages[i].text = TalkPrompts.cleanDraft(messages[i].text)
+        if messages[i].text.isEmpty || (old != nil && got.tokens == nil) { messages.remove(at: i) } else {
+            messages[i].cut = got.complete ? nil : true
+            if got.dropped > 0 { notice = "長い相談なので、最初のほうは下書きに入っていません" }
+            if let old { messages.removeAll { $0.id == old.id } }
+        }
+        save()
+    }
+
+    func editDraft(_ id: UUID, _ text: String) {
+        guard delivering != id, let i = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages[i].text = text
+    }
+
+    /// やめる: 送らずに片付ける。
+    func drop(_ id: UUID) {
+        guard delivering != id, let i = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages.remove(at: i)
+        say("わかった、送らずにおくね。")
+    }
+
+    /// 「投稿する」「チャットに送る」: 本人が押したときだけ。
+    func deliver(_ id: UUID) {
+        guard delivering == nil, !busy, let m = messages.first(where: { $0.id == id }), let act = m.act, act.sent != true else { return }
+        let text = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        notice = nil
+        delivering = id
+        Task {
+            defer { delivering = nil }
+            switch act.kind {
+            case .post, .article:
+                if Self.demo == "talk" {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    return delivered(id, post: 1)
+                }
+                guard let timeline else { notice = "送れませんでした。アプリを開き直してみてください"; return }
+                let d = PostDraft(maxImages: 1)
+                d.text = text
+                if let p = await d.send(api: timeline.api, parentId: nil) {
+                    timeline.didPublish(p)
+                    delivered(id, post: p.id)
+                } else { notice = d.error ?? "投稿できませんでした" }
+            case .chat:
+                guard let chat else { notice = "送れませんでした。アプリを開き直してみてください"; return }
+                chat.send(text) { [weak self] _ in self?.notice = "チャットに送れませんでした。もう一度試してください"; self?.undeliver(id) }
+                delivered(id, post: nil)
+            case .prompt: break
+            }
+        }
+    }
+
+    /// 送った（「写真や部活を付ける」の投稿画面からも）。
+    func delivered(_ id: UUID, post: Int?, text: String? = nil) {
+        guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages[i].act?.sent = true
+        messages[i].act?.post = post
+        if let text { messages[i].text = text }
+        save()
+    }
+    private func undeliver(_ id: UUID) {
+        guard let i = messages.firstIndex(where: { $0.id == id }) else { return }
+        messages[i].act?.sent = nil
+        save()
+    }
+
+    /// 🐾 会話の流れの中の頼みごとを、流れを知らなくても分かる 1 文にする。
+    func standalone(_ ask: String, before id: UUID?) async -> String? {
+        let past = messages.prefix { $0.id != id }.map { TalkRequest.Turn(mine: $0.role == .me, text: $0.given, tokens: nil) }
+        guard !past.isEmpty else { return ask }
+        var said = ""
+        let r = TalkRequest(system: "あなたは、会話を読んで頼みごとを言い直す係です。", turns: past + [.init(mine: true, text: TalkPrompts.standalone(ask), tokens: nil)], maxTokens: 100, temperature: 0, aside: true)
+        let got = await generate(r) { said = $0 }
+        return got.tokens == nil || Task.isCancelled ? nil : TalkPrompts.cleanGoal(said, or: ask)
     }
 
     /// AI に頼み、できた所までの文を渡す（多くて 1 秒に 15 回ほど）。
@@ -529,10 +695,13 @@ final class DemoTalkEngine: TalkEngine, @unchecked Sendable {
         else if asked.contains("済んだ下調べ") { say = "百科事典｜残響" }
         else if asked.contains("事実を、資料から") { say = "・吸音パネルで反響が減った" }
         else if asked.contains("調べた結果だけ") { say = "吸音パネルを **6 枚** 貼ると、反響が減ったという声があるわん。\n\n## まだ分からないこと\n\n- 貼る場所ごとの差" }
-        else if asked == TalkExport.article.ask { say = "# 収録部屋の反響を 3 万円で直す\n\n反響が気になっている。\n\n## やること\n\n- 吸音パネルを 6 枚\n- モニターの裏にも貼る\n\n## まとめ\n\nまず週末に試す。" }
-        else if asked == TalkExport.prompt.ask { say = "## 背景\n- 収録部屋の反響\n\n## 頼みたいこと\n- パネルの配置案" }
-        else if asked == TalkExport.post.ask { say = "収録部屋の反響が気になっていて、週末に吸音パネルを 6 枚貼ってみることにした。モニターの裏と正面の壁から。" }
-        else if asked == TalkExport.chat.ask { say = "吸音パネル、どこに貼るのがいちばん効くと思う？" }
+        else if asked.contains("言い直す") || asked.contains("書き直してください。「それ」") { say = "Quiet room の作り方を調べる" }
+        else if asked.contains("ある人の発言") { say = "・静かな部屋を作りたい" }
+        else if asked.contains("頼みのとおりに直して") { say = "週末に吸音パネルを貼る。" }
+        else if asked.hasPrefix(TalkExport.article.ask) { say = "# 収録部屋の反響を 3 万円で直す\n\n反響が気になっている。\n\n## やること\n\n- 吸音パネルを 6 枚\n- モニターの裏にも貼る\n\n## まとめ\n\nまず週末に試す。" }
+        else if asked.hasPrefix(TalkExport.prompt.ask) { say = "## 背景\n- 収録部屋の反響\n\n## 頼みたいこと\n- パネルの配置案" }
+        else if asked.hasPrefix(TalkExport.post.ask) { say = "収録部屋の反響が気になっていて、週末に吸音パネルを 6 枚貼ってみることにした。モニターの裏と正面の壁から。" }
+        else if asked.hasPrefix(TalkExport.chat.ask) { say = "吸音パネル、どこに貼るのがいちばん効くと思う？" }
         else { say = "いい案だわん。まずは **正面の壁** から試して、手を叩いて響きを比べてみよう。" + String(repeating: "場所を変えて聞き比べるのがおすすめ。", count: 4) }
         event(.prepared(total: 420, reused: 0, dropped: 0))
         for _ in 0..<4 { try await Task.sleep(for: .milliseconds(40)); event(.step(TalkStep(kind: .read, tokens: 105, wall: 0.04, compute: 0.036))) }
