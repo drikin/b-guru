@@ -480,7 +480,7 @@ struct TalkExportSheet: View {
                 }
                 HStack {
                     Text("\(text.count) 字").monospacedDigit()
-                    if cut { Text("途中で切れています") }
+                    if cut { Text(text.isEmpty ? talk.notice ?? "作れませんでした" : "途中で切れています") }
                     if kind == .chat, text.count > chatLimit { Text("チャットは \(chatLimit) 字までです").foregroundStyle(.red) }
                     if dropped > 0 { Text("長い相談なので、最初のほうは入っていません") }
                     Spacer()

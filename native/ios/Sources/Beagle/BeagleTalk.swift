@@ -138,7 +138,7 @@ final class BeagleTalk {
     }
 
     /// 途中まで受け取った分があるか。
-    var partial: Bool { (files?.doneBytes ?? 0) > 0 }
+    var partial: Bool { access(keyPath: \.partial); return (files?.doneBytes ?? 0) > 0 }
 
     func deleteModel() {
         stop()
@@ -149,7 +149,10 @@ final class BeagleTalk {
         model = .none
         let old = worker
         guard let f = fetcher() else { return }
-        Task { await old?.value; f.remove {} }
+        Task {
+            await old?.value
+            f.remove { Task { @MainActor in BeagleTalk.shared.withMutation(keyPath: \.partial) {} } }
+        }
     }
 
     private func fetcher() -> GemmaDownloader? {
@@ -244,7 +247,7 @@ final class BeagleTalk {
     }
 
     /// アプリが裏に回った: 計算を止める（途中まで書いた分は残る）。
-    func background() { if phase != .loading { stop() } } // 準備中の質問は、戻ってから答える
+    func background() { if phase != .loading, asking == nil { stop() } } // 準備中・言葉の確認中は、戻ってから続ける
 
     private func warmUp() {
         guard model == .ready, engine == nil, loading == nil else { return }
@@ -386,7 +389,7 @@ final class BeagleTalk {
         if !t.isEmpty { t[t.count - 1] = .init(mine: true, text: q + "\n\n" + (weather ? TalkPrompts.searchPlace : TalkPrompts.searchWord), tokens: nil) }
         var said = ""
         _ = await generate(TalkRequest(system: TalkPrompts.system(today: .now), turns: t, maxTokens: 24, temperature: 0, aside: true)) { said = $0 }
-        guard !Task.isCancelled, gen == generation else { return }
+        guard !Task.isCancelled, gen == generation, engine != nil else { return }
         phase = .searching
         let first = TalkSearch(word: TalkPrompts.cleanWord(said) ?? "", weather: weather)
         let go = await withCheckedContinuation { c in

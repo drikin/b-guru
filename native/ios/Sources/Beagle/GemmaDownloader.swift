@@ -19,7 +19,7 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
     private var inFlight: [Int: Int64] = [:]
     private var tries: [Int: Int] = [:]
     /// いま頼んである部分（同じ部分を 2 度頼まない）。
-    private var asked = Set<Int>()
+    private var asked: [Int: Int] = [:] // 部分の番号 → 頼みの番号
     /// 頼んである分を iOS に聞いている間（start が続けて来ても 1 回だけ数える）。
     private var checking = false
     private var cellular = false
@@ -53,6 +53,7 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
     func start(cellular: Bool) {
         queue.addOperation { [self] in
             stopped = false
+            eventsFinished = false
             tries = [:]
             self.cellular = cellular
             guard !checking else { return }
@@ -64,12 +65,12 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
                     checking = false
                     guard !stopped else { return }
                     let missing = Set(store.missing)
-                    asked = []
+                    asked = [:]
                     for t in tasks {
                         // 前の版・もう届いた分・同じ部分の 2 つめ・通信の許可が違うものは取りやめる。
-                        guard let i = index(t), missing.contains(i), !asked.contains(i), t.state == .running || t.state == .suspended,
+                        guard let i = index(t), missing.contains(i), asked[i] == nil, t.state == .running || t.state == .suspended,
                               t.originalRequest?.allowsCellularAccess == self.cellular else { t.cancel(); continue }
-                        asked.insert(i)
+                        asked[i] = t.taskIdentifier
                     }
                     for i in missing.sorted() { request(i) }
                     report(force: true)
@@ -82,7 +83,7 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
         queue.addOperation { [self] in
             stopped = true
             inFlight = [:]
-            asked = []
+            asked = [:]
             session.getAllTasks { $0.forEach { $0.cancel() } }
         }
     }
@@ -91,7 +92,7 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
         queue.addOperation { [self] in
             stopped = true
             inFlight = [:]
-            asked = []
+            asked = [:]
             session.getAllTasks { $0.forEach { $0.cancel() } }
             store.delete()
             then()
@@ -112,7 +113,7 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
     }
 
     private func request(_ i: Int, after wait: TimeInterval = 0) {
-        guard asked.insert(i).inserted else { return }
+        guard asked[i] == nil else { return }
         let p = store.spec.parts[i]
         var r = URLRequest(url: store.spec.url)
         r.setValue("bytes=\(p.from)-\(p.from + p.size - 1)", forHTTPHeaderField: "Range")
@@ -123,6 +124,7 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
         t.taskDescription = "\(store.spec.version)#\(i)"
         if wait > 0 { t.earliestBeginDate = Date(timeIntervalSinceNow: wait) }
         t.countOfBytesClientExpectsToReceive = Int64(p.size)
+        asked[i] = t.taskIdentifier
         t.resume()
     }
 
@@ -136,7 +138,7 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
         guard !stopped else { return }
         stopped = true
         inFlight = [:]
-        asked = []
+        asked = [:]
         session.getAllTasks { $0.forEach { $0.cancel() } }
         onUpdate(.failed(message))
     }
@@ -157,7 +159,7 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
 
     private func retry(_ i: Int, _ message: String) {
         inFlight[i] = nil
-        asked.remove(i)
+        asked[i] = nil
         guard !stopped else { return }
         let n = tries[i, default: 0] + 1
         tries[i] = n
@@ -185,7 +187,7 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
         do {
             try store.place(i, from: location)
             inFlight[i] = nil
-            asked.remove(i)
+            asked[i] = nil
             report()
             if store.missing.isEmpty, !stopped { finish() }
         } catch GemmaModelStore.Failure.badPart {
@@ -196,7 +198,11 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
     }
 
     func urlSession(_ session: URLSession, task t: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        guard let e = error as NSError?, let i = index(t), !(e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) else { return }
+        guard let e = error as NSError?, let i = index(t) else { return }
+        if e.domain == NSURLErrorDomain, e.code == NSURLErrorCancelled {
+            // 自分で取りやめたものは放っておく。iOS に取り消されたもの（いま頼んでいる当の頼み）は頼み直す。
+            guard !stopped, asked[i] == t.taskIdentifier else { return }
+        }
         let full = (e.domain == NSPOSIXErrorDomain && e.code == Int(ENOSPC)) || (e.domain == NSCocoaErrorDomain && e.code == NSFileWriteOutOfSpaceError)
             || (e.domain == NSURLErrorDomain && [NSURLErrorCannotCreateFile, NSURLErrorCannotWriteToFile].contains(e.code))
         if full { return fail("保存できませんでした（空き容量を確かめてください）") }
