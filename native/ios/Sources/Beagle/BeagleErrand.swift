@@ -68,7 +68,7 @@ final class BeagleErrand {
     /// 2. OK が出た（続ける）: 残りを順に調べて、まとめる。
     func start() {
         guard stage == .plan || stage == .paused, let e = now, !talk.busy else { return }
-        guard !e.steps.isEmpty else { return plan(e.id) } // 計画の途中で止めていた
+        guard !e.steps.isEmpty || !e.facts.isEmpty else { return plan(e.id) } // 計画の途中で止めていた
         now?.steps = e.steps.compactMap { s in
             var s = s
             s.word = String(s.word.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
@@ -109,9 +109,11 @@ final class BeagleErrand {
         stage = .looking
         talk.perform { [self] in
             while let i = now?.steps.firstIndex(where: { $0.state == .waiting }), now?.id == id, !Task.isCancelled { await take(i, id) }
-            if now?.id == id, !Task.isCancelled { await write(id) }
+            var written = false
+            if now?.id == id, !Task.isCancelled { written = await write(id) }
             guard now?.id == id, let e = now else { return }
-            if Task.isCancelled {
+            // 止めた・AI が動かなかった: 書きかけは出さず、続けられる形で待つ（前の結果も、会話に残ったまま）。
+            guard written else {
                 for i in e.steps.indices where e.steps[i].state == .running { now?.steps[i].state = .waiting }
                 now?.result = ""
                 stage = .paused
@@ -133,7 +135,7 @@ final class BeagleErrand {
         if let found { stage = .thinking
             for s in found {
                 // 同じ資料は 1 度だけ。
-                guard now?.facts.contains(where: { $0.title == s.title && $0.post == s.post }) == false else { continue }
+                guard now?.facts.contains(where: { $0.title == s.title && $0.post == s.post }) == false else { got += 1; continue }
                 if step.tool == .weather {
                     now?.facts.append(ErrandFact(title: s.title, text: s.text, url: s.url)); got += 1
                     continue
@@ -146,23 +148,25 @@ final class BeagleErrand {
         now?.steps[i].state = found == nil ? .failed : got > 0 ? .found : .nothing
     }
 
-    private func write(_ id: UUID) async {
-        guard let e = now else { return }
+    /// まとめを書けたか。
+    private func write(_ id: UUID) async -> Bool {
+        guard let e = now else { return false }
         guard !e.facts.isEmpty else {
             now?.result = e.steps.contains { $0.state == .failed } ? "通信できなくて、調べられなかったわん。電波を確かめて、もう一度試してみて。"
                 : "役に立つ資料は見つからなかったわん。言葉を変えて、もう一度試してみて。"
-            return
+            return true
         }
         stage = .writing
         let got = await talk.ask(ErrandLogic.system, ErrandLogic.resultAsk(e.goal, e.facts), max: 900) { [self] s in
             if now?.id == id { now?.result = s }
         }
-        guard now?.id == id, !Task.isCancelled else { return }
-        now?.result = got.map(TalkPrompts.cleanDraft) ?? "まとめを書けなかったわん。もう一度試してみて。"
+        guard now?.id == id, let got else { return false }
+        now?.result = TalkPrompts.cleanDraft(got)
         // まだ足りないものを 1 つ（調べるかどうかは、結果の下のボタンで本人が決める）。
-        guard got != nil, e.steps.count < ErrandLogic.maxSteps,
-              let said = await talk.ask(ErrandLogic.system, ErrandLogic.moreAsk(e.goal, e.facts, e.steps), max: 30), now?.id == id else { return }
+        guard e.steps.count < ErrandLogic.maxSteps,
+              let said = await talk.ask(ErrandLogic.system, ErrandLogic.moreAsk(e.goal, e.facts, e.steps), max: 30), now?.id == id else { return true } // ここで止めても、まとめは残す
         now?.next = ErrandLogic.next(e.goal, said: said, done: e.steps)
+        return true
     }
 
     // MARK: 道具（渡すのは言葉だけ）
@@ -179,7 +183,8 @@ final class BeagleErrand {
         switch s.tool {
         case .weather:
             let t = await BeagleLookup.weather(place: s.word, day: ErrandLogic.day(goal))
-            return t.hasSuffix("（Open-Meteo）") ? [ErrandSource(title: "天気", text: t, url: "https://open-meteo.com/")] : []
+            if t.contains("通信できない") { return nil }
+            return t.hasSuffix("（Open-Meteo）") ? [ErrandSource(title: "天気（\(s.word)）", text: t, url: "https://open-meteo.com/")] : []
         case .timeline:
             guard let api else { return nil }
             var all: [ErrandSource] = [], ok = false
@@ -194,16 +199,17 @@ final class BeagleErrand {
             return ok ? ErrandLogic.best(all, goal: goal, word: s.word) : nil
         case .wikipedia:
             guard let titles = await BeagleResearch.titles(s.word) else { return nil }
-            var out: [ErrandSource] = []
+            var out: [ErrandSource] = [], read = titles.isEmpty
             for t in titles.filter({ $0 == s.word }) + titles.filter({ $0 != s.word }) {
                 guard !Task.isCancelled else { return nil }
                 if bodies[t] == nil { bodies[t] = await BeagleResearch.article(t) }
+                read = read || bodies[t] != nil
                 guard let b = bodies[t], let x = ErrandLogic.excerpt(title: t, body: b, word: s.word, goal: goal) else { continue }
                 let path = t.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
                 out.append(ErrandSource(title: t, text: x, url: "https://ja.wikipedia.org/wiki/\(path)"))
                 if out.count == (t == s.word ? 1 : 2) { break }
             }
-            return out
+            return read ? out : nil
         }
     }
 }

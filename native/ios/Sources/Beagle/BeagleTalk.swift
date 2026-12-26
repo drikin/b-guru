@@ -319,6 +319,7 @@ final class BeagleTalk {
         let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !busy, model == .ready else { return }
         guard q.count <= 3000 else { notice = "一度に渡せるのは 3,000 字までです（いま \(q.count) 字）"; return }
+        if errandOn, q.count > 400 { notice = "おまかせの目標は 400 字までです（いま \(q.count) 字）"; return }
         input = ""
         if errandOn {
             errandOn = false
@@ -478,6 +479,7 @@ final class BeagleTalk {
         draw()
         await job.value
         worker = nil
+        phase = .idle // おまかせの通信待ちの間は、計器も休む
         if let f = failure.text {
             NSLog("[beagle-talk] %@", f)
             notice = "途中で止まりました。もう一度試してください"

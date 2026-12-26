@@ -73,7 +73,7 @@ struct ErrandCard: View {
             HStack { if errand.stage != .paused { ProgressView().controlSize(.small) }; Text(errand.saying ?? "") }
         }
         ForEach(e.steps) { s in
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(spacing: 10) {
                 mark(s.state).frame(width: 20)
                 Text("\(s.tool.name)「\(s.word)」").foregroundStyle(s.state == .waiting ? .secondary : .primary)
                 Spacer(minLength: 0)
@@ -143,7 +143,7 @@ struct ErrandSources: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !errand.facts.isEmpty {
-                Text("調べた資料（\(errand.at.formatted(.dateTime.month().day()))）").font(.footnote).foregroundStyle(.secondary)
+                Text("調べた資料（\(errand.at.formatted(.dateTime.month().day().locale(Locale(identifier: "ja_JP"))))）").font(.footnote).foregroundStyle(.secondary)
             }
             ForEach(Array(errand.facts.enumerated()), id: \.offset) { _, f in
                 if let id = f.post {

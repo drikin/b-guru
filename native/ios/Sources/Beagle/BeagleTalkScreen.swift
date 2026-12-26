@@ -273,7 +273,8 @@ struct TalkComposer: View {
             HStack(alignment: .bottom, spacing: 8) {
                 if !dictating {
                     Button { talk.errandOn.toggle() } label: {
-                        Text("🐾").font(.system(size: 20))
+                        Image(systemName: "pawprint.fill").font(.system(size: 18))
+                            .foregroundStyle(talk.errandOn ? Color.white : Color.accentGreen)
                             .frame(width: 44, height: 40)
                             .background(Capsule().fill(talk.errandOn ? Color.accentGreen : Color.primary.opacity(0.07)))
                     }

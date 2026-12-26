@@ -254,6 +254,7 @@ final class BeagleTalkTests: XCTestCase {
         XCTAssertEqual(p.map(\.tool), [.wikipedia, .timeline, .weather])
         XCTAssertEqual(p.map(\.word), ["自転車", "通勤", "東京"])
         XCTAssertEqual(ErrandLogic.parse("十分"), [])
+        XCTAssertEqual(ErrandLogic.parse("1. 百科事典｜iPhone 17\n2. B-guru｜4K\n百科事典｜M5").map(\.word), ["iPhone 17", "4K", "M5"], "言葉の数字が消えている")
         // 肝心な言葉と、B-guru の中は必ず調べる。AI が形を外しても、計画は空にならない。
         let q = ErrandLogic.plan("ビーグルの歴史をまとめて", said: "百科事典｜犬種")
         XCTAssertEqual(q.map { "\($0.tool.said)｜\($0.word)" }, ["百科事典｜ビーグル", "百科事典｜犬種", "B-guru｜ビーグル"])
@@ -287,10 +288,16 @@ final class BeagleTalkTests: XCTestCase {
         XCTAssertEqual(r.filter { $0.post == 2 }.count, 1)
         XCTAssertTrue(r.allSatisfy { $0.text.count <= 500 })
         XCTAssertEqual(ErrandLogic.searchWords("カメラ 新製品"), ["カメラ", "新製品"])
+        XCTAssertEqual(ErrandLogic.searchWords("猫"), ["猫"])
+        XCTAssertEqual(ErrandLogic.searchWords("猫の注意点"), ["猫"])
+        XCTAssertEqual(ErrandLogic.searchWords("iPhone 17"), ["iPhone 17"])
+        XCTAssertEqual(ErrandLogic.keys("iPhone 17 のカメラの特徴"), ["iPhone 17", "カメラ"])
+        XCTAssertNotNil(ErrandLogic.excerpt(title: "ネコ", body: "ネコ（猫）は、狭義には食肉目ネコ科の動物で、家畜として飼われている。", word: "猫", goal: "猫を飼うときに気をつけること"))
     }
 
     func testFactReading() {
-        XCTAssertNil(ErrandLogic.fact("なし"))
+        for s in ["なし", "・なし", "- なし", "**なし**", "「なし」", ""] { XCTAssertNil(ErrandLogic.fact(s), s) }
+        XCTAssertEqual(ErrandLogic.fact("・直接日光に当てない。\n・なし\n* 目標に役立つ事実はありません。"), "・直接日光に当てない。")
         XCTAssertNil(ErrandLogic.fact("* 目標に直接役立つ事実が資料にはありません。"))
         XCTAssertEqual(ErrandLogic.fact(" ・反響が減った\n"), "・反響が減った")
         XCTAssertEqual(["今日の天気", "明日の天気", "あさっては？"].map(ErrandLogic.day), [0, 1, 2])

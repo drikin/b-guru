@@ -61,7 +61,7 @@ enum ErrandLogic {
 
     /// カタカナ・漢字・英字の続き（2 字以上、英字は 3 字以上）。
     static func keys(_ s: String) -> [String] {
-        guard let re = try? NSRegularExpression(pattern: #"[\p{Katakana}ー]{2,}|(?<![0-9A-Za-z])[A-Za-z][A-Za-z0-9.+-]{2,}(?: [A-Za-z][A-Za-z0-9.+-]*)*|\p{Han}{2,}"#) else { return [] }
+        guard let re = try? NSRegularExpression(pattern: #"[\p{Katakana}ー]{2,}|(?<![0-9A-Za-z])[A-Za-z][A-Za-z0-9.+-]{2,}(?: [A-Za-z0-9][A-Za-z0-9.+-]*)*|\p{Han}{2,}"#) else { return [] }
         let ns = s as NSString
         var out: [String] = []
         for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
@@ -116,7 +116,8 @@ enum ErrandLogic {
     static func parse(_ s: String) -> [ErrandStep] {
         var out: [ErrandStep] = []
         for line in s.split(whereSeparator: \.isNewline) {
-            let p = line.split(whereSeparator: { "｜|".contains($0) }).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " 　0123456789.-・*「」")) }
+            // 番号や「・」が付くのは道具の側。言葉の数字（iPhone 17・4K）は残す。
+            let p = line.split(whereSeparator: { "｜|".contains($0) }).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " 　「」*")) }
             guard p.count == 2, let tool = ErrandTool.allCases.first(where: { p[0].contains($0.said) }), let w = TalkPrompts.cleanWord(p[1]),
                   !["言葉", "調べる名詞", "名詞", "道具", "地名"].contains(w), !w.contains("」") else { continue }
             if !out.contains(where: { $0.tool == tool && $0.word == w }) { out.append(ErrandStep(tool: tool, word: w)) }
@@ -182,7 +183,7 @@ enum ErrandLogic {
     static func excerpt(title: String, body: String, word: String, goal: String) -> String? {
         let all = sections(body)
         guard let lead = all.first else { return nil }
-        guard title == word || keys(goal).contains(where: { title == $0 || lead.contains($0) }) else { return nil }
+        guard title == word || lead.contains(word) || keys(goal).contains(where: { title == $0 || lead.contains($0) }) else { return nil }
         let g = grams(goal)
         let near = all.dropFirst().map { ($0, grams($0).intersection(g).count) }.filter { $0.1 >= 2 }
             .sorted { $0.1 > $1.1 }.prefix(3).map(\.0)
@@ -192,8 +193,10 @@ enum ErrandLogic {
     /// 仲間の投稿を探す言葉（サーバは並んだとおりの文字で探すので、1 語ずつ）。
     static func searchWords(_ word: String) -> [String] {
         var out: [String] = []
-        for w in word.split(whereSeparator: { " 　、・".contains($0) }).map(String.init) + keys(word) where w.count >= 2 && !out.contains(w) { out.append(w) }
-        return Array(out.prefix(3))
+        let latin = word.range(of: "^[A-Za-z0-9 .+-]+$", options: .regularExpression) != nil // 「iPhone 17」はひと続き
+        for w in (latin ? [word] : word.split(whereSeparator: { " 　、・の".contains($0) }).map(String.init) + keys(word))
+        where !out.contains(w) && !common.contains(w) && (w.count >= 2 || w.range(of: #"^\p{Han}$"#, options: .regularExpression) != nil) { out.append(w) }
+        return out.isEmpty ? [word] : Array(out.prefix(3)) // 「猫」のような 1 文字も、そのまま探す
     }
 
     /// 見つかった投稿から、目標に近いものを 4 つまで。
@@ -218,11 +221,14 @@ enum ErrandLogic {
         """
     }
 
-    /// 抜き出した文。「役立つことはない」の言い換えなら nil。
+    /// 抜き出した文から、「なし」やその言い換えの行を除く。何も残らなければ nil。
     static func fact(_ said: String) -> String? {
-        let t = said.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty || t.hasPrefix("なし") || t.hasPrefix("「なし") || t.range(of: "(役立つ|関係する|直接).{0,20}(ありません|ない。|含まれていません)", options: .regularExpression) != nil { return nil }
-        return t
+        let lines = said.split(whereSeparator: \.isNewline).map(String.init).filter { l in
+            let t = l.trimmingCharacters(in: CharacterSet(charactersIn: " 　・-*「」。"))
+            return !t.isEmpty && t != "なし"
+                && t.range(of: "(役立つ|関係する|関連する).{0,25}(ありません|ない$|含まれていません|なし$)", options: .regularExpression) == nil
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func resultAsk(_ goal: String, _ facts: [ErrandFact]) -> String {
@@ -230,7 +236,7 @@ enum ErrandLogic {
         目標: \(goal)
 
         調べた結果:
-        \(list(facts, limit: 4200))
+        \(list(facts, limit: 3000))
 
         調べた結果だけを使って、目標のものを仕上げてください。目標と関係のない結果は使いません。結果に無い事実は書かず、足りないことは最後に「## まだ分からないこと」として書きます。
         """
