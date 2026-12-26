@@ -2,6 +2,14 @@
 # B-guru Chat for iPhone/iPad → TestFlight.
 #   native/ios/scripts/testflight.sh <版>            archive + upload to App Store Connect
 #   native/ios/scripts/testflight.sh <版> --no-upload  archive only (check signing)
+#
+# 上げる＝全員に配る（2026-12-26 確認）: TestFlight のグループは「運営」と「テスター」（会員）の 2 つだけで、どちらも全部の
+# 版を自動で受け取る。アップロードすると、Apple の処理が終わりしだい会員全員に届き、本人だけに先に出す段階は無い。
+#   - 上げてよいのは、オーナーが頼んだものか、全員に出す OK があるものだけ。自分から見つけた直し（品質の周・KPI など）は、
+#     上げる前にオーナーに確かめる。まとめて入る他の変更も同じ。
+#   - 署名や中身だけを確かめるときは --no-upload。
+#   - グループの設定を変えたら（自動配信を切る・先行グループを作るなど）、ここも直す。
+#
 # Signing is automatic with the Apple ID signed in to Xcode (team F9349EVF2K).
 # The app record must exist in App Store Connect (bundle id fm.backspace.bguru.chat).
 set -euo pipefail
