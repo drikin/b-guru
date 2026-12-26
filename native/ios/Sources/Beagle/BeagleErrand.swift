@@ -76,7 +76,9 @@ final class BeagleErrand {
     }
 
     /// 2. OK が出た（続ける）: 残りを順に調べて、まとめる。
-    func start() {
+    func start() { talk.whenFree { [self] in begin() } }
+
+    private func begin() {
         guard stage == .plan || stage == .paused, let e = now, !talk.busy else { return }
         guard !e.steps.isEmpty || !e.facts.isEmpty else { return plan(e.id) } // 計画の途中で止めていた
         now?.steps = e.steps.compactMap { s in

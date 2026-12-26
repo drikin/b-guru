@@ -196,6 +196,10 @@ final class BeagleTalk {
 
     // MARK: 💬 チャットの @ビーグル
 
+    /// 準備が済んでいるモデルの版。
+    private static let warmKey = "beagleModelWarm"
+    /// チャットの質問に答えている間（タブの表示は「書いている途中」にしない）。
+    private(set) var answeringChat = false
     private static let chatKey = "beagleTalkAnswersChat"
     /// チャットで自分が @ビーグル と呼んだとき、この端末のビーグルが答えるか（既定は入）。
     var answersChat: Bool {
@@ -206,16 +210,21 @@ final class BeagleTalk {
     /// 自分の @ビーグル への答え。nil = いまは答えない（モデルがない・使っている最中・間に合わない・サーバの仕事）→ サーバのビーグルへ。
     func answerChat(_ q: String, asker: String, recent: [ChatCall.Line], posts: [ChatCall.Line]) async -> String? {
         guard Self.supported, answersChat, model == .ready, !ChatCall.needsServer(q), UIApplication.shared.applicationState != .background else { return nil }
+        // 最初の 1 回の準備（数分）は、タブを開いたときにする。チャットの 1 言では始めない。
+        guard engine != nil || UserDefaults.standard.string(forKey: Self.warmKey) == files?.spec.version || Self.demo == "talk" else { return nil }
         if learning { running?.cancel(); await running?.value }
         guard !busy else { return nil }
+        answeringChat = true
+        defer { answeringChat = false }
+        let kept = notice
         var out: String?
         run { [self] in
             // 天気と「〇〇って何」は、先に調べて渡す（遅ければ、なしで答える）。
             let facts = Self.demo == "talk" ? nil : await Self.within(.seconds(3)) { await BeagleLookup.facts(for: q) }
             guard !Task.isCancelled else { return }
             var said = ""
-            let r = TalkRequest(system: ChatCall.system, turns: [.init(mine: true, text: ChatCall.prompt(q, asker: asker, recent: recent, posts: posts, facts: facts), tokens: nil)],
-                                maxTokens: 260, temperature: 0.3, aside: true)
+            let r = TalkRequest(system: ChatCall.system(today: .now), turns: [.init(mine: true, text: ChatCall.prompt(q, asker: asker, recent: recent, posts: posts, facts: facts), tokens: nil)],
+                                maxTokens: 400, temperature: 0.3, aside: true)
             let got = await generate(r) { said = $0 }
             guard !Task.isCancelled, got.tokens != nil else { return }
             out = ChatCall.clean(said, complete: got.complete)
@@ -224,6 +233,7 @@ final class BeagleTalk {
         let limit = Task { try? await Task.sleep(for: ChatCall.deadline); if !Task.isCancelled { mine?.cancel() } }
         await mine?.value
         limit.cancel()
+        notice = kept // タブの案内は、チャットの答えで消したり増やしたりしない
         return out
     }
 
@@ -259,6 +269,10 @@ final class BeagleTalk {
         self.token = token
         messages = Self.file(token).flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([TalkMessage].self, from: $0) } ?? []
         notes = Self.file(token, "notes").flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(String.self, from: $0) } ?? ""
+        // 0.3.26 までに話したことがある = 準備は済んでいる。
+        if model == .ready, !messages.isEmpty || !notes.isEmpty, UserDefaults.standard.string(forKey: Self.warmKey) == nil {
+            UserDefaults.standard.set(files?.spec.version, forKey: Self.warmKey)
+        }
     }
 
     func signedOut() {
@@ -322,10 +336,10 @@ final class BeagleTalk {
         keepNotes(TalkPrompts.mergeNotes(notes, got))
     }
 
-    /// 覚え書きを作っていたら止めて、空いたらすぐ `go`。
+    /// 覚え書きを作っていたら止め、チャットに答えていたら待って、空いたらすぐ `go`。
     func whenFree(_ go: @escaping @MainActor () -> Void) {
-        guard learning, let running else { return go() }
-        running.cancel()
+        guard learning || answeringChat, let running else { return go() }
+        if learning { running.cancel() } // チャットの答えは数秒なので、終わるのを待つ
         Task { await running.value; go() }
     }
 
@@ -401,7 +415,10 @@ final class BeagleTalk {
         loading = nil
         if model == .ready { engine = e }
         failedOnce = e == nil
-        if e == nil { notice = "ビーグルを起こせませんでした。アプリを開き直してみてください" } else { loadSeconds = (ContinuousClock.now - t).seconds }
+        if e == nil { notice = "ビーグルを起こせませんでした。アプリを開き直してみてください" } else {
+            loadSeconds = (ContinuousClock.now - t).seconds
+            UserDefaults.standard.set(files?.spec.version, forKey: Self.warmKey)
+        }
         if phase == .loading, running == nil { phase = .idle }
         measure()
     }
@@ -434,7 +451,7 @@ final class BeagleTalk {
     func send() {
         let q = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, model == .ready else { return }
-        if learning { return whenFree { [self] in send() } }
+        if learning || answeringChat { return whenFree { [self] in send() } }
         guard !busy else { return }
         guard delivering == nil else { notice = "送っている途中です。少し待ってください"; return }
         guard q.count <= 3000 else { notice = "一度に渡せるのは 3,000 字までです（いま \(q.count) 字）"; return }

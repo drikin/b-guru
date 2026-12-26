@@ -21,6 +21,7 @@ import {
   repeatLabel,
 } from "../beagle-reminder-time";
 import { fireText } from "../beagle-reminders";
+import examples from "./fixtures/beagle-reminder-examples.json";
 
 // 2026-10-27（火）15:40 JST
 const NOW = fromJst(2026, 10, 27, 15, 40);
@@ -64,6 +65,12 @@ describe("依頼の判定", () => {
     expect(looksLikeReminder("@ビーグル Swift について教えて")).toBe(false);
     expect(looksLikeReminder("@ビーグル 明日の天気は？")).toBe(false);
     expect(looksLikeReminder("@ビーグル こんばんは")).toBe(false);
+  });
+  // iOS の端末内ビーグル（native/ios/Sources/Beagle/ChatCallLogic.swift）が同じ判定を持つ。ここを変えたら向こうも直す。
+  it("agrees with the apps on the shared examples", () => {
+    const takes = (q: string) => looksLikeReminder(q) || isListCommand(q) || parseCancel(q) != null;
+    for (const q of examples.reminder) expect(takes(`@ビーグル ${q}`), q).toBe(true);
+    for (const q of examples.other) expect(takes(`@ビーグル ${q}`), q).toBe(false);
   });
   it("list and cancel", () => {
     expect(isListCommand("@ビーグル リマインド一覧")).toBe(true);

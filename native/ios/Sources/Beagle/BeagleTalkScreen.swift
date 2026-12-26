@@ -182,7 +182,7 @@ private struct TalkList: View {
                     Text("長くなったので、ビーグルは最初のほうのやりとりを忘れています。").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                 }
                 ForEach(talk.messages) { m in
-                    let writing = talk.busy && m.id == talk.messages.last?.id && m.role == .beagle
+                    let writing = talk.busy && !talk.answeringChat && !talk.learning && m.id == talk.messages.last?.id && m.role == .beagle
                     if let act = m.act {
                         ActCard(message: m, act: act, writing: writing, store: store, toPost: { timeline.openThread = $0 }, compose: { composing = $0 })
                     } else {
@@ -305,7 +305,7 @@ struct TalkComposer: View {
                     .contentShape(Rectangle())
                     .onTapGesture { focused = true }
                 DictationButton(text: $talk.input, size: 21, height: 36, isOn: $dictating)
-                if talk.busy, !talk.learning {
+                if talk.busy, !talk.learning, !talk.answeringChat {
                     Button { talk.stop() } label: { Image(systemName: "stop.circle.fill").font(.system(size: 30)) }
                         .accessibilityLabel("止める")
                 } else {

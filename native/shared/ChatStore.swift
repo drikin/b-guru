@@ -840,19 +840,28 @@ final class ChatStore {
         guard let localBeagle, capabilities?.beagleOnDevice == true else { return askOtherBeagles(m) }
         let q = m.body.replacingOccurrences(of: "@" + BeagleOnDevice.name, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
         let before = rows.filter { $0.message.id > 0 && $0.message.id < m.id && !$0.message.isNotice && !$0.message.isShogiCard && !$0.message.body.isEmpty }
-            .suffix(14).map { (name: $0.message.authorName ?? "?", text: $0.message.body, beagle: $0.message.isBeagleAI) }
+            .suffix(30).map { (name: $0.message.authorName ?? "?", text: $0.message.body, beagle: $0.message.isBeagleAI) }
         let asker = rows.last(where: { $0.message.id == m.id })?.message.authorName ?? "会員"
-        let posts = BeagleOnDevice.pick(question: m.body, chat: [], posts: beagleTimeline?() ?? []).posts
+        // 「タイムラインの話題をまとめて」: the latest ones; otherwise those that share words with the question.
+        let all = beagleTimeline?() ?? []
+        let posts = BeagleOnDevice.task(for: q, chat: []) == .summarizeTimeline ? Array(all.prefix(15)) : BeagleOnDevice.pick(question: m.body, chat: [], posts: all).posts
         beagleThinking = true
+        localAnswers += 1
         Task {
-            if let answer = await localBeagle(q, asker, before, posts), await postLocalAnswer(answer, to: m, asker: asker) {
-                beagleThinking = false
-                return
-            }
-            beagleThinking = false
-            askOtherBeagles(m) // the server answers once per question: nothing doubles if ours did arrive
+            var done = false
+            if let answer = await localBeagle(q, asker, before, posts), !isAnswered(m.id) { done = await postLocalAnswer(answer, to: m, asker: asker) }
+            localAnswers -= 1
+            if localAnswers == 0, beagleWaitingFor == nil { beagleThinking = false }
+            // Not already answered (the server's came first, or ours arrived and only its reply was lost): waiting for
+            // another would leave 「考え中」 up. The server answers once per question, so nothing doubles.
+            if !done, !isAnswered(m.id) { askOtherBeagles(m) }
         }
     }
+
+    /// Answers this device is writing now (two questions in a row).
+    @ObservationIgnored private var localAnswers = 0
+
+    private func isAnswered(_ id: Int) -> Bool { rows.contains { $0.message.isBeagleAI && $0.message.replyToId == id } }
 
     private func postLocalAnswer(_ answer: String, to m: ChatMessage, asker: String) async -> Bool {
         #if DEBUG
@@ -887,7 +896,7 @@ final class ChatStore {
                 }
                 // The answer comes on the stream; stop waiting after a while either way.
                 try? await Task.sleep(for: .seconds(45))
-                if beagleWaitingFor == m.id { beagleWaitingFor = nil; beagleThinking = false }
+                if beagleWaitingFor == m.id { beagleWaitingFor = nil; beagleThinking = localAnswers > 0 }
             }
             return
         }

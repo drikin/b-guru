@@ -317,9 +317,15 @@ final class BeagleTalkTests: XCTestCase {
 
     // MARK: 💬 チャットの @ビーグル
 
-    func testRemindersStayWithTheServer() {
-        for s in ["3分後に教えて", "25分タイマー", "明日の9時に起こして", "毎朝天気を教えて", "リマインドの一覧", "19時半に会議って知らせて", "30 秒たったら教えて"] { XCTAssertTrue(ChatCall.needsServer(s), s) }
-        for s in ["こんにちは", "オフ会って何時からだっけ？", "3分クッキングって何？", "明日の東京の天気は？", "ここまでの話をまとめて", "この文を訳して"] { XCTAssertFalse(ChatCall.needsServer(s), s) }
+    /// サーバと同じ例文の表で、同じ判定になる。
+    func testRemindersStayWithTheServer() throws {
+        struct Examples: Decodable { let reminder: [String], other: [String] }
+        let u = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../src/lib/__tests__/fixtures/beagle-reminder-examples.json")
+        let e = try JSONDecoder().decode(Examples.self, from: Data(contentsOf: u))
+        XCTAssertGreaterThan(e.reminder.count, 10)
+        for s in e.reminder { XCTAssertTrue(ChatCall.needsServer(s), s) }
+        for s in e.other { XCTAssertFalse(ChatCall.needsServer(s), s) }
+        XCTAssertTrue(ChatCall.needsServer("訳して: " + String(repeating: "long text ", count: 60)))
     }
 
     func testChatPrompt() {
@@ -328,16 +334,19 @@ final class BeagleTalkTests: XCTestCase {
         XCTAssertLessThan(p.count, 6500, "読める長さを超える")
         XCTAssertTrue(p.contains("ビーグル（あなた）"))
         XCTAssertFalse(p.contains("人10: "), "古いやりとりまで入れている")
+        let sum = ChatCall.prompt("ここまでをまとめて", asker: "た", recent: r, posts: r, facts: nil)
+        XCTAssertTrue(sum.contains("人0: ") && sum.count < 5000, "まとめに、やりとり全部が入っていない")
         XCTAssertTrue(p.hasSuffix("【たろうさんからビーグルへ】\nそれ何？"))
         XCTAssertEqual(ChatCall.prompt("", asker: "た", recent: [], posts: [], facts: nil), "【たさんからビーグルへ】\nビーグル！")
     }
 
     func testChatAnswerIsCleaned() {
         XCTAssertEqual(ChatCall.clean("ビーグル（あなた）: **391** だわん。 @たろう https://example.com/x", complete: true), "391 だわん。 たろう")
-        XCTAssertEqual(ChatCall.clean("一つめ。二つめの途中", complete: false), "一つめ。")
+        XCTAssertNil(ChatCall.clean("一つめ。二つめの途中", complete: false), "途中までの答えで、サーバの答えをふさいでいる")
         XCTAssertNil(ChatCall.clean("途中だけ", complete: false))
         XCTAssertNil(ChatCall.clean("  ", complete: true))
-        XCTAssertLessThanOrEqual(ChatCall.clean(String(repeating: "長い文。", count: 300), complete: true)!.count, 500)
+        XCTAssertNil(ChatCall.clean(String(repeating: "長い文。", count: 300), complete: true))
+        XCTAssertTrue(ChatCall.system(today: Date(timeIntervalSince1970: 1_798_000_000), timeZone: TimeZone(identifier: "Asia/Tokyo")!).contains("2026年12月23日"))
     }
 
     // MARK: 🐾 おまかせ
