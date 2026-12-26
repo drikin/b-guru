@@ -271,6 +271,7 @@ targets:
       - path: ../shared/MemberSearchLogic.swift
       - path: ../ios/Sources/Beagle/GemmaModelFiles.swift
       - path: ../ios/Sources/Beagle/GemmaTokenizer.swift
+      - path: ../ios/Sources/Beagle/GemmaDownloader.swift
       - path: ../ios/Sources/Beagle/BeagleTalkLogic.swift
     settings:
       base:

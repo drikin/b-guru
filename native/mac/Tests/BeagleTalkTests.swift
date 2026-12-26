@@ -91,6 +91,66 @@ final class BeagleTalkTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: b.url("ple.raw").path))
     }
 
+    // MARK: 受け取り（偽の配布元）
+
+    private func download(_ s: GemmaModelSpec, _ go: (GemmaDownloader) -> Void) -> (GemmaModelStore, last: String) {
+        let store = GemmaModelStore(folder: dir, spec: s, shape: shape)
+        let end = expectation(description: "終わり")
+        let last = Last()
+        let d = GemmaDownloader(store: store, background: false, protocols: [FakeSource.self]) { u in
+            switch u {
+            case .ready: last.text = "ready"; end.fulfill()
+            case .failed(let m): last.text = m; end.fulfill()
+            default: break
+            }
+        }
+        go(d)
+        wait(for: [end], timeout: 20)
+        return (store, last.text)
+    }
+    private final class Last: @unchecked Sendable { var text = "" }
+
+    /// 元のファイル 1 本の中に部品を並べた一覧。
+    private func remote() throws -> GemmaModelSpec {
+        let (_, blobs) = try spec()
+        var file = Data([9, 9, 9]), parts: [[String: Any]] = []
+        for (b, at) in zip(blobs, [("ple.raw", 0), ("ple.raw", 8), ("ple.scales", 0), ("main.hash", 0)]) {
+            parts.append(["file": at.0, "at": at.1, "from": file.count, "size": b.count, "sha": sha(b)])
+            file += b
+        }
+        FakeSource.reset(file)
+        return try JSONDecoder().decode(GemmaModelSpec.self, from: JSONSerialization.data(withJSONObject: ["version": "v1", "url": "https://example.com/m", "pleSha": sha(built), "parts": parts]))
+    }
+
+    func testStartedTwiceAsksForEachPartOnce() throws {
+        let (store, last) = download(try remote()) { $0.start(cellular: true); $0.start(cellular: true) }
+        XCTAssertEqual(last, "ready")
+        XCTAssertTrue(store.isReady)
+        XCTAssertEqual(FakeSource.count, 4, "同じ部分を二重に頼んでいる")
+    }
+
+    func testPauseThenStartFinishes() throws {
+        let (store, last) = download(try remote()) { $0.start(cellular: false); $0.stop(); $0.start(cellular: false) }
+        XCTAssertEqual(last, "ready")
+        XCTAssertTrue(store.isReady)
+    }
+
+    func testBusySourceIsAskedAgain() throws {
+        let s = try remote()
+        FakeSource.answer(first: 2, with: 503)
+        XCTAssertEqual(download(s) { $0.start(cellular: true) }.last, "ready")
+        XCTAssertEqual(FakeSource.count, 6)
+    }
+
+    func testWholeFileInsteadOfAPartIsRefusedAtOnce() throws {
+        let s = try remote()
+        FakeSource.answer(first: 99, with: 200)
+        let (store, last) = download(s) { $0.start(cellular: true) }
+        XCTAssertNotEqual(last, "ready")
+        XCTAssertFalse(store.isReady)
+        XCTAssertLessThanOrEqual(FakeSource.count, 4, "やり直して通信を使っている")
+    }
+
     /// 実際の一覧: すき間も重なりもなく、大きさが合う。
     func testRealPartList() throws {
         let u = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../ios/Resources/gemma-model.json")
@@ -155,6 +215,19 @@ final class BeagleTalkTests: XCTestCase {
         XCTAssertEqual(TalkWindow.start(sizes: [], fixed: 5, limit: 1000, from: 9), 0)
     }
 
+    func testDraftsKeepAsMuchAsFits() {
+        // 会話は余裕を空けて落とすが、下書きは入るだけ入れる。
+        let s = Array(repeating: 100, count: 12)
+        XCTAssertEqual(TalkWindow.start(sizes: s, fixed: 50, limit: 1000, from: 0, room: false), 3)
+    }
+
+    func testSearchKind() {
+        XCTAssertTrue(TalkSearch.isWeather("離婚調停の日の天気、東京でどう？"))
+        XCTAssertFalse(TalkSearch.isWeather("天気図って何？"))
+        XCTAssertFalse(TalkSearch.isWeather("吸音材を選びたい"))
+        XCTAssertEqual(["今日の天気", "明日の天気", "あさっては？"].map(TalkSearch.day), [0, 1, 2])
+    }
+
     func testReuse() {
         XCTAssertEqual(TalkWindow.reuse(fed: [1, 2], next: [1, 2, 3]), 2)
         XCTAssertEqual(TalkWindow.reuse(fed: [1, 2], next: [1, 2]), 0, "1 つは読まないと次が出ない")
@@ -202,5 +275,30 @@ final class BeagleTalkTests: XCTestCase {
         m.begin()
         XCTAssertEqual(m.writeTokens, 0)
         XCTAssertEqual(m.history.count, 60, "推移は続ける")
+    }
+}
+
+/// Range で部分を返す偽の配布元。
+private final class FakeSource: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var file = Data(), asked = 0, odd = 0, code = 206
+    static var count: Int { lock.withLock { asked } }
+    static func reset(_ d: Data) { lock.withLock { file = d; asked = 0; odd = 0; code = 206 } }
+    static func answer(first n: Int, with c: Int) { lock.withLock { odd = n; code = c } }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let (status, whole) = Self.lock.withLock { () -> (Int, Data) in
+            Self.asked += 1
+            if Self.odd > 0 { Self.odd -= 1; return (Self.code, Self.file) }
+            return (206, Self.file)
+        }
+        let r = (request.value(forHTTPHeaderField: "Range") ?? "").dropFirst(6).split(separator: "-").compactMap { Int($0) }
+        let body = status == 206 && r.count == 2 ? whole.subdata(in: r[0]..<(r[1] + 1)) : status == 200 ? whole : Data()
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
     }
 }

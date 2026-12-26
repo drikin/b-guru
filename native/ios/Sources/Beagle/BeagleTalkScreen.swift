@@ -26,22 +26,7 @@ struct BeagleTalkScreen: View {
             .toolbar {
                 if let tabPicker { ToolbarItem(placement: .principal) { tabPicker } }
                 if talk.model == .ready {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
-                            Section("相談をまとめて使う") {
-                                ForEach(TalkExport.allCases) { k in
-                                    Button(k.title, systemImage: k.icon) { export = k }
-                                }
-                            }
-                            .disabled(talk.messages.isEmpty || talk.busy)
-                            Section {
-                                Button("新しい相談を始める", systemImage: "plus.bubble") { confirmNew = true }
-                                    .disabled(talk.messages.isEmpty)
-                                Button("モデルを消す（\(ByteCountFormatter.string(fromByteCount: Int64(talk.downloadBytes), countStyle: .file))）", systemImage: "trash", role: .destructive) { confirmDelete = true }
-                            }
-                        } label: { Image(systemName: "ellipsis.circle") }
-                            .accessibilityLabel("ビーグルとの相談のメニュー")
-                    }
+                    ToolbarItem(placement: .topBarTrailing) { TalkMenu(export: $export, confirmNew: $confirmNew, confirmDelete: $confirmDelete) }
                 }
             }
             .sheet(item: $export) { TalkExportSheet(kind: $0, store: store, timeline: timeline) }
@@ -54,6 +39,29 @@ struct BeagleTalkScreen: View {
                 Button("やめる", role: .cancel) {}
             } message: { Text("また使うときは、もう一度受け取ります。相談は残ります。") }
         }
+    }
+}
+
+/// 右上の ⋯。会話を読むのはここだけ（書いている間に画面の外枠まで描き直さない）。
+private struct TalkMenu: View {
+    @Binding var export: TalkExport?
+    @Binding var confirmNew: Bool
+    @Binding var confirmDelete: Bool
+    private var talk: BeagleTalk { .shared }
+
+    var body: some View {
+        let empty = talk.empty, busy = talk.busy
+        Menu {
+            Section("相談をまとめて使う") {
+                ForEach(TalkExport.allCases) { k in Button(k.title, systemImage: k.icon) { export = k } }
+            }
+            .disabled(empty || busy)
+            Section {
+                Button("新しい相談を始める", systemImage: "plus.bubble") { confirmNew = true }.disabled(empty)
+                Button("モデルを消す（\(ByteCountFormatter.string(fromByteCount: Int64(talk.downloadBytes), countStyle: .file))）", systemImage: "trash", role: .destructive) { confirmDelete = true }
+            }
+        } label: { Image(systemName: "ellipsis.circle") }
+            .accessibilityLabel("ビーグルとの相談のメニュー")
     }
 }
 
@@ -72,11 +80,11 @@ private struct TalkSetup: View {
                 Text("ビーグルと話す").font(.title2.weight(.semibold))
                 Text("試験中").font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Capsule().fill(Color.accentGreen.opacity(0.15))).foregroundStyle(Color.accentGreen)
-                Text("この端末の Neural Engine で動く AI と相談できます。相談の中身はサーバに送りません。まとまったら、投稿・チャット・記事・他の AI への依頼文にできます。")
+                Text("この端末の Neural Engine で動く AI と相談できます。相談の中身は B-guru のサーバに送りません。まとまったら、投稿・チャット・記事・他の AI への依頼文にできます。")
                     .multilineTextAlignment(.center)
                 state
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("AI は Google の Gemma 4 E2B（Apache 2.0）です。Hugging Face から受け取ります。", systemImage: "shippingbox")
+                    Label("AI は Google の Gemma 4 E2B（Apache 2.0）を、litert-community が変換して [Hugging Face](https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm) で配っているものです。", systemImage: "shippingbox")
                     Label("最初の 1 回は、Neural Engine の準備に数分かかることがあります。", systemImage: "clock")
                     Label("間違えることがあります。大事なことは確かめてください。", systemImage: "exclamationmark.bubble")
                 }
@@ -124,6 +132,7 @@ private struct TalkSetup: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .accessibilityIdentifier("beagle-talk-download")
+                if talk.partial { Button("途中まで受け取った分を消す", role: .destructive) { talk.deleteModel() }.font(.footnote) }
             }
         }
     }
@@ -148,6 +157,7 @@ private struct TalkRoom: View {
 
 private struct TalkList: View {
     let store: ChatStore
+    @State private var link: URL?
     private var talk: BeagleTalk { .shared }
 
     var body: some View {
@@ -166,6 +176,17 @@ private struct TalkList: View {
             .padding(.horizontal, 14).padding(.vertical, 12)
             .frame(maxWidth: 760).frame(maxWidth: .infinity)
         }
+        // 答えの中のリンクは、行き先を見せてから開く（貼った文にだまされて作ったリンクかもしれない）。
+        .environment(\.openURL, OpenURLAction { u in
+            guard u.scheme == "https" else { return .discarded }
+            if u.host() == "ja.wikipedia.org" || u.host() == "open-meteo.com" { return .systemAction }
+            link = u
+            return .handled
+        })
+        .alert("このページを開きますか？", isPresented: Binding(get: { link != nil }, set: { if !$0 { link = nil } }), presenting: link) { u in
+            Button("開く") { Platform.open(u) }
+            Button("やめる", role: .cancel) {}
+        } message: { Text($0.absoluteString) }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
         .dismissesKeyboardOnTap()
@@ -226,6 +247,27 @@ private struct TalkBubble: View {
     }
 }
 
+/// 🔎 送る前に、調べる言葉を見せて直してもらう。
+private struct TalkSearchCard: View {
+    let first: TalkSearch
+    @State private var word = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(first.weather ? "この地名を Open-Meteo に送って、天気を調べます" : "この言葉を Wikipedia に送って調べます").font(.footnote).foregroundStyle(.secondary)
+            TextField(first.weather ? "地名" : "調べる言葉", text: $word).textFieldStyle(.roundedBorder).accessibilityIdentifier("beagle-talk-search-word")
+            HStack {
+                Button("調べる") { BeagleTalk.shared.decide(TalkSearch(word: word, weather: first.weather)) }
+                    .buttonStyle(.borderedProminent).disabled(word.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("調べずに答える") { BeagleTalk.shared.decide(nil) }.buttonStyle(.bordered)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color(.secondarySystemBackground)))
+        .onAppear { word = first.word }
+    }
+}
+
 private struct TalkComposer: View {
     @Binding var export: TalkExport?
     @Bindable private var talk = BeagleTalk.shared
@@ -234,7 +276,8 @@ private struct TalkComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !talk.busy, talk.messages.contains(where: { $0.role == .beagle }) {
+            if let a = talk.asking { TalkSearchCard(first: a) }
+            if !talk.busy, !talk.empty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
                         ForEach(TalkExport.allCases) { k in
@@ -242,7 +285,7 @@ private struct TalkComposer: View {
                                 .accessibilityLabel(k.title)
                                 .accessibilityIdentifier("beagle-talk-\(k.rawValue)")
                         }
-                        Button("言い直して", systemImage: "arrow.clockwise") { talk.retry() }
+                        Button(talk.unanswered ? "答えて" : "言い直して", systemImage: "arrow.clockwise") { talk.retry() }
                     }
                     .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
                 }
@@ -276,7 +319,7 @@ private struct TalkComposer: View {
                 }
             }
             if talk.searchOn {
-                Text("調べる言葉だけを Wikipedia（天気は Open-Meteo）に送ります。").font(.caption).foregroundStyle(.secondary)
+                Text("調べる言葉を先に見せます。送るのはその言葉だけです（Wikipedia・天気は Open-Meteo）。").font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -414,6 +457,7 @@ struct TalkExportSheet: View {
     @State private var text = ""
     @State private var writing = false
     @State private var cut = false
+    @State private var dropped = 0
     @State private var composing = false
     @State private var posted = false
     @State private var copied = false
@@ -438,6 +482,7 @@ struct TalkExportSheet: View {
                     Text("\(text.count) 字").monospacedDigit()
                     if cut { Text("途中で切れています") }
                     if kind == .chat, text.count > chatLimit { Text("チャットは \(chatLimit) 字までです").foregroundStyle(.red) }
+                    if dropped > 0 { Text("長い相談なので、最初のほうは入っていません") }
                     Spacer()
                     Button(writing ? "止める" : "作り直す") { if writing { talk.stop() } else { make() } }
                 }
@@ -497,9 +542,10 @@ struct TalkExportSheet: View {
     private func make() {
         writing = true
         cut = false
-        talk.draft(kind, { text = $0 }, finished: { ok in
+        talk.draft(kind, { text = $0 }, finished: { ok, n in
             writing = false
             cut = !ok
+            dropped = n
         })
     }
 }

@@ -32,6 +32,23 @@ struct TalkRequest: Sendable {
     var turns: [Turn]
     var maxTokens: Int
     var temperature: Float
+    /// 会話の続きではない頼みごと（下書き・調べる言葉）: 会話の覚えている範囲を変えない。
+    var aside = false
+}
+
+/// 🔎 送る前に見せる、調べる言葉。
+struct TalkSearch: Equatable, Sendable {
+    var word: String
+    /// 天気（Open-Meteo）か、ことば（Wikipedia）か。
+    let weather: Bool
+
+    static func isWeather(_ q: String) -> Bool {
+        q.range(of: "天気|気温|予報|降水", options: .regularExpression) != nil && q.range(of: "って(何|なに|なん)|とは", options: .regularExpression) == nil
+    }
+    /// 今日 = 0・明日 = 1・あさって = 2。
+    static func day(_ q: String) -> Int {
+        q.contains("あさって") || q.contains("明後日") ? 2 : q.contains("明日") || q.contains("あした") ? 1 : 0
+    }
 }
 
 /// 相談の出口。
@@ -53,7 +70,7 @@ enum TalkExport: String, CaseIterable, Identifiable, Sendable {
     var icon: String {
         switch self { case .post: "square.and.pencil"; case .chat: "bubble.left"; case .article: "doc.text"; case .prompt: "sparkles" }
     }
-    var maxTokens: Int { switch self { case .chat: 200; case .post: 450; case .article, .prompt: 1300 } }
+    var maxTokens: Int { switch self { case .chat: 200; case .post: 450; case .article: 1000; case .prompt: 900 } }
 
     /// 会話の最後に足す頼みごと。
     var ask: String {
@@ -84,6 +101,7 @@ enum TalkPrompts {
     }
 
     /// 調べる言葉を決めてもらう頼みごと。
+    static let searchPlace = "天気を調べる地名（市や町や都道府県の名前）を 1 つだけ書いてください。地名のほかは書きません。"
     static let searchWord = "この質問に答えるために百科事典で引く言葉を 1 つだけ選び、その言葉だけを書いてください。説明や記号は要りません。"
 
     /// 返ってきた「調べる言葉」を、1 行・記号なし・30 字までにする。使えなければ nil。
@@ -112,12 +130,13 @@ enum TalkPrompts {
 /// 落とすと、そのたびに全部読み直しになる）。
 enum TalkWindow {
     /// `sizes`: 1 つずつの大きさ（古い順）。`from`: 前回の始まり。返り値 = 今回の始まり（必ず最後の 1 つは入る）。
-    static func start(sizes: [Int], fixed: Int, limit: Int, from: Int) -> Int {
+    /// `room`: 次のために余裕を空ける（会話）。false = 入るだけ入れる（下書き）。
+    static func start(sizes: [Int], fixed: Int, limit: Int, from: Int, room: Bool = true) -> Int {
         guard !sizes.isEmpty else { return 0 }
         var a = min(max(0, from), sizes.count - 1)
         func total(_ a: Int) -> Int { fixed + sizes[a...].reduce(0, +) }
         guard total(a) > limit else { return a }
-        while a < sizes.count - 1, total(a) > limit * 6 / 10 { a += 1 }
+        while a < sizes.count - 1, total(a) > (room ? limit * 6 / 10 : limit) { a += 1 }
         return a
     }
 

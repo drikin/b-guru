@@ -18,7 +18,13 @@ final class BeagleTalk {
 
     private(set) var model = Model.none
     private(set) var phase = Phase.idle
-    private(set) var messages: [TalkMessage] = []
+    private(set) var messages: [TalkMessage] = [] {
+        didSet {
+            if empty != messages.isEmpty { empty = messages.isEmpty }
+            let u = messages.last?.role == .me
+            if unanswered != u { unanswered = u }
+        }
+    }
     /// 📊 計器。
     private(set) var meter = TalkMeter()
     private(set) var contextUsed = 0
@@ -32,6 +38,8 @@ final class BeagleTalk {
     /// 書きかけ（タブを移っても残る）。
     var input = ""
     var searchOn = false
+    /// 🔎 この言葉で調べてよいか聞いている（送る前に見せて、直せる）。
+    var asking: TalkSearch?
 
     let contextMax = 4096
     let downloadBytes: Int
@@ -43,6 +51,7 @@ final class BeagleTalk {
     private var running: Task<Void, Never>?
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var token = ""
+    @ObservationIgnored private var decision: CheckedContinuation<TalkSearch?, Never>?
     /// 書き出すたびに変わる番号: 新しい会話にしたあと、前の答えが書き込まない。
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var onScreen = false
@@ -76,6 +85,8 @@ final class BeagleTalk {
         guard Self.supported else { return }
         if Self.demo == "talk" {
             model = .ready
+        } else if Self.demo == "setup" {
+            model = .none // 受け取り済みのシミュレータでも、案内の画面
         } else if files!.isReady {
             model = .ready
         } else if wantsModel {
@@ -121,6 +132,7 @@ final class BeagleTalk {
 
     func pauseDownload() {
         wantsModel = false
+        cellular = false // 次に受け取るときは、また Wi-Fi から
         downloader?.stop()
         model = .none
     }
@@ -131,6 +143,7 @@ final class BeagleTalk {
     func deleteModel() {
         stop()
         wantsModel = false
+        cellular = false
         engine = nil
         loadSeconds = nil
         model = .none
@@ -156,6 +169,7 @@ final class BeagleTalk {
         case .ready:
             guard wantsModel else { return }
             wantsModel = false
+            cellular = false
             model = .ready
             if onScreen { warmUp() }
         case .failed(let m):
@@ -173,17 +187,24 @@ final class BeagleTalk {
 
     // MARK: 会話
 
-    /// ログインした人の会話を開く（ログアウトで LocalCache ごと消える）。
+    /// 相談の置き場所: iCloud のバックアップに入れないフォルダ（「端末の中だけ」）。ファイルは人ごと、ログアウトで全部消す。
+    private static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("BeagleTalk", isDirectory: true)
+    private static func file(_ token: String) -> URL? {
+        LocalCache.url("talk", token: token).map { folder.appendingPathComponent($0.lastPathComponent) }
+    }
+
+    /// ログインした人の会話を開く。
     func attach(token: String) {
         guard token != self.token else { return }
         clearAll()
         self.token = token
-        messages = LocalCache.read([TalkMessage].self, "beagle-talk", token: token) ?? []
+        messages = Self.file(token).flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([TalkMessage].self, from: $0) } ?? []
     }
 
     func signedOut() {
         clearAll()
         token = ""
+        try? FileManager.default.removeItem(at: Self.folder)
     }
 
     private func clearAll() {
@@ -203,17 +224,18 @@ final class BeagleTalk {
     }
 
     private func save() {
-        guard !token.isEmpty else { return }
-        LocalCache.write(messages, "beagle-talk", token: token)
-        // 相談は iCloud のバックアップにも入れない（「端末の中だけ」）。
-        if var u = LocalCache.url("beagle-talk", token: token) {
-            var v = URLResourceValues()
-            v.isExcludedFromBackup = true
-            try? u.setResourceValues(v)
-        }
+        guard let u = Self.file(token), let d = try? JSONEncoder().encode(messages) else { return }
+        var f = Self.folder, v = URLResourceValues()
+        v.isExcludedFromBackup = true
+        try? FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
+        try? f.setResourceValues(v)
+        try? d.write(to: u, options: .atomic)
     }
 
     var busy: Bool { running != nil }
+    /// 会話がまだない / 最後の質問に答えていない（1 文字ごとに変わらないので、読む画面は描き直されない）。
+    private(set) var empty = true
+    private(set) var unanswered = false
 
     /// タブが見えた: モデルを読み込んでおく。
     func shown(_ on: Bool) {
@@ -222,16 +244,16 @@ final class BeagleTalk {
     }
 
     /// アプリが裏に回った: 計算を止める（途中まで書いた分は残る）。
-    func background() { stop() }
+    func background() { if phase != .loading { stop() } } // 準備中の質問は、戻ってから答える
 
     private func warmUp() {
-        guard model == .ready, engine == nil else { return }
-        Task { _ = await load() }
+        guard model == .ready, engine == nil, loading == nil else { return }
+        failedOnce = false
+        Task { await load() }
     }
 
-    private func load() async -> (any TalkEngine)? {
-        if let engine { return engine }
-        if let loading { return await loading.value }
+    private func load() async {
+        guard engine == nil, loading == nil else { return }
         if phase == .idle { phase = .loading }
         let t = ContinuousClock.now
         let files = files
@@ -253,11 +275,30 @@ final class BeagleTalk {
         UIApplication.shared.isIdleTimerDisabled = false
         loading = nil
         if model == .ready { engine = e }
+        failedOnce = e == nil
         if e == nil { notice = "ビーグルを起こせませんでした。アプリを開き直してみてください" } else { loadSeconds = (ContinuousClock.now - t).seconds }
-        if phase == .loading { phase = .idle }
+        if phase == .loading, running == nil { phase = .idle }
         measure()
-        return e
     }
+
+    /// 起きるのを待つ（最初の 1 回は数分のことも）。待っている間も「止める」が効く。裏にいる間は始めない。
+    private func wake() async -> (any TalkEngine)? {
+        failedOnce = false // 前にだめだったときも、もう一度起こしてみる
+        while !Task.isCancelled {
+            if let engine, UIApplication.shared.applicationState != .background { return engine }
+            if engine == nil {
+                phase = .loading
+                if loading == nil {
+                    if failedOnce { failedOnce = false; return nil }
+                    warmUp()
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        return nil
+    }
+    /// 起こせなかった（wake が 1 度だけ見る）。
+    @ObservationIgnored private var failedOnce = false
 
     private func unloadIfIdle() {
         guard running == nil, worker == nil else { return }
@@ -284,12 +325,27 @@ final class BeagleTalk {
     /// 最後の答えを作り直す。
     func retry() {
         guard !busy, model == .ready, let last = messages.last else { return }
-        if last.role == .beagle { messages.removeLast() }
-        guard messages.last?.role == .me else { return }
-        run { [self] in await answer() }
+        let old = last.role == .beagle ? messages.removeLast() : nil
+        guard messages.last?.role == .me else { if let old { messages.append(old) }; return }
+        let gen = generation
+        run { [self] in
+            await answer()
+            // 何も書けずに終わった（すぐ止めた・裏に回った）: 前の答えに戻す。
+            if let old, gen == generation, messages.last?.role == .me { messages.append(old); save() }
+        }
     }
 
-    func stop() { running?.cancel() }
+    func stop() {
+        running?.cancel()
+        decide(nil)
+    }
+
+    /// 🔎 の確認への返事（nil = 調べずに答える）。
+    func decide(_ s: TalkSearch?) {
+        asking = nil
+        decision?.resume(returning: s)
+        decision = nil
+    }
 
     private func run(_ body: @escaping @MainActor () async -> Void) {
         notice = nil
@@ -321,49 +377,58 @@ final class BeagleTalk {
         save()
     }
 
-    /// 🔎 調べる言葉を決めて（端末の中）、その言葉だけを Wikipedia に渡す。天気の質問は地名を Open-Meteo に渡す。
+    /// 🔎 調べる言葉を決めて（端末の中）、本人に見せ、よければその言葉だけを Wikipedia / Open-Meteo に渡す。
     private func lookUp(_ q: String) async {
         let gen = generation
         phase = .searching
-        var word: String?, found: [TalkSource] = []
-        if q.range(of: "天気|気温|予報|降水", options: .regularExpression) != nil, let facts = await BeagleLookup.facts(for: q) {
-            word = BeagleLookup.place(in: q) ?? "天気"
-            found = [TalkSource(title: "天気", text: facts, url: "https://open-meteo.com/")]
+        let weather = TalkSearch.isWeather(q)
+        var t = turns
+        if !t.isEmpty { t[t.count - 1] = .init(mine: true, text: q + "\n\n" + (weather ? TalkPrompts.searchPlace : TalkPrompts.searchWord), tokens: nil) }
+        var said = ""
+        _ = await generate(TalkRequest(system: TalkPrompts.system(today: .now), turns: t, maxTokens: 24, temperature: 0, aside: true)) { said = $0 }
+        guard !Task.isCancelled, gen == generation else { return }
+        phase = .searching
+        let first = TalkSearch(word: TalkPrompts.cleanWord(said) ?? "", weather: weather)
+        let go = await withCheckedContinuation { c in
+            decision = c
+            asking = first
+        }
+        guard !Task.isCancelled, gen == generation, let go else { return }
+        let word = String(go.word.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        guard !word.isEmpty else { return }
+        var found: [TalkSource] = []
+        if weather {
+            let s = await BeagleLookup.weather(place: word, day: TalkSearch.day(q))
+            if s.hasSuffix("（Open-Meteo）") { found = [TalkSource(title: "天気", text: s, url: "https://open-meteo.com/")] }
         } else {
-            var t = turns
-            if !t.isEmpty { t[t.count - 1] = .init(mine: true, text: q + "\n\n" + TalkPrompts.searchWord, tokens: nil) }
-            var said = ""
-            _ = await generate(TalkRequest(system: TalkPrompts.system(today: .now), turns: t, maxTokens: 24, temperature: 0)) { said = $0 }
-            guard !Task.isCancelled else { return }
-            word = TalkPrompts.cleanWord(said)
-            phase = .searching
-            if let word { found = await BeagleResearch.search(word) }
+            found = await BeagleResearch.search(word)
         }
         guard gen == generation, let i = messages.indices.last, messages[i].role == .me else { return }
         messages[i].searched = word
         messages[i].sources = found
-        if found.isEmpty { notice = word.map { "「\($0)」は見つかりませんでした。知っている範囲で答えます" } ?? "調べる言葉を決められませんでした" }
+        if found.isEmpty { notice = "「\(word)」は見つかりませんでした。知っている範囲で答えます" }
         save()
     }
 
     /// 相談を、投稿・チャット・記事・依頼文の下書きにする。画面（TalkExportSheet）が文を受け取る。
-    func draft(_ kind: TalkExport, _ show: @escaping @MainActor (String) -> Void, finished: @escaping @MainActor (Bool) -> Void) {
-        guard !busy, model == .ready, !messages.isEmpty else { finished(false); return }
+    func draft(_ kind: TalkExport, _ show: @escaping @MainActor (String) -> Void, finished: @escaping @MainActor (_ complete: Bool, _ dropped: Int) -> Void) {
+        guard !busy, model == .ready, !messages.isEmpty else { finished(false, 0); return }
         let r = TalkRequest(system: TalkPrompts.system(today: .now), turns: turns + [.init(mine: true, text: kind.ask, tokens: nil)],
-                            maxTokens: kind.maxTokens, temperature: 0.4)
+                            maxTokens: kind.maxTokens, temperature: 0.4, aside: true)
         run { [self] in
             var last = ""
-            let got = await generate(r) { last = $0; show($0) }
-            show(TalkPrompts.cleanDraft(last))
-            finished(got.complete)
+            // 新しい文が出るまでは、前の下書きを残す。
+            let got = await generate(r) { last = $0; if !last.isEmpty { show(last) } }
+            if !last.isEmpty { show(TalkPrompts.cleanDraft(last)) }
+            finished(got.complete, got.dropped)
         }
     }
 
     /// AI に頼み、できた所までの文を渡す（多くて 1 秒に 15 回ほど）。
-    private func generate(_ r: TalkRequest, _ show: @escaping @MainActor (String) -> Void) async -> (tokens: [Int32]?, complete: Bool) {
+    private func generate(_ r: TalkRequest, _ show: @escaping @MainActor (String) -> Void) async -> (tokens: [Int32]?, complete: Bool, dropped: Int) {
         // 止めた前の計算が終わるのを待つ（履歴は 1 つ）。
         await worker?.value
-        guard !Task.isCancelled, let engine = await load(), !Task.isCancelled else { return (nil, false) }
+        guard let engine = await wake() else { return (nil, false, 0) }
         phase = .reading
         meter.begin()
         firstWord = nil
@@ -377,10 +442,11 @@ final class BeagleTalk {
             feed.finish()
         }
         worker = job
-        var text = "", tokens: [Int32]?, complete = false, live = meter
+        var text = "", tokens: [Int32]?, complete = false, left = 0, used = contextUsed, live = meter
         var drawn = ContinuousClock.now
         func draw() {
             meter = live
+            contextUsed = used
             show(text)
             drawn = .now
         }
@@ -388,18 +454,19 @@ final class BeagleTalk {
             for await e in events {
                 switch e {
                 case .prepared(let total, let again, let gone):
-                    contextUsed = total; reused = again; dropped = gone
+                    used = total; reused = again; left = gone
+                    if !r.aside { dropped = gone }
                 case .step(let s):
                     if s.kind == .write, phase != .writing {
                         phase = .writing
                         firstWord = (ContinuousClock.now - began).seconds
                     }
-                    if s.kind == .write { contextUsed += 1 }
+                    if s.kind == .write { used += 1 }
                     live.add(s)
                     if ContinuousClock.now - drawn > .milliseconds(66) { draw() }
                 case .text(let s): text += s
-                case .finished(let t, let used, let limited):
-                    tokens = t; contextUsed = used; complete = !limited
+                case .finished(let t, let all, let limited):
+                    tokens = t; used = all; complete = !limited
                 }
             }
         } onCancel: { job.cancel() }
@@ -411,7 +478,7 @@ final class BeagleTalk {
             notice = "途中で止まりました。もう一度試してください"
         }
         measure()
-        return (tokens, complete)
+        return (tokens, complete, left)
     }
 
     private final class FailureBox: @unchecked Sendable { var text: String? } // 書くのは job、読むのは job が終わってから

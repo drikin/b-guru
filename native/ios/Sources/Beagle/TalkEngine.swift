@@ -88,10 +88,11 @@ final class GemmaEngine: TalkEngine, @unchecked Sendable { // 使うのは一度
         let head: [Int32] = [2] + enc.encode("<|turn>system\n", allowSpecial: true) + enc.encode(r.system) + enc.encode("<turn|>\n", allowSpecial: true)
         let user = enc.encode("<|turn>user\n", allowSpecial: true), model = enc.encode("<|turn>model\n", allowSpecial: true)
         let close = enc.encode("<turn|>\n", allowSpecial: true)
-        let turns = r.turns.map { ($0.mine ? user : model) + ($0.tokens ?? enc.encode($0.text)) + close }
+        let turns = r.turns.map { ($0.mine ? user : model) + (Self.usable($0.tokens) ?? enc.encode($0.text)) + close }
         let limit = context - r.maxTokens - 1
-        let from = TalkWindow.start(sizes: turns.map(\.count), fixed: head.count + model.count, limit: limit, from: min(windowStart, max(0, turns.count - 1)))
-        windowStart = from
+        let from = TalkWindow.start(sizes: turns.map(\.count), fixed: head.count + model.count, limit: limit,
+                                     from: r.aside ? 0 : windowStart, room: !r.aside)
+        if !r.aside { windowStart = from }
         let prompt = head + turns[from...].flatMap { $0 } + model
         guard prompt.count <= limit else { throw Failure.tooLong }
         let reused = TalkWindow.reuse(fed: fed, next: prompt)
@@ -123,6 +124,12 @@ final class GemmaEngine: TalkEngine, @unchecked Sendable { // 使うのは一度
             if !s.isEmpty { event(.text(s)) }
         }
         event(.finished(tokens: out, context: fed.count, hitLimit: !ended))
+    }
+
+    /// 保存しておいた番号が表の中に収まっているか（壊れたファイルで表の外を読まない）。
+    private static func usable(_ t: [Int32]?) -> [Int32]? {
+        guard let t, !t.isEmpty, t.allSatisfy({ $0 >= 0 && $0 < Int32(vocab) }) else { return nil }
+        return t
     }
 
     private func timed(_ kind: TalkStep.Kind, _ n: Int, _ event: (TalkEvent) -> Void, _ body: () async throws -> Void) async rethrows {

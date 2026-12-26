@@ -73,6 +73,36 @@ final class BeagleTalkUITests: XCTestCase {
         shot("chat")
     }
 
+    /// 🔎 は、送る前に言葉を見せる。「調べずに答える」なら外へ何も送らずに答える。
+    func testSearchShowsTheWordFirst() throws {
+        let app = launch("talk")
+        let look = app.buttons["調べてから答える"].firstMatch
+        XCTAssertTrue(look.waitForExistence(timeout: 10))
+        look.tap()
+        let box = app.textViews.allElementsBoundByIndex.first { $0.isHittable && $0.frame.minX < app.windows.firstMatch.frame.width / 2 }
+        box!.tap()
+        box!.typeText("Hello")
+        app.buttons["ビーグルに送る"].firstMatch.tap()
+        let word = app.textFields["beagle-talk-search-word"].firstMatch
+        XCTAssertTrue(word.waitForExistence(timeout: 10), "調べる言葉を見せていない")
+        XCTAssertEqual(word.value as? String, "吸音")
+        shot("search")
+        app.buttons["調べずに答える"].firstMatch.tap()
+        XCTAssertTrue(gone(app.buttons["止める"].firstMatch, 20))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '調べました'")).firstMatch.exists)
+    }
+
+    /// 答えを作り直してすぐ止めても、前の答えは残る。
+    func testRetryStoppedAtOnceKeepsTheAnswer() throws {
+        let app = launch("talk")
+        let again = app.buttons["言い直して"].firstMatch
+        XCTAssertTrue(again.waitForExistence(timeout: 10))
+        again.tap()
+        let stop = app.buttons["止める"].firstMatch
+        if stop.waitForExistence(timeout: 2) { stop.tap() }
+        XCTAssertTrue(again.waitForExistence(timeout: 20), "答えが無くなった")
+    }
+
     func testSetup() throws {
         let app = launch("setup")
         XCTAssertTrue(app.buttons["beagle-talk-download"].firstMatch.waitForExistence(timeout: 10))

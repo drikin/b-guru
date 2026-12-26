@@ -25,6 +25,13 @@
 	</array>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
+		<dict>
+			<!-- 🐶 モデルを受け取る前に、空き容量が足りるか見る -->
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryDiskSpace</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array><string>E174.1</string></array>
+		</dict>
 		<!-- Notification settings (new messages / mentions only, quiet hours), app-only. -->
 		<dict>
 			<key>NSPrivacyAccessedAPIType</key>

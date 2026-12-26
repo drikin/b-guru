@@ -18,13 +18,19 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
     private var session: URLSession!
     private var inFlight: [Int: Int64] = [:]
     private var tries: [Int: Int] = [:]
+    /// いま頼んである部分（同じ部分を 2 度頼まない）。
+    private var asked = Set<Int>()
+    /// 頼んである分を iOS に聞いている間（start が続けて来ても 1 回だけ数える）。
+    private var checking = false
     private var cellular = false
     private var stopped = true
     private var lastReport = ContinuousClock.now
     /// 裏で起こされたとき、終わりを iOS に伝える。
     private var backgroundDone: (@Sendable () -> Void)?
+    /// 終わりの知らせが、上の登録より先に来た。
+    private var eventsFinished = false
 
-    init(store: GemmaModelStore, background: Bool, onUpdate: @escaping @Sendable (Update) -> Void) {
+    init(store: GemmaModelStore, background: Bool, protocols: [AnyClass]? = nil, onUpdate: @escaping @Sendable (Update) -> Void) {
         self.store = store
         self.onUpdate = onUpdate
         super.init()
@@ -39,6 +45,7 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
         c.httpCookieStorage = nil
         c.urlCache = nil
         c.httpAdditionalHeaders = ["User-Agent": "ModelDownloader/1.0"]
+        if let protocols { c.protocolClasses = protocols } // テスト
         session = URLSession(configuration: c, delegate: self, delegateQueue: queue)
     }
 
@@ -47,31 +54,35 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
         queue.addOperation { [self] in
             stopped = false
             tries = [:]
-            let changed = self.cellular != cellular
             self.cellular = cellular
+            guard !checking else { return }
             do { try store.prepare() } catch { return fail("保存する場所を作れませんでした") }
             guard !store.missing.isEmpty else { return finish() }
+            checking = true
             session.getAllTasks { [self] tasks in
                 queue.addOperation { [self] in
-                    var have = Set<Int>()
+                    checking = false
+                    guard !stopped else { return }
+                    let missing = Set(store.missing)
+                    asked = []
                     for t in tasks {
-                        guard let i = Self.index(t), !changed, store.missing.contains(i), t.state == .running || t.state == .suspended else { t.cancel(); continue }
-                        have.insert(i)
+                        // 前の版・もう届いた分・同じ部分の 2 つめ・通信の許可が違うものは取りやめる。
+                        guard let i = index(t), missing.contains(i), !asked.contains(i), t.state == .running || t.state == .suspended,
+                              t.originalRequest?.allowsCellularAccess == self.cellular else { t.cancel(); continue }
+                        asked.insert(i)
                     }
-                    for i in store.missing where !have.contains(i) { request(i) }
+                    for i in missing.sorted() { request(i) }
                     report(force: true)
                 }
             }
         }
     }
 
-    /// 前の続き（アプリが起こされた・開き直した）。頼んである分だけ受け取る。
-    func resume(cellular: Bool) { start(cellular: cellular) }
-
     func stop() {
         queue.addOperation { [self] in
             stopped = true
             inFlight = [:]
+            asked = []
             session.getAllTasks { $0.forEach { $0.cancel() } }
         }
     }
@@ -80,20 +91,28 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
         queue.addOperation { [self] in
             stopped = true
             inFlight = [:]
+            asked = []
             session.getAllTasks { $0.forEach { $0.cancel() } }
             store.delete()
             then()
         }
     }
 
-    func whenBackgroundEventsFinish(_ done: @escaping @Sendable () -> Void) { queue.addOperation { self.backgroundDone = done } }
-
-    private static func index(_ t: URLSessionTask) -> Int? {
-        // 「版:番号」。版が変わったら前の頼みは使わない。
-        t.taskDescription.flatMap { $0.split(separator: "#").last }.flatMap { Int($0) }
+    func whenBackgroundEventsFinish(_ done: @escaping @Sendable () -> Void) {
+        queue.addOperation { [self] in
+            if eventsFinished { eventsFinished = false; done() } else { backgroundDone = done }
+        }
     }
 
-    private func request(_ i: Int) {
+    /// 頼みに付けた「版#番号」。別の版の頼みは nil。
+    private func index(_ t: URLSessionTask) -> Int? {
+        guard let d = t.taskDescription, d.hasPrefix(store.spec.version + "#"), let i = Int(d.dropFirst(store.spec.version.count + 1)),
+              store.spec.parts.indices.contains(i) else { return nil }
+        return i
+    }
+
+    private func request(_ i: Int, after wait: TimeInterval = 0) {
+        guard asked.insert(i).inserted else { return }
         let p = store.spec.parts[i]
         var r = URLRequest(url: store.spec.url)
         r.setValue("bytes=\(p.from)-\(p.from + p.size - 1)", forHTTPHeaderField: "Range")
@@ -102,6 +121,7 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
         r.allowsCellularAccess = cellular
         let t = session.downloadTask(with: r)
         t.taskDescription = "\(store.spec.version)#\(i)"
+        if wait > 0 { t.earliestBeginDate = Date(timeIntervalSinceNow: wait) }
         t.countOfBytesClientExpectsToReceive = Int64(p.size)
         t.resume()
     }
@@ -116,6 +136,7 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
         guard !stopped else { return }
         stopped = true
         inFlight = [:]
+        asked = []
         session.getAllTasks { $0.forEach { $0.cancel() } }
         onUpdate(.failed(message))
     }
@@ -136,16 +157,18 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
 
     private func retry(_ i: Int, _ message: String) {
         inFlight[i] = nil
+        asked.remove(i)
         guard !stopped else { return }
-        tries[i, default: 0] += 1
-        if tries[i]! > 6 { return fail(message) }
-        request(i)
+        let n = tries[i, default: 0] + 1
+        tries[i] = n
+        if n > 7 { return fail(message) }
+        request(i, after: min(60, pow(2, Double(n - 1)))) // 1, 2, 4 … 60 秒
     }
 
     // MARK: URLSessionDownloadDelegate（queue の上で呼ばれる）
 
     func urlSession(_ session: URLSession, downloadTask t: URLSessionDownloadTask, didWriteData: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard let i = Self.index(t), !stopped else { return }
+        guard let i = index(t), !stopped else { return }
         // 部分ではなく全部（3GB）を返してきた: 受け取らない。
         if let code = (t.response as? HTTPURLResponse)?.statusCode, code == 200 { t.cancel(); return fail("配布元が部分ごとの受け取りに応じませんでした") }
         inFlight[i] = totalBytesWritten
@@ -153,15 +176,16 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
     }
 
     func urlSession(_ session: URLSession, downloadTask t: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let i = Self.index(t), store.spec.parts.indices.contains(i), t.taskDescription == "\(store.spec.version)#\(i)" else { return }
+        guard let i = index(t) else { return }
         let code = (t.response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 206 else {
-            if (400..<500).contains(code), code != 408, code != 429 { return fail("配布元からモデルを受け取れませんでした（\(code)）") }
+            if [200, 401, 404, 410, 416].contains(code) { return fail("配布元からモデルを受け取れませんでした（\(code)）") }
             return retry(i, "配布元が混んでいるようです（\(code)）。時間をおいて試してください")
         }
         do {
             try store.place(i, from: location)
             inFlight[i] = nil
+            asked.remove(i)
             report()
             if store.missing.isEmpty, !stopped { finish() }
         } catch GemmaModelStore.Failure.badPart {
@@ -172,15 +196,18 @@ final class GemmaDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Se
     }
 
     func urlSession(_ session: URLSession, task t: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        guard let error = error as? URLError, error.code != .cancelled, let i = Self.index(t) else { return }
+        guard let e = error as NSError?, let i = index(t), !(e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) else { return }
+        let full = (e.domain == NSPOSIXErrorDomain && e.code == Int(ENOSPC)) || (e.domain == NSCocoaErrorDomain && e.code == NSFileWriteOutOfSpaceError)
+            || (e.domain == NSURLErrorDomain && [NSURLErrorCannotCreateFile, NSURLErrorCannotWriteToFile].contains(e.code))
+        if full { return fail("保存できませんでした（空き容量を確かめてください）") }
         retry(i, "通信が続きませんでした。もう一度試すと続きから受け取ります")
     }
 
     #if os(iOS)
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        let done = backgroundDone
+        guard let done = backgroundDone else { eventsFinished = true; return }
         backgroundDone = nil
-        if let done { DispatchQueue.main.async(execute: done) }
+        done()
     }
     #endif
 }
