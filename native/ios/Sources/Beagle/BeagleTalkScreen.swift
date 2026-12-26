@@ -15,7 +15,7 @@ struct BeagleTalkScreen: View {
         NavigationStack {
             Group {
                 if talk.model == .ready {
-                    TalkRoom(store: store, export: $export)
+                    TalkRoom(store: store, timeline: timeline, export: $export)
                 } else {
                     TalkSetup()
                 }
@@ -80,7 +80,7 @@ private struct TalkSetup: View {
                 Text("ビーグルと話す").font(.title2.weight(.semibold))
                 Text("試験中").font(.caption.weight(.semibold)).padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Capsule().fill(Color.accentGreen.opacity(0.15))).foregroundStyle(Color.accentGreen)
-                Text("この端末の Neural Engine で動く AI と相談できます。相談の中身は B-guru のサーバに送りません。まとまったら、投稿・チャット・記事・他の AI への依頼文にできます。")
+                Text("この端末の Neural Engine で動く AI と相談できます。相談の中身は外に送りません（🐾 おまかせで調べるときだけ、確かめた言葉を送ります）。まとまったら、投稿・チャット・記事・他の AI への依頼文にできます。")
                     .multilineTextAlignment(.center)
                 state
                 VStack(alignment: .leading, spacing: 6) {
@@ -142,21 +142,23 @@ private struct TalkSetup: View {
 
 private struct TalkRoom: View {
     let store: ChatStore
+    let timeline: TimelineStore
     @Binding var export: TalkExport?
 
     var body: some View {
         VStack(spacing: 0) {
             TalkMeterBar()
             Divider()
-            TalkList(store: store)
+            TalkList(store: store, timeline: timeline)
             Divider()
-            TalkComposer(export: $export)
+            TalkBottom(export: $export)
         }
     }
 }
 
 private struct TalkList: View {
     let store: ChatStore
+    let timeline: TimelineStore
     @State private var link: URL?
     private var talk: BeagleTalk { .shared }
 
@@ -169,8 +171,10 @@ private struct TalkList: View {
                 }
                 ForEach(talk.messages) { m in
                     TalkBubble(message: m, writing: talk.busy && m.id == talk.messages.last?.id && m.role == .beagle,
-                               toChat: store.capabilities?.canSend == true ? { store.pendingQuote = $0; store.showChat?() } : nil)
+                               toChat: store.capabilities?.canSend == true ? { store.pendingQuote = $0; store.showChat?() } : nil,
+                               toPost: { timeline.openThread = $0 })
                 }
+                ErrandCard()
                 if let n = talk.notice { Text(n).font(.footnote).foregroundStyle(.orange).frame(maxWidth: .infinity) }
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
@@ -196,8 +200,12 @@ private struct TalkList: View {
         VStack(spacing: 12) {
             Text("🐶").font(.system(size: 44))
             Text("なんでも相談してわん").font(.headline)
-            ForEach(["次の投稿のネタを一緒に考えて", "やりたいことがまとまらない。質問して整理して", "この案の弱いところを教えて："], id: \.self) { s in
-                Button(s) { talk.input = s }.buttonStyle(.bordered).font(.callout)
+            ForEach(["次の投稿のネタを一緒に考えて", "やりたいことがまとまらない。質問して整理して"], id: \.self) { t in
+                Button(t) { talk.input = t }.buttonStyle(.bordered)
+            }
+            Text("🐾 調べものは、おまかせで").font(.headline).padding(.top, 10)
+            ForEach(["B-guru で話題のカメラの話をまとめて", "Neural Engine って何？ 短く説明して", "明日の東京は撮影に向いてる？"], id: \.self) { t in
+                Button(t) { BeagleErrand.shared.begin(t) }.buttonStyle(.bordered).tint(.accentGreen)
             }
         }
         .frame(maxWidth: .infinity).padding(.vertical, 28)
@@ -208,6 +216,7 @@ private struct TalkBubble: View {
     let message: TalkMessage
     let writing: Bool
     let toChat: ((String) -> Void)?
+    let toPost: (Int) -> Void
 
     var body: some View {
         let mine = message.role == .me
@@ -231,15 +240,7 @@ private struct TalkBubble: View {
                     ShareLink(item: message.text) { Label("共有…", systemImage: "square.and.arrow.up") }
                 }
             }
-            if let w = message.searched {
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text("🔎 「\(w)」を調べました").foregroundStyle(.secondary)
-                    ForEach(message.sources ?? [], id: \.url) { s in
-                        if let u = URL(string: s.url) { Link(s.title, destination: u).lineLimit(1) }
-                    }
-                }
-                .font(.caption)
-            }
+            if let e = message.errand { ErrandSources(errand: e, message: message, toPost: toPost) }
             if message.cut == true, !writing { Text("（途中まで）").font(.caption).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
@@ -247,28 +248,7 @@ private struct TalkBubble: View {
     }
 }
 
-/// 🔎 送る前に、調べる言葉を見せて直してもらう。
-private struct TalkSearchCard: View {
-    let first: TalkSearch
-    @State private var word = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(first.weather ? "この地名を Open-Meteo に送って、天気を調べます" : "この言葉を Wikipedia に送って調べます").font(.footnote).foregroundStyle(.secondary)
-            TextField(first.weather ? "地名" : "調べる言葉", text: $word).textFieldStyle(.roundedBorder).accessibilityIdentifier("beagle-talk-search-word")
-            HStack {
-                Button("調べる") { BeagleTalk.shared.decide(TalkSearch(word: word, weather: first.weather)) }
-                    .buttonStyle(.borderedProminent).disabled(word.trimmingCharacters(in: .whitespaces).isEmpty)
-                Button("調べずに答える") { BeagleTalk.shared.decide(nil) }.buttonStyle(.bordered)
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color(.secondarySystemBackground)))
-        .onAppear { word = first.word }
-    }
-}
-
-private struct TalkComposer: View {
+struct TalkComposer: View {
     @Binding var export: TalkExport?
     @Bindable private var talk = BeagleTalk.shared
     @State private var focused = false
@@ -276,7 +256,6 @@ private struct TalkComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let a = talk.asking { TalkSearchCard(first: a) }
             if !talk.busy, !talk.empty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
@@ -285,25 +264,25 @@ private struct TalkComposer: View {
                                 .accessibilityLabel(k.title)
                                 .accessibilityIdentifier("beagle-talk-\(k.rawValue)")
                         }
-                        Button(talk.unanswered ? "答えて" : "言い直して", systemImage: "arrow.clockwise") { talk.retry() }
+                        if !talk.lastIsErrand { Button(talk.unanswered ? "答えて" : "言い直して", systemImage: "arrow.clockwise") { talk.retry() } }
                     }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule)
                 }
                 .scrollIndicators(.hidden)
             }
             HStack(alignment: .bottom, spacing: 8) {
                 if !dictating {
-                    Button { talk.searchOn.toggle() } label: {
-                        Image(systemName: "magnifyingglass").font(.system(size: 19, weight: talk.searchOn ? .bold : .regular))
-                            .foregroundStyle(talk.searchOn ? Color.white : Color.accentGreen)
-                            .frame(width: 34, height: 34)
-                            .background(Circle().fill(talk.searchOn ? Color.accentGreen : .clear))
+                    Button { talk.errandOn.toggle() } label: {
+                        Text("🐾").font(.system(size: 20))
+                            .frame(width: 44, height: 40)
+                            .background(Capsule().fill(talk.errandOn ? Color.accentGreen : Color.primary.opacity(0.07)))
                     }
-                    .accessibilityLabel("調べてから答える")
-                    .accessibilityAddTraits(talk.searchOn ? .isSelected : [])
+                    .accessibilityLabel("おまかせで調べる")
+                    .accessibilityIdentifier("beagle-talk-errand")
+                    .accessibilityAddTraits(talk.errandOn ? .isSelected : [])
                 }
                 ComposerTextView(text: $talk.input, isFocused: $focused,
-                                 placeholder: talk.searchOn ? "調べたいこと" : "ビーグルに相談", onSubmit: send)
+                                 placeholder: talk.errandOn ? "何を調べる？" : "ビーグルに相談", onSubmit: send)
                     .padding(.vertical, 8).padding(.horizontal, 12)
                     .background(RoundedRectangle(cornerRadius: 18).fill(Color(.secondarySystemBackground)))
                     .contentShape(Rectangle())
@@ -318,8 +297,8 @@ private struct TalkComposer: View {
                         .accessibilityLabel("ビーグルに送る")
                 }
             }
-            if talk.searchOn {
-                Text("調べる言葉を先に見せます。送るのはその言葉だけです（Wikipedia・天気は Open-Meteo）。").font(.caption).foregroundStyle(.secondary)
+            if talk.errandOn {
+                Text("🐾 おまかせ: 計画を立てて、調べて、まとめます。送る言葉は先に見せます。").font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -339,18 +318,19 @@ private struct TalkComposer: View {
 private struct TalkMeterBar: View {
     private var talk: BeagleTalk { .shared }
     @AppStorage("beagleTalkMeterOpen") private var open = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var word: String {
-        switch talk.phase {
+        if let w = BeagleErrand.shared.saying { return w }
+        return switch talk.phase {
         case .idle: "休み"
         case .loading: "準備中"
-        case .searching: "調べもの"
         case .reading: "読んでいる"
         case .writing: "書いている"
         }
     }
     private var color: Color {
-        switch talk.phase { case .idle: .secondary; case .loading, .searching: .orange; case .reading: .blue; case .writing: .accentGreen }
+        switch talk.phase { case .idle: .secondary; case .loading: .orange; case .reading: .blue; case .writing: .accentGreen }
     }
     private var busy: Double { talk.phase == .reading || talk.phase == .writing ? talk.meter.busy : 0 }
 
@@ -358,8 +338,8 @@ private struct TalkMeterBar: View {
         VStack(spacing: 10) {
             Button { withAnimation(.snappy(duration: 0.25)) { open.toggle() } } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "cpu").foregroundStyle(color)
-                    Text(word).font(.caption.weight(.semibold)).foregroundStyle(color)
+                    Text("🐶").font(.system(size: 18)).phaseAnimator(talk.phase == .writing || talk.phase == .reading ? [0.0, -8.0, 8.0] : [0.0]) { v, a in v.rotationEffect(.degrees(reduceMotion ? 0 : a)) } animation: { _ in .easeInOut(duration: 0.35) }
+                    Text(word).font(.caption.weight(.semibold)).foregroundStyle(color).lineLimit(1)
                     bars
                     Spacer(minLength: 0)
                     Text(speed).font(.caption).monospacedDigit().foregroundStyle(.secondary)
@@ -380,7 +360,6 @@ private struct TalkMeterBar: View {
         switch talk.phase {
         case .reading: "\(Int(talk.meter.readRate)) tok/s"
         case .loading: talk.loadSeconds == nil ? "最初の 1 回は数分かかります" : ""
-        case .searching: ""
         default: talk.meter.writeTokens > 0 ? String(format: "%.0f tok/s", talk.meter.writeRate) : "Neural Engine"
         }
     }
@@ -477,6 +456,9 @@ struct TalkExportSheet: View {
                         .padding(8)
                         .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
                         .accessibilityIdentifier("beagle-talk-draft")
+                }
+                if talk.usesPosts, kind == .article || kind == .prompt {
+                    Label("会員の投稿をもとにした文が入っています。B-guru の外に出すときは気をつけてください。", systemImage: "person.2").font(.footnote).foregroundStyle(.orange)
                 }
                 HStack {
                     Text("\(text.count) 字").monospacedDigit()

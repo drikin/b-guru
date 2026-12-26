@@ -73,23 +73,60 @@ final class BeagleTalkUITests: XCTestCase {
         shot("chat")
     }
 
-    /// 🔎 は、送る前に言葉を見せる。「調べずに答える」なら外へ何も送らずに答える。
-    func testSearchShowsTheWordFirst() throws {
-        let app = launch("talk")
-        let look = app.buttons["調べてから答える"].firstMatch
-        XCTAssertTrue(look.waitForExistence(timeout: 10))
-        look.tap()
+    private func ask(_ app: XCUIApplication, _ text: String) {
         let box = app.textViews.allElementsBoundByIndex.first { $0.isHittable && $0.frame.minX < app.windows.firstMatch.frame.width / 2 }
         box!.tap()
-        box!.typeText("Hello")
+        box!.typeText(text)
         app.buttons["ビーグルに送る"].firstMatch.tap()
-        let word = app.textFields["beagle-talk-search-word"].firstMatch
-        XCTAssertTrue(word.waitForExistence(timeout: 10), "調べる言葉を見せていない")
-        XCTAssertEqual(word.value as? String, "吸音")
-        shot("search")
-        app.buttons["調べずに答える"].firstMatch.tap()
-        XCTAssertTrue(gone(app.buttons["止める"].firstMatch, 20))
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '調べました'")).firstMatch.exists)
+    }
+
+    /// 🐾 おまかせ: 計画を見せる → 言葉を外せる → OK → 結果と出どころ → 「これも調べる」。
+    func testErrandPlanRunResult() throws {
+        let app = launch("talk")
+        let paw = app.buttons["beagle-talk-errand"].firstMatch
+        XCTAssertTrue(paw.waitForExistence(timeout: 10))
+        paw.tap()
+        ask(app, "Quiet room")
+        let go = app.buttons["この言葉で調べる"].firstMatch
+        XCTAssertTrue(go.waitForExistence(timeout: 15), "計画を見せていない")
+        XCTAssertTrue(app.textFields.matching(NSPredicate(format: "value == '吸音'")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["ビーグルに送る"].firstMatch.exists, "自分の番なのに入力欄が出ている")
+        shot("plan")
+        go.tap()
+        XCTAssertTrue(app.buttons["止める"].firstMatch.waitForExistence(timeout: 5))
+        shot("running")
+        let more = app.buttons["beagle-errand-more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 40), "結果が出ない")
+        XCTAssertTrue(app.staticTexts["たろう さんの投稿"].firstMatch.exists, "出どころがない")
+        shot("result")
+        more.tap()
+        XCTAssertTrue(app.buttons["止める"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["beagle-talk-post"].firstMatch.waitForExistence(timeout: 40), "続きの調べものが終わらない")
+        // 外に出す下書きでは、会員の投稿が入っていることを知らせる。
+        app.buttons["beagle-talk-prompt"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '会員の投稿をもとに'")).firstMatch.waitForExistence(timeout: 5))
+    }
+
+    /// 途中で止めて、続ける・やめる。
+    func testErrandPauseAndQuit() throws {
+        let app = launch("talk")
+        app.buttons["beagle-talk-errand"].firstMatch.waitForExistence(timeout: 10)
+        app.buttons["beagle-talk-errand"].firstMatch.tap()
+        ask(app, "Quiet room")
+        let go = app.buttons["この言葉で調べる"].firstMatch
+        XCTAssertTrue(go.waitForExistence(timeout: 15))
+        go.tap()
+        app.buttons["止める"].firstMatch.tap()
+        let on = app.buttons["続ける"].firstMatch
+        XCTAssertTrue(on.waitForExistence(timeout: 5))
+        shot("paused")
+        on.tap()
+        XCTAssertTrue(app.buttons["止める"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["止める"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["やめる"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["やめる"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["ビーグルに送る"].firstMatch.waitForExistence(timeout: 5), "入力欄が戻らない")
+        XCTAssertFalse(app.staticTexts["Quiet room"].firstMatch.exists, "やめた目標が残っている")
     }
 
     /// 答えを作り直してすぐ止めても、前の答えは残る。

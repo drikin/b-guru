@@ -149,7 +149,7 @@ final class Session {
         s.beagleTimeline = { [weak t] in t?.beagleNotes() ?? [] }
         s.onPostCreated = { [weak t] in t?.postCreated() }
         MediaCache.shared.token = token
-        if BeagleTalk.supported { BeagleTalk.shared.attach(token: token) }
+        if BeagleTalk.supported { BeagleTalk.shared.attach(token: token); BeagleErrand.shared.attach(api: api) }
         s.start()
         observeSignOut(s)
         PushCenter.shared.attach(s)

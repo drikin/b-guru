@@ -14,7 +14,7 @@ final class BeagleTalk {
         case none, downloading(Int), preparing(Double), ready
         case failed(String)
     }
-    enum Phase: Equatable { case idle, loading, searching, reading, writing }
+    enum Phase: Equatable { case idle, loading, reading, writing }
 
     private(set) var model = Model.none
     private(set) var phase = Phase.idle
@@ -37,9 +37,8 @@ final class BeagleTalk {
     var notice: String?
     /// 書きかけ（タブを移っても残る）。
     var input = ""
-    var searchOn = false
-    /// 🔎 この言葉で調べてよいか聞いている（送る前に見せて、直せる）。
-    var asking: TalkSearch?
+    /// 🐾 送ると「おまかせ」になる。
+    var errandOn = false
 
     let contextMax = 4096
     let downloadBytes: Int
@@ -51,7 +50,6 @@ final class BeagleTalk {
     private var running: Task<Void, Never>?
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var token = ""
-    @ObservationIgnored private var decision: CheckedContinuation<TalkSearch?, Never>?
     /// 書き出すたびに変わる番号: 新しい会話にしたあと、前の答えが書き込まない。
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var onScreen = false
@@ -192,8 +190,8 @@ final class BeagleTalk {
 
     /// 相談の置き場所: iCloud のバックアップに入れないフォルダ（「端末の中だけ」）。ファイルは人ごと、ログアウトで全部消す。
     private static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("BeagleTalk", isDirectory: true)
-    private static func file(_ token: String) -> URL? {
-        LocalCache.url("talk", token: token).map { folder.appendingPathComponent($0.lastPathComponent) }
+    static func file(_ token: String, _ name: String = "talk") -> URL? {
+        LocalCache.url(name, token: token).map { folder.appendingPathComponent($0.lastPathComponent) }
     }
 
     /// ログインした人の会話を開く。
@@ -215,7 +213,8 @@ final class BeagleTalk {
         generation += 1
         messages = []
         input = ""
-        searchOn = false
+        errandOn = false
+        BeagleErrand.shared.reset()
         notice = nil
         meter = TalkMeter()
         contextUsed = 0; dropped = 0; reused = 0; firstWord = nil
@@ -227,8 +226,12 @@ final class BeagleTalk {
     }
 
     private func save() {
-        guard let u = Self.file(token), let d = try? JSONEncoder().encode(messages) else { return }
-        var f = Self.folder, v = URLResourceValues()
+        Self.write(messages, token)
+    }
+
+    static func write<T: Encodable>(_ value: T, _ token: String, _ name: String = "talk") {
+        guard let u = file(token, name), let d = try? JSONEncoder().encode(value) else { return }
+        var f = folder, v = URLResourceValues()
         v.isExcludedFromBackup = true
         try? FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
         try? f.setResourceValues(v)
@@ -239,6 +242,9 @@ final class BeagleTalk {
     /// 会話がまだない / 最後の質問に答えていない（1 文字ごとに変わらないので、読む画面は描き直されない）。
     private(set) var empty = true
     private(set) var unanswered = false
+    /// 最後がおまかせの結果 / 会話に、会員の投稿をもとにした結果がある。
+    var lastIsErrand: Bool { messages.last?.errand != nil }
+    var usesPosts: Bool { messages.contains { $0.errand?.usesPosts == true } }
 
     /// タブが見えた: モデルを読み込んでおく。
     func shown(_ on: Bool) {
@@ -247,7 +253,7 @@ final class BeagleTalk {
     }
 
     /// アプリが裏に回った: 計算を止める（途中まで書いた分は残る）。
-    func background() { if phase != .loading, asking == nil { stop() } } // 準備中・言葉の確認中は、戻ってから続ける
+    func background() { if phase != .loading { stop() } } // 準備中の質問は、戻ってから答える
 
     private func warmUp() {
         guard model == .ready, engine == nil, loading == nil else { return }
@@ -314,20 +320,18 @@ final class BeagleTalk {
         guard !q.isEmpty, !busy, model == .ready else { return }
         guard q.count <= 3000 else { notice = "一度に渡せるのは 3,000 字までです（いま \(q.count) 字）"; return }
         input = ""
-        let look = searchOn
-        searchOn = false
+        if errandOn {
+            errandOn = false
+            return BeagleErrand.shared.begin(q)
+        }
         messages.append(TalkMessage(role: .me, text: q))
         save()
-        run { [self] in
-            if look { await lookUp(q) }
-            guard !Task.isCancelled else { return }
-            await answer()
-        }
+        run { [self] in await answer() }
     }
 
     /// 最後の答えを作り直す。
     func retry() {
-        guard !busy, model == .ready, let last = messages.last else { return }
+        guard !busy, model == .ready, let last = messages.last, last.errand == nil else { return }
         let old = last.role == .beagle ? messages.removeLast() : nil
         guard messages.last?.role == .me else { if let old { messages.append(old) }; return }
         let gen = generation
@@ -340,14 +344,6 @@ final class BeagleTalk {
 
     func stop() {
         running?.cancel()
-        decide(nil)
-    }
-
-    /// 🔎 の確認への返事（nil = 調べずに答える）。
-    func decide(_ s: TalkSearch?) {
-        asking = nil
-        decision?.resume(returning: s)
-        decision = nil
     }
 
     private func run(_ body: @escaping @MainActor () async -> Void) {
@@ -360,7 +356,46 @@ final class BeagleTalk {
         }
     }
 
-    private var turns: [TalkRequest.Turn] { messages.map { .init(mine: $0.role == .me, text: $0.given, tokens: $0.tokens) } }
+    // MARK: 🐾 おまかせから（BeagleErrand）。AI は 1 つなので、会話と同じ順番待ちに入る。
+
+    func perform(_ body: @escaping @MainActor () async -> Void) {
+        guard !busy else { return }
+        run(body)
+    }
+
+    /// 会話とは別の、1 回だけの頼みごと。nil = 止めた・できなかった。
+    func ask(_ system: String, _ text: String, max: Int, _ show: @escaping @MainActor (String) -> Void = { _ in }) async -> String? {
+        var said = ""
+        let r = TalkRequest(system: system, turns: [.init(mine: true, text: text, tokens: nil)], maxTokens: max, temperature: 0, aside: true)
+        let got = await generate(r) { said = $0; show($0) }
+        return got.tokens == nil || Task.isCancelled ? nil : said
+    }
+
+    /// 目標を、自分の発言として会話に入れる。
+    func errandAsked(_ goal: String) -> UUID {
+        let m = TalkMessage(role: .me, text: goal)
+        messages.append(m)
+        save()
+        return m.id
+    }
+    /// できあがり: 目標のすぐ後ろに置く。「これも調べる」なら、前の結果を書き直す。
+    func errandDone(_ e: Errand, after asked: UUID?, replacing old: UUID?) {
+        if let i = messages.firstIndex(where: { $0.id == old }) {
+            messages[i].text = e.result
+            messages[i].errand = e
+            messages[i].tokens = nil
+        } else {
+            let at = messages.firstIndex { $0.id == asked }.map { $0 + 1 } ?? messages.count
+            messages.insert(TalkMessage(role: .beagle, text: e.result, errand: e), at: at)
+        }
+        save()
+    }
+    func errandDropped(_ asked: UUID) {
+        messages.removeAll { $0.id == asked }
+        save()
+    }
+
+    private var turns: [TalkRequest.Turn] { messages.map { .init(mine: $0.role == .me, text: $0.text, tokens: $0.tokens) } }
 
     private func answer() async {
         let gen = generation
@@ -377,39 +412,6 @@ final class BeagleTalk {
             messages[i].tokens = got.tokens
             messages[i].cut = got.complete ? nil : true
         }
-        save()
-    }
-
-    /// 🔎 調べる言葉を決めて（端末の中）、本人に見せ、よければその言葉だけを Wikipedia / Open-Meteo に渡す。
-    private func lookUp(_ q: String) async {
-        let gen = generation
-        phase = .searching
-        let weather = TalkSearch.isWeather(q)
-        var t = turns
-        if !t.isEmpty { t[t.count - 1] = .init(mine: true, text: q + "\n\n" + (weather ? TalkPrompts.searchPlace : TalkPrompts.searchWord), tokens: nil) }
-        var said = ""
-        _ = await generate(TalkRequest(system: TalkPrompts.system(today: .now), turns: t, maxTokens: 24, temperature: 0, aside: true)) { said = $0 }
-        guard !Task.isCancelled, gen == generation, engine != nil else { return }
-        phase = .searching
-        let first = TalkSearch(word: TalkPrompts.cleanWord(said) ?? "", weather: weather)
-        let go = await withCheckedContinuation { c in
-            decision = c
-            asking = first
-        }
-        guard !Task.isCancelled, gen == generation, let go else { return }
-        let word = String(go.word.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
-        guard !word.isEmpty else { return }
-        var found: [TalkSource] = []
-        if weather {
-            let s = await BeagleLookup.weather(place: word, day: TalkSearch.day(q))
-            if s.hasSuffix("（Open-Meteo）") { found = [TalkSource(title: "天気", text: s, url: "https://open-meteo.com/")] }
-        } else {
-            found = await BeagleResearch.search(word)
-        }
-        guard gen == generation, let i = messages.indices.last, messages[i].role == .me else { return }
-        messages[i].searched = word
-        messages[i].sources = found
-        if found.isEmpty { notice = "「\(word)」は見つかりませんでした。知っている範囲で答えます" }
         save()
     }
 
@@ -511,24 +513,6 @@ final class BeagleTalk {
 
 /// Wikipedia（日本語）で言葉を引く。渡すのはその言葉だけ。
 enum BeagleResearch {
-    static func search(_ word: String) async -> [TalkSource] {
-        var c = URLComponents(string: "https://ja.wikipedia.org/w/api.php")!
-        c.queryItems = [.init(name: "action", value: "query"), .init(name: "format", value: "json"), .init(name: "formatversion", value: "2"),
-                        .init(name: "generator", value: "search"), .init(name: "gsrsearch", value: word), .init(name: "gsrlimit", value: "3"),
-                        .init(name: "prop", value: "extracts|info"), .init(name: "exintro", value: "1"), .init(name: "explaintext", value: "1"),
-                        .init(name: "exlimit", value: "3"), .init(name: "exchars", value: "500"), .init(name: "inprop", value: "url")]
-        guard let u = c.url, let j = try? await BeagleLookup.json(u) else { return [] }
-        return parse(j)
-    }
-
-    static func parse(_ j: [String: Any]) -> [TalkSource] {
-        let pages = ((j["query"] as? [String: Any])?["pages"] as? [[String: Any]]) ?? []
-        return pages.sorted { ($0["index"] as? Int ?? 99) < ($1["index"] as? Int ?? 99) }.compactMap { p in
-            guard let t = p["title"] as? String, let x = (p["extract"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !x.isEmpty,
-                  let u = p["fullurl"] as? String, u.hasPrefix("https://ja.wikipedia.org/") else { return nil }
-            return TalkSource(title: t, text: String(x.prefix(500)), url: u)
-        }
-    }
 }
 
 #if DEBUG
@@ -538,7 +522,11 @@ final class DemoTalkEngine: TalkEngine, @unchecked Sendable {
     func generate(_ r: TalkRequest, _ event: @escaping @Sendable (TalkEvent) -> Void) async throws {
         let asked = r.turns.last?.text ?? ""
         let say: String
-        if asked.contains(TalkPrompts.searchWord) { say = "吸音" }
+        if asked == "" { say = "" }
+        else if asked.contains("使える道具") { say = "百科事典｜吸音\nB-guru｜吸音パネル" }
+        else if asked.contains("済んだ下調べ") { say = "百科事典｜残響" }
+        else if asked.contains("事実を、資料から") { say = "・吸音パネルで反響が減った" }
+        else if asked.contains("調べた結果だけ") { say = "吸音パネルを **6 枚** 貼ると、反響が減ったという声があるわん。\n\n## まだ分からないこと\n\n- 貼る場所ごとの差" }
         else if asked == TalkExport.article.ask { say = "# 収録部屋の反響を 3 万円で直す\n\n反響が気になっている。\n\n## やること\n\n- 吸音パネルを 6 枚\n- モニターの裏にも貼る\n\n## まとめ\n\nまず週末に試す。" }
         else if asked == TalkExport.prompt.ask { say = "## 背景\n- 収録部屋の反響\n\n## 頼みたいこと\n- パネルの配置案" }
         else if asked == TalkExport.post.ask { say = "収録部屋の反響が気になっていて、週末に吸音パネルを 6 枚貼ってみることにした。モニターの裏と正面の壁から。" }

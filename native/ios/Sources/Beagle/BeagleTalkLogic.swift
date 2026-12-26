@@ -2,27 +2,17 @@ import Foundation
 
 /// 🐶 ビーグルと話す: 画面にも AI にも依らない部分（会話の持ち方・渡し方・計器の計算）。native/mac/Tests で確かめる。
 
-struct TalkSource: Codable, Equatable, Sendable { let title: String, text: String, url: String }
-
 struct TalkMessage: Codable, Identifiable, Equatable, Sendable {
     enum Role: String, Codable, Sendable { case me, beagle }
     var id = UUID()
     var role: Role
     var text: String
-    /// 調べた言葉と、見つかった資料（自分の発言に付く）。
-    var searched: String?
-    var sources: [TalkSource]?
+    /// 🐾 おまかせの結果（ビーグルの発言に付く）。
+    var errand: Errand?
     /// ビーグルの答えの単語の番号（次に渡すとき、同じ並びなら読み直さずに済む）。
     var tokens: [Int32]?
     /// 途中で止めた・続けられなかった。
     var cut: Bool?
-
-    /// ビーグルに渡す文。
-    var given: String {
-        guard let sources, !sources.isEmpty else { return text }
-        let list = sources.map { "■\($0.title)\n\($0.text)" }.joined(separator: "\n")
-        return "\(text)\n\n（調べた資料。ここに書いてあることだけを事実として使う）\n\(list)"
-    }
 }
 
 /// ビーグルに渡すひとまとまり。
@@ -34,21 +24,6 @@ struct TalkRequest: Sendable {
     var temperature: Float
     /// 会話の続きではない頼みごと（下書き・調べる言葉）: 会話の覚えている範囲を変えない。
     var aside = false
-}
-
-/// 🔎 送る前に見せる、調べる言葉。
-struct TalkSearch: Equatable, Sendable {
-    var word: String
-    /// 天気（Open-Meteo）か、ことば（Wikipedia）か。
-    let weather: Bool
-
-    static func isWeather(_ q: String) -> Bool {
-        q.range(of: "天気|気温|予報|降水", options: .regularExpression) != nil && q.range(of: "って(何|なに|なん)|とは", options: .regularExpression) == nil
-    }
-    /// 今日 = 0・明日 = 1・あさって = 2。
-    static func day(_ q: String) -> Int {
-        q.contains("あさって") || q.contains("明後日") ? 2 : q.contains("明日") || q.contains("あした") ? 1 : 0
-    }
 }
 
 /// 相談の出口。
@@ -99,10 +74,6 @@ enum TalkPrompts {
         知らないことや最近のことは、作らずに「わからない」と言います。今日は \(f.string(from: today))。
         """
     }
-
-    /// 調べる言葉を決めてもらう頼みごと。
-    static let searchPlace = "天気を調べる地名（市や町や都道府県の名前）を 1 つだけ書いてください。地名のほかは書きません。"
-    static let searchWord = "この質問に答えるために百科事典で引く言葉を 1 つだけ選び、その言葉だけを書いてください。説明や記号は要りません。"
 
     /// 返ってきた「調べる言葉」を、1 行・記号なし・30 字までにする。使えなければ nil。
     static func cleanWord(_ s: String) -> String? {

@@ -331,6 +331,16 @@ final class APIClient: Sendable {
         _ = try? await session.data(for: request("DELETE", "/api/agent/devices/push", json: ["token": deviceToken]))
     }
 
+    /// GET /api/agent/search?q=… — the timeline's posts with `q` in them (🐾 おまかせ). Hidden clubs and NG words are left out by the server.
+    func searchPosts(_ q: String, limit: Int = 12) async throws -> [Post] {
+        var comps = URLComponents(url: APIClient.baseURL.appendingPathComponent("/api/agent/search"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [.init(name: "q", value: q), .init(name: "limit", value: String(limit))]
+        var req = request("GET", "/api/agent/search")
+        req.url = comps.url
+        let r: PostListResponse = try await send(req)
+        return r.posts
+    }
+
     /// GET /api/agent/members?q=…&limit=… — the members whose name contains `q` (the server never sends
     /// everyone: 2026-12-07「全員の一覧を最初から出さない（補完は可）」). MemberSearch asks as the user types.
     func searchMembers(_ q: String, limit: Int = 20) async throws -> [MentionMember] {

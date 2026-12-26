@@ -221,13 +221,6 @@ final class BeagleTalkTests: XCTestCase {
         XCTAssertEqual(TalkWindow.start(sizes: s, fixed: 50, limit: 1000, from: 0, room: false), 3)
     }
 
-    func testSearchKind() {
-        XCTAssertTrue(TalkSearch.isWeather("離婚調停の日の天気、東京でどう？"))
-        XCTAssertFalse(TalkSearch.isWeather("天気図って何？"))
-        XCTAssertFalse(TalkSearch.isWeather("吸音材を選びたい"))
-        XCTAssertEqual(["今日の天気", "明日の天気", "あさっては？"].map(TalkSearch.day), [0, 1, 2])
-    }
-
     func testReuse() {
         XCTAssertEqual(TalkWindow.reuse(fed: [1, 2], next: [1, 2, 3]), 2)
         XCTAssertEqual(TalkWindow.reuse(fed: [1, 2], next: [1, 2]), 0, "1 つは読まないと次が出ない")
@@ -246,14 +239,72 @@ final class BeagleTalkTests: XCTestCase {
         XCTAssertEqual(TalkPrompts.cleanDraft("上\n\n---\n\n下"), "上\n\n---\n\n下", "本文の区切り線を消している")
     }
 
-    func testSourcesAreGivenWithTheQuestion() throws {
-        var m = TalkMessage(role: .me, text: "吸音って何？")
-        XCTAssertEqual(m.given, "吸音って何？")
-        m.sources = []
-        XCTAssertEqual(m.given, "吸音って何？")
-        m.sources = [TalkSource(title: "吸音", text: "音を吸う", url: "https://ja.wikipedia.org/wiki/x")]
-        XCTAssertTrue(m.given.contains("■吸音\n音を吸う"))
-        XCTAssertEqual(try JSONDecoder().decode(TalkMessage.self, from: JSONEncoder().encode(m)), m)
+    // MARK: 🐾 おまかせ
+
+    func testKeys() {
+        XCTAssertEqual(ErrandLogic.keys("ビーグルという犬種の歴史と、飼うときに気をつけること"), ["ビーグル", "犬種"])
+        XCTAssertEqual(ErrandLogic.keys("35mm のレンズでスナップを撮るコツ"), ["レンズ", "スナップ"], "単位を調べる言葉にしている")
+        XCTAssertEqual(ErrandLogic.keys("Neural Engine って何？"), ["Neural Engine"])
+        XCTAssertEqual(ErrandLogic.keys("B-guru で話題のカメラ"), ["カメラ"])
+        XCTAssertEqual(ErrandLogic.keys("おすすめの方法"), [])
+    }
+
+    func testPlanReading() {
+        let p = ErrandLogic.parse("了解です\n1. 百科事典｜自転車\n・B-guru | 通勤\n百科事典｜自転車\n天気｜東京\nネット｜何か\n百科事典｜言葉\nB-guru｜「言葉」か「百科」")
+        XCTAssertEqual(p.map(\.tool), [.wikipedia, .timeline, .weather])
+        XCTAssertEqual(p.map(\.word), ["自転車", "通勤", "東京"])
+        XCTAssertEqual(ErrandLogic.parse("十分"), [])
+        // 肝心な言葉と、B-guru の中は必ず調べる。AI が形を外しても、計画は空にならない。
+        let q = ErrandLogic.plan("ビーグルの歴史をまとめて", said: "百科事典｜犬種")
+        XCTAssertEqual(q.map { "\($0.tool.said)｜\($0.word)" }, ["百科事典｜ビーグル", "百科事典｜犬種", "B-guru｜ビーグル"])
+        XCTAssertEqual(ErrandLogic.plan("ビーグルの歴史をまとめて", said: "わかりました！").count, 2)
+        XCTAssertLessThanOrEqual(ErrandLogic.plan("ビーグル", said: "百科事典｜あ\n百科事典｜い\n百科事典｜う\n百科事典｜え").count, 5)
+    }
+
+    func testWeatherPlanAndNext() {
+        let w = ErrandLogic.plan("明日の東京は撮影に向いてる？", said: "百科事典｜東京\nB-guru｜東京の撮影情報\n天気｜東京の天気")
+        XCTAssertEqual(w.map { "\($0.tool.said)｜\($0.word)" }, ["B-guru｜東京の撮影情報", "天気｜東京"])
+        let done = [ErrandStep(tool: .wikipedia, word: "録音部屋")]
+        XCTAssertEqual(ErrandLogic.next("録音部屋の反響を減らす", said: "十分", done: done)?.word, "反響")
+        XCTAssertEqual(ErrandLogic.next("録音部屋の反響を減らす", said: "B-guru｜吸音パネル", done: done)?.word, "吸音パネル")
+        XCTAssertNil(ErrandLogic.next("ビーグルって何？", said: "十分", done: [ErrandStep(tool: .wikipedia, word: "ビーグル")]))
+    }
+
+    func testUnrelatedArticlesAreLeftOut() {
+        let body = "渋谷は東京の街である。駅を中心に栄えている場所として知られる。\n== 歴史 ==\n江戸時代から続く。ビーグルという犬種の歴史とは関係がないが長い話が続く。\n== 脚注 ==\nビーグルの歴史"
+        XCTAssertNil(ErrandLogic.excerpt(title: "集会", body: "仏教の経典にも合議で決めることが書かれている、という説明。", word: "オフ会", goal: "渋谷でオフ会を開く"))
+        let x = ErrandLogic.excerpt(title: "渋谷", body: body, word: "渋谷", goal: "ビーグルという犬種の歴史")
+        XCTAssertTrue(x!.contains("〔歴史〕"))
+        XCTAssertFalse(x!.contains("脚注"))
+        XCTAssertNil(ErrandLogic.excerpt(title: "空", body: "", word: "空", goal: "空"))
+        XCTAssertLessThanOrEqual(ErrandLogic.excerpt(title: "長", body: String(repeating: "長い文章です。\n", count: 900), word: "長", goal: "長い文章")!.count, 1800)
+    }
+
+    func testPostsAreRankedAndNotRepeated() {
+        func p(_ id: Int, _ t: String) -> ErrandSource { ErrandSource(title: "人", text: t, post: id) }
+        let r = ErrandLogic.best([p(1, "天気の話"), p(2, "吸音パネルで反響が減った"), p(2, "吸音パネルで反響が減った"), p(3, String(repeating: "吸音", count: 600))], goal: "反響を減らす吸音", word: "吸音")
+        XCTAssertEqual(r.first?.post, 2)
+        XCTAssertEqual(r.filter { $0.post == 2 }.count, 1)
+        XCTAssertTrue(r.allSatisfy { $0.text.count <= 500 })
+        XCTAssertEqual(ErrandLogic.searchWords("カメラ 新製品"), ["カメラ", "新製品"])
+    }
+
+    func testFactReading() {
+        XCTAssertNil(ErrandLogic.fact("なし"))
+        XCTAssertNil(ErrandLogic.fact("* 目標に直接役立つ事実が資料にはありません。"))
+        XCTAssertEqual(ErrandLogic.fact(" ・反響が減った\n"), "・反響が減った")
+        XCTAssertEqual(["今日の天気", "明日の天気", "あさっては？"].map(ErrandLogic.day), [0, 1, 2])
+    }
+
+    func testErrandIsKeptWithTheTalk() throws {
+        let e = Errand(goal: "g", steps: [ErrandStep(tool: .timeline, word: "w", state: .found)], facts: [ErrandFact(title: "t", text: "x", post: 3)], result: "r")
+        XCTAssertTrue(e.usesPosts)
+        let m = TalkMessage(role: .beagle, text: "r", errand: e)
+        let back = try JSONDecoder().decode(TalkMessage.self, from: JSONEncoder().encode(m))
+        XCTAssertEqual(back.errand?.facts, e.facts)
+        // 0.3.24 の相談（おまかせの無い形・🔎 の跡つき）も読める。
+        let old = #"{"id":"5F3C2B0E-7C0B-4E55-9C6B-0C1B7D6B9A11","role":"me","text":"a","searched":"x","sources":[{"title":"t","text":"u","url":"https://ja.wikipedia.org/wiki/x"}]}"#
+        XCTAssertEqual(try JSONDecoder().decode(TalkMessage.self, from: Data(old.utf8)).text, "a")
     }
 
     // MARK: 計器
