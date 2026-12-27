@@ -112,9 +112,10 @@ struct MainView: View {
     /// 📜 台本のタブの入口（nil = タブなし）。
     private var scriptPath: String? { store.capabilities?.scriptTabPath }
 
-    /// iPhone: the pages after the club list, in the switch's order then 「⋯」's.
+    /// iPhone: the pages after the club list, in the switch's order then 「⋯」's — of the six a wide iPhone
+    /// shows, whatever fits in this one, so turning the phone does not move the pages.
     private var phonePages: [MainTab] {
-        let split = TabArrangement.shared.split(TabArrangement.available(store: store, jukeboxOn: jukeboxOn, pad: false), pad: false)
+        let split = TabArrangement.shared.split(TabArrangement.available(store: store, jukeboxOn: jukeboxOn, pad: false), limit: TabFit.phoneMax)
         return split.bar + split.more
     }
 
@@ -149,7 +150,9 @@ struct MainView: View {
             GeometryReader { g in
                 let width = ColumnSplit.clamp(leftWidth, total: g.size.width)
                 HStack(spacing: 0) {
-                    LeftColumn(store: store, timeline: timeline, pager: pager, jukeboxOn: jukeboxOn, onSignOut: onSignOut)
+                    LeftColumn(store: store, timeline: timeline, pager: pager, jukeboxOn: jukeboxOn,
+                               // In steps: dragging the line does not redraw the column at every point.
+                               width: (width / 20).rounded(.down) * 20, onSignOut: onSignOut)
                         .frame(width: width)
                     Divider()
                         .overlay { ColumnSplitHandle(width: $leftWidth, current: width, total: g.size.width) }
@@ -164,7 +167,6 @@ struct MainView: View {
             .ignoresSafeArea(.keyboard)
             .background(KeyboardOverlapReader(keyboard: keyboard).ignoresSafeArea(.keyboard))
         } else {
-            let picker = PagePicker(store: store, pager: pager, jukeboxOn: jukeboxOn)
             // A paging ScrollView, not TabView(.page): the paged TabView is a UICollectionView
             // that re-lays out and re-uses its cells while a swipe is under way (the keyboard
             // going down as the page changes did it every time), and a page's navigation
@@ -173,6 +175,7 @@ struct MainView: View {
             // different navigation bar" (iOS 27, swiping from the chat with the keyboard up;
             // simulator 10 of 20 swipes). Here the pages are plain views that stay put.
             GeometryReader { g in
+                let picker = PagePicker(store: store, pager: pager, jukeboxOn: jukeboxOn, width: g.size.width)
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal) {
                         HStack(spacing: 0) {
@@ -216,10 +219,11 @@ private struct LeftColumn: View {
     let timeline: TimelineStore
     let pager: PagerState
     let jukeboxOn: Bool
+    let width: CGFloat
     let onSignOut: () -> Void
 
     var body: some View {
-        let picker = PagePicker(store: store, pager: pager, jukeboxOn: jukeboxOn, leftColumn: true)
+        let picker = PagePicker(store: store, pager: pager, jukeboxOn: jukeboxOn, width: width, leftColumn: true)
         switch pager.leftTab {
         case .jukebox where jukeboxOn:
             JukeboxScreen(jukebox: store.jukebox, path: store.capabilities?.jukeboxPath ?? "/api/agent/jukebox", tabPicker: picker)

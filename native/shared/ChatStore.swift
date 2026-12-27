@@ -1087,7 +1087,10 @@ final class ChatStore {
         // one on this device only); BGURU_DEMO_OVERLAY_SHOW / _EXPAND set the windows (OverlayModel.debugApplyDemoEnv).
         let overlayOn = env["BGURU_DEMO_OVERLAY"] == "1" || ProcessInfo.processInfo.arguments.contains("-demoOverlay")
         let overlayCaps = overlayOn ? #","chat_overlay":{"enabled":true},"watch":{"enabled":true,"path":"/api/agent/watch","player_url":"/watch/index.html","bridge_version":1,"control":false}"# : ""
-        let caps = #"{"api_version":1,"scopes":["read","read_state","chat","post"],"features":{"chat":{"send":true,"edit_own":true,"reactions":true,"images":true,"max_images":4,"beagle_ondevice":true},"posts":{"read":true,"publish":true,"upload":true,"reactions":true,"max_images":5\#(postOps)},"jukebox":{"enabled":\#(ProcessInfo.processInfo.arguments.contains("-demoJukebox") || ProcessInfo.processInfo.environment["BGURU_DEMO_JUKEBOX"] != nil),"path":"/api/agent/jukebox"}\#(shogiCaps)\#(minigameCaps)\#(offkaiCaps)\#(overlayCaps),"mac_assistant":true}}"#
+        // BGURU_DEMO_ALL_TABS=1: 📝 and 📜 too, as a paid member has them (their web pages stay empty without a login).
+        let netaCaps = env["BGURU_DEMO_ALL_TABS"] == "1" ? #","neta":{"enabled":false,"tab":"/neta/app/enter","script_tab":"/neta/app/enter?to=script"}"# : ""
+        if !netaCaps.isEmpty { onlineCount = 123 } // the title bar at its fullest (TabSwitchFitUITests)
+        let caps = #"{"api_version":1,"scopes":["read","read_state","chat","post"],"features":{"chat":{"send":true,"edit_own":true,"reactions":true,"images":true,"max_images":4,"beagle_ondevice":true},"posts":{"read":true,"publish":true,"upload":true,"reactions":true,"max_images":5\#(postOps)},"jukebox":{"enabled":\#(ProcessInfo.processInfo.arguments.contains("-demoJukebox") || ProcessInfo.processInfo.environment["BGURU_DEMO_JUKEBOX"] != nil),"path":"/api/agent/jukebox"}\#(shogiCaps)\#(minigameCaps)\#(offkaiCaps)\#(overlayCaps)\#(netaCaps),"mac_assistant":true}}"#
         let dec = JSONDecoder()
         dec.keyDecodingStrategy = .convertFromSnakeCase
         capabilities = try? dec.decode(Capabilities.self, from: Data(caps.utf8))

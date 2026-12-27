@@ -18,22 +18,15 @@ extension EnvironmentValues {
 final class TabArrangement {
     static let shared = TabArrangement()
     private static let key = "mainTabBar"
-    /// Before anyone arranges them: the tabs the switch had before (nothing moves away), the new ones under 「⋯」.
-    nonisolated static let defaultBar: [MainTab] = [.timeline, .chat, .dm, .neta, .jukebox, .script]
     /// The order under 「⋯」 and in the iPhone's pages after the switch's ones.
     static let order: [MainTab] = [.timeline, .chat, .dm, .room, .shogi, .game, .offkai, .watch, .beagle, .neta, .jukebox, .script]
-    /// How many sit in the switch at most (then 「⋯」): the iPhone's title bar, the iPad's left column.
-    nonisolated static let phoneMax = 6
-    nonisolated static let padMax = 5
-    /// The Mac's panel (its narrowest is about 300 points wide).
-    nonisolated static let macMax = 6
 
     /// The tabs in the switch, in the member's order (those this member does not have are skipped when drawn).
     private(set) var bar: [MainTab]
 
     init() {
         let saved = UserDefaults.standard.string(forKey: Self.key)?.split(separator: ",").compactMap { MainTab(rawValue: String($0)) }
-        bar = saved ?? Self.defaultBar
+        bar = saved ?? TabFit.defaultBar
     }
 
     func setBar(_ tabs: [MainTab]) {
@@ -69,25 +62,8 @@ final class TabArrangement {
     }
 
     /// (in the switch, under 「⋯」). The timeline and the chat always sit in the switch.
-    func split(_ available: [MainTab], pad: Bool) -> (bar: [MainTab], more: [MainTab]) {
-        Self.split(bar, available, pad: pad)
-    }
-
-    nonisolated static func split(_ bar: [MainTab], _ available: [MainTab], pad: Bool) -> (bar: [MainTab], more: [MainTab]) {
-        split(bar, available, limit: pad ? Self.padMax : Self.phoneMax)
-    }
-
     func split(_ available: [MainTab], limit: Int) -> (bar: [MainTab], more: [MainTab]) {
-        Self.split(bar, available, limit: limit)
-    }
-
-    nonisolated static func split(_ bar: [MainTab], _ available: [MainTab], limit: Int) -> (bar: [MainTab], more: [MainTab]) {
-        let must: [MainTab] = [.timeline, .chat].filter { available.contains($0) }
-        var inBar = must + bar.filter { available.contains($0) && !must.contains($0) }
-        inBar = Array(inBar.prefix(limit))
-        // In the member's order, the timeline and the chat where they put them (or first).
-        let ordered = bar.filter { inBar.contains($0) } + inBar.filter { !bar.contains($0) }
-        return (ordered, available.filter { !ordered.contains($0) })
+        TabFit.split(bar, available, limit: limit)
     }
 
     static func mark(_ t: MainTab) -> String {

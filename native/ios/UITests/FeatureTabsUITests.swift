@@ -149,7 +149,10 @@ final class FeatureTabsUITests: XCTestCase {
         // Put it back as it was (the simulator keeps the setting).
         more.tap()
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'タブを並べ替え'")).firstMatch.tap()
-        app.buttons["最初の並びに戻す"].firstMatch.tap()
+        // iPhone: below the fold of the sheet.
+        let reset = app.buttons["最初の並びに戻す"].firstMatch
+        for _ in 0..<4 where !(reset.exists && reset.isHittable) { app.swipeUp() }
+        reset.tap()
         app.buttons["完了"].firstMatch.tap()
     }
 }

@@ -167,7 +167,7 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
             // 📰 → 💬 → 📻 (the tabs' order), one step per swipe (drikin 2026-10-19: with three
             // tabs the swipe only went between the first two).
             // The tabs in the switch, in its order (those under 「⋯」 are not swiped to).
-            let order = TabArrangement.shared.split(PanelTabSwitch.available(store), limit: TabArrangement.macMax).bar
+            let order = TabArrangement.shared.split(PanelTabSwitch.available(store), limit: TabFit.macMax).bar
             if let i = order.firstIndex(of: pin.tab) {
                 let next = max(0, min(order.count - 1, i + step))
                 if next != i { withAnimation(.easeOut(duration: 0.18)) { pin.tab = order[next] } }

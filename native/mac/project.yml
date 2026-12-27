@@ -250,6 +250,7 @@ targets:
     platform: macOS
     sources:
       - path: Tests
+      - path: ../shared/TabFit.swift
       - path: ../shared/ReadSync.swift
       - path: ../shared/GroupDMLogic.swift
       - path: ../shared/DMLogic.swift

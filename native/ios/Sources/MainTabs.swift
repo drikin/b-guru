@@ -8,18 +8,17 @@ struct PagePicker: View, @MainActor Equatable {
     let store: ChatStore
     let pager: PagerState
     let jukeboxOn: Bool
+    /// The title bar's width (the iPhone's page, the iPad's left column): how many tabs fit in the switch.
+    let width: CGFloat
     /// iPad: the left column's switch (no 💬: the chat is the right column).
     var leftColumn = false
 
     static func == (a: Self, b: Self) -> Bool {
-        a.store === b.store && a.pager === b.pager && a.jukeboxOn == b.jukeboxOn && a.leftColumn == b.leftColumn
+        a.store === b.store && a.pager === b.pager && a.jukeboxOn == b.jukeboxOn && a.width == b.width && a.leftColumn == b.leftColumn
     }
 
     @State private var arranging = false
     private var arrangement: TabArrangement { .shared }
-
-    /// One segment's width (the marks are one emoji each).
-    private static let segment: CGFloat = 42
 
     private var current: MainTab { leftColumn ? pager.leftTab : pager.tab }
 
@@ -31,11 +30,11 @@ struct PagePicker: View, @MainActor Equatable {
 
     var body: some View {
         let available = TabArrangement.available(store: store, jukeboxOn: jukeboxOn, pad: leftColumn)
-        let (bar, more) = arrangement.split(available, pad: leftColumn)
+        let (bar, more, segment) = TabFit.fit(arrangement.bar, available, width: width, pad: leftColumn)
         let moreOpen = more.contains(current)
-        HStack(spacing: 2) {
+        HStack(spacing: TabFit.gap) {
             ForEach(bar, id: \.self) { t in
-                Button { select(t) } label: { segmentLabel(Text(TabArrangement.mark(t)), selected: current == t) }
+                Button { select(t) } label: { segmentLabel(Text(TabArrangement.mark(t)), selected: current == t, width: segment) }
                     .buttonStyle(.plain)
                     .overlay(alignment: .topTrailing) { TabBadge(tab: t, store: store) }
                     .accessibilityLabel(TabArrangement.name(t))
@@ -51,7 +50,7 @@ struct PagePicker: View, @MainActor Equatable {
                     Divider()
                     Button("タブを並べ替え…", systemImage: "arrow.up.arrow.down") { arranging = true }
                 } label: {
-                    segmentLabel(moreOpen ? Text(TabArrangement.mark(current)) : Text(Image(systemName: "ellipsis")), selected: moreOpen)
+                    segmentLabel(moreOpen ? Text(TabArrangement.mark(current)) : Text(Image(systemName: "ellipsis")), selected: moreOpen, width: segment)
                         .overlay(alignment: .topTrailing) {
                             if !moreOpen, more.contains(where: { TabBadge.attention($0, store: store) }) {
                                 Circle().fill(Color.accentGreen).frame(width: 7, height: 7).offset(x: -6, y: 4)
@@ -62,18 +61,18 @@ struct PagePicker: View, @MainActor Equatable {
                 .accessibilityIdentifier("tab-more")
             }
         }
-        .padding(2)
+        .padding(TabFit.gap)
         .background(Capsule().fill(Color.primary.opacity(0.07)))
         .fixedSize()
         .sheet(isPresented: $arranging) {
-            TabArrangeSheet(available: available, pad: leftColumn)
+            TabArrangeSheet(available: available, pad: leftColumn, width: width)
         }
     }
 
-    private func segmentLabel(_ text: Text, selected: Bool) -> some View {
+    private func segmentLabel(_ text: Text, selected: Bool, width: CGFloat) -> some View {
         text
             .font(.system(size: 17))
-            .frame(width: Self.segment, height: 30)
+            .frame(width: width, height: 30)
             .background(Capsule().fill(selected ? Color.primary.opacity(0.14) : .clear))
             .contentShape(Capsule())
     }
@@ -126,11 +125,16 @@ private struct TabBadge: View {
 private struct TabArrangeSheet: View {
     let available: [MainTab]
     let pad: Bool
+    let width: CGFloat
     @Environment(\.dismiss) private var dismiss
     @State private var bar: [MainTab] = []
     @State private var more: [MainTab] = []
+    /// The order on the sheet as it was opened (or put back to the first one), and the part of it shown as 「上」.
+    @State private var saved: [MainTab] = []
+    @State private var shown: [MainTab] = []
 
-    private var limit: Int { pad ? TabArrangement.padMax : TabArrangement.phoneMax }
+    /// What fits in this device's switch (a seventh of a narrow bar would run under its buttons).
+    private var limit: Int { TabFit.seats(width: width, pad: pad) }
     private static let fixed: Set<MainTab> = [.timeline, .chat]
 
     var body: some View {
@@ -174,9 +178,7 @@ private struct TabArrangeSheet: View {
                 Section {
                     Button("最初の並びに戻す", role: .destructive) {
                         // Saved with 完了 (キャンセル keeps the old order).
-                        let split = TabArrangement.split(TabArrangement.defaultBar, available, pad: pad)
-                        bar = split.bar
-                        more = split.more
+                        show(TabFit.defaultBar)
                     }
                 }
             }
@@ -186,20 +188,20 @@ private struct TabArrangeSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完了") {
-                        // Tabs this device does not have keep their place in the saved order.
-                        let others = TabArrangement.shared.bar.filter { !available.contains($0) }
-                        TabArrangement.shared.setBar(bar + others)
+                        TabArrangement.shared.setBar(TabFit.keep(bar, saved: saved, shown: shown))
                         dismiss()
                     }
                 }
                 ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
             }
         }
-        .onAppear(perform: load)
+        .onAppear { show(TabArrangement.shared.bar) }
     }
 
-    private func load() {
-        let split = TabArrangement.shared.split(available, pad: pad)
+    private func show(_ order: [MainTab]) {
+        let split = TabFit.split(order, available, limit: limit)
+        saved = order
+        shown = split.bar
         bar = split.bar
         more = split.more
     }

@@ -469,7 +469,7 @@ struct PanelTabSwitch: View {
     }
 
     var body: some View {
-        let (bar, more) = arrangement.split(Self.available(store), limit: TabArrangement.macMax)
+        let (bar, more) = arrangement.split(Self.available(store), limit: TabFit.macMax)
         if pin.split {
             // Side by side: one switch (over the chat) — 📰💬 both, a feature on the left with 💬, or a whole-panel tab.
             if pane != .timeline && !pane.isFeature {
@@ -540,7 +540,7 @@ struct PanelTabSwitch: View {
             }
             if !more.isEmpty { Divider() }
             Menu("切り替えに出すタブ") {
-                let shown = arrangement.split(Self.available(store), limit: TabArrangement.macMax).bar
+                let shown = arrangement.split(Self.available(store), limit: TabFit.macMax).bar
                 ForEach(Self.available(store).filter { $0 != .timeline && $0 != .chat }, id: \.self) { t in
                     Toggle("\(TabArrangement.mark(t))  \(TabArrangement.name(t))", isOn: Binding(
                         get: { shown.contains(t) },
@@ -550,10 +550,10 @@ struct PanelTabSwitch: View {
                             if on { if !b.contains(t) { b.append(t) } } else { b.removeAll { $0 == t } }
                             arrangement.setBar(b)
                         }))
-                    .disabled(!shown.contains(t) && shown.count >= TabArrangement.macMax)
+                    .disabled(!shown.contains(t) && shown.count >= TabFit.macMax)
                 }
                 Divider()
-                Button("最初の並びに戻す") { arrangement.setBar(TabArrangement.defaultBar) }
+                Button("最初の並びに戻す") { arrangement.setBar(TabFit.defaultBar) }
             }
         } label: {
             Text((open.map(TabArrangement.mark) ?? "⋯") + (notice ? "●" : ""))

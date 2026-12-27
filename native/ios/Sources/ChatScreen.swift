@@ -38,8 +38,8 @@ struct ChatScreen: View {
             .toolbar {
                 if let tabPicker { ToolbarItem(placement: .principal) { tabPicker } }
                 ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 12) {
-                        ChatStatus(store: store)
+                    HStack(spacing: tabPicker != nil ? 8 : 12) {
+                        ChatStatus(store: store, short: tabPicker != nil)
                         ChatReadAloudButton(store: store).font(.subheadline) // 🔈 読み上げ（この端末だけ、既定はオフ）
                     }
                 }
@@ -81,6 +81,8 @@ struct ChatScreen: View {
 /// Connecting / offline, or how many are online (the toolbar's left).
 private struct ChatStatus: View {
     let store: ChatStore
+    /// iPhone: a mark, not words — beside the switch there is no room for 「オフライン」.
+    let short: Bool
     /// Not connected for a while: a quick reconnect (coming back to the app) says nothing.
     @State private var slow = false
 
@@ -94,14 +96,30 @@ private struct ChatStatus: View {
         }
     }
 
+    /// The offline demo never connects: with every tab on, show the count as a connected member sees it.
+    private static var demoLive: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["BGURU_DEMO_ALL_TABS"] == "1"
+        #else
+        false
+        #endif
+    }
+
     @ViewBuilder private var label: some View {
-        if store.connection != .live, slow {
-            Text(store.connection == .offline ? "オフライン" : "接続中…")
-                .font(.caption).foregroundStyle(.secondary)
+        if store.connection != .live, slow, !Self.demoLive {
+            let words = store.connection == .offline ? "オフライン" : "接続中…"
+            if short {
+                Image(systemName: store.connection == .offline ? "wifi.slash" : "arrow.triangle.2.circlepath")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityLabel(words)
+            } else {
+                Text(words).font(.caption).foregroundStyle(.secondary)
+            }
         } else if store.onlineCount > 0 {
             HStack(spacing: 3) {
                 Circle().fill(.green).frame(width: 6, height: 6)
                 Text("\(store.onlineCount)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .lineLimit(1).fixedSize() // the bar squeezed it to nothing beside the switch
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("オンライン \(store.onlineCount) 人")
