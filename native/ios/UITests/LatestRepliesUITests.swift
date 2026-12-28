@@ -9,7 +9,7 @@ final class LatestRepliesUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["BGURU_DEMO"] = "1"
         app.launchEnvironment["BGURU_DEMO_TAB"] = "timeline"
-        app.launchEnvironment["BGURU_DEMO_REPLIES"] = "2"
+        app.launchEnvironment["BGURU_DEMO_LATEST_REPLIES"] = "2"
         app.launch()
         let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '返信が付いてるのに気づかない'")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 15))

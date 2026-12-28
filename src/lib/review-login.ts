@@ -97,7 +97,8 @@ export async function cutStaleReviewLogins(): Promise<number> {
     emitLapsed(email); // 開いたままの画面
     // 部室・ボイスに入ったままなら出す（いなければ何も起きない）。
     try {
-      const { livekitConfig, removeParticipant } = await import("./voice");
+      const { livekitConfig } = await import("./livekit");
+      const { removeParticipant } = await import("./voice");
       const { emailToUserId } = await import("./user");
       const cfg = livekitConfig();
       const id = cfg && (await emailToUserId(email));

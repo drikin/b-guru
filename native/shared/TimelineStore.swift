@@ -510,8 +510,8 @@ final class TimelineStore {
                  createdAt: old, club: "chat", reactions: [Reaction(emoji: "❤️", count: 42, mine: true, reactors: []), Reaction(emoji: "👍", count: 9, mine: false, reactors: [])],
                  unread: false, unreadReplies: 30),
         ]
-        // BGURU_DEMO_REPLIES=N: Kenta's thread with its newest N replies in the list (0: as before).
-        if let n = Int(ProcessInfo.processInfo.environment["BGURU_DEMO_REPLIES"] ?? "") {
+        // BGURU_DEMO_LATEST_REPLIES=N: Kenta's thread with its newest N replies in the list (0: as before).
+        if let n = Int(ProcessInfo.processInfo.environment["BGURU_DEMO_LATEST_REPLIES"] ?? "") {
             func sample(_ id: Int, _ who: String, _ text: String, _ count: Int, _ replies: [(String, String)], unread: Int = 0) -> Post {
                 var p = Post(id: id, authorId: who, authorName: who, isAuthor: false, replyCount: count, text: text, createdAt: now, club: "chat", unread: false, unreadReplies: unread)
                 p.latestReplies = replies.suffix(n).enumerated().map { LatestReply(id: id * 10 + $0.offset, authorName: $0.element.0, authorAvatar: nil, text: $0.element.1) }
@@ -585,6 +585,11 @@ final class TimelineStore {
             p.club = ["chat", "pet", "apple", "improve"][i % 4]
             p.unread = i % 5 == 0
             p.unreadReplies = i % 7 == 0 ? 1 : nil
+            // The newest replies under the posts, as the server sends them (up to two, some long).
+            p.latestReplies = (0..<min(LatestReply.shown, i % 4)).map { k in
+                LatestReply(id: 50_000 + i * 10 + k, authorName: ["mazzo", "takuto", "coban"][(i + k) % 3], authorAvatar: nil,
+                            text: k == 0 ? "そうそう、それが言いたかった。写真も送りますね。前に話していたレンズの件も、週末に試してみます" : "いいですね！")
+            }
             // GIFs and videos all down a long list (the scroll check: they must not stall it).
             if i % 10 == 4 { p.images = [TimelineDemoMedia.gif(100 + i)] + (i % 20 == 4 ? [] : (p.images ?? [])) }
             if i % 15 == 7 { p.videoUrl = TimelineDemoMedia.video }
@@ -604,6 +609,7 @@ final class TimelineStore {
             var moved = p.remove(at: i)
             moved.replyCount = (moved.replyCount ?? 0) + 1
             moved.unreadReplies = (moved.unreadReplies ?? 0) + 1
+            moved.latestReplies = moved.latestReplies?.adding(LatestReply(id: 60_000 + round, authorName: "新しい人", authorAvatar: nil, text: "新しい返信 \(round)"))
             p.insert(moved, at: 0)
         case 1: // read marks and reactions from another device
             for j in p.indices where j % 3 == round % 3 { p[j].unread = !(p[j].unread ?? false) }

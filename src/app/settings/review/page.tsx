@@ -17,7 +17,7 @@ function Value({ label, value }: { label: string; value: string }) {
       </div>
       <CopyButton value={value}>
         {({ copied, copy }) => (
-          <Button size="xs" variant="light" onClick={copy}>{copied ? "コピーしました" : "コピー"}</Button>
+          <Button size="xs" variant="light" onClick={copy} style={{ flexShrink: 0 }}>{copied ? "コピーしました" : "コピー"}</Button>
         )}
       </CopyButton>
     </Group>
