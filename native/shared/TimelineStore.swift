@@ -296,10 +296,16 @@ final class TimelineStore {
             for i in posts.indices {
                 if let q = kind.applied(to: posts[i]), q != posts[i] { posts[i] = q }
             }
+            // An edited reply shown under its post.
+            if case let .fields(id, f) = kind, let text = f.text,
+               let i = posts.firstIndex(where: { $0.latestReplies?.contains { $0.id == id } == true }) {
+                posts[i].latestReplies = posts[i].latestReplies?.editing(id: id, text: text)
+            }
         case let .deleted(id, parentId):
             posts.removeAll { $0.id == id }
             if let parentId, let i = posts.firstIndex(where: { $0.id == parentId }), let n = posts[i].replyCount, n > 0 {
                 posts[i].replyCount = n - 1
+                posts[i].latestReplies?.removeAll { $0.id == id }
             }
         }
     }
@@ -423,6 +429,10 @@ final class TimelineStore {
             posts.removeAll { $0.id == post.id }
             posts.insert(post, at: 0)
         } else if let i = posts.firstIndex(where: { $0.id == post.parentId }) {
+            // nil: an older server — nothing is shown under its posts.
+            posts[i].latestReplies = posts[i].latestReplies?.adding(LatestReply(
+                id: post.id, authorName: post.authorName, authorAvatar: post.authorAvatar,
+                text: LatestReply.excerpt(post.text, images: post.images?.count ?? 0, video: post.videoUrl != nil, audio: post.audioUrl != nil)))
             if whisper {
                 posts[i].replyCount = (posts[i].replyCount ?? 0) + 1
                 return

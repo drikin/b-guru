@@ -491,14 +491,23 @@ class TimelineStore(
         }
         patch(post.id) { null }
         pinned = pinned.filterNot { it.id == post.id }
-        post.parentId?.let { root -> patch(root) { it.copy(replyCount = (it.replyCount - 1).coerceAtLeast(0)) } }
+        post.parentId?.let { root -> patch(root) { it.copy(replyCount = (it.replyCount - 1).coerceAtLeast(0), latestReplies = it.latestReplies?.filterNot { r -> r.id == post.id }) } }
         return null
     }
 
     /** After an edit was saved (PostDraft.saveEdit). */
     fun didEdit(post: Post) {
         PostMarkdown.warm(listOf(post.text))
-        patch(post.id) { post }
+        // A thread's root has no latestReplies (it has the replies themselves): the list keeps its own.
+        patch(post.id) { post.copy(latestReplies = it.latestReplies) }
+        // An edited reply shown under its post.
+        post.parentId?.let { root ->
+            patch(root) { r ->
+                r.copy(latestReplies = r.latestReplies?.map {
+                    if (it.id == post.id) it.copy(text = LatestReply.excerpt(post.text, post.images.size, post.videoUrl != null, post.audioUrl != null)) else it
+                })
+            }
+        }
     }
 
     /** 部活の付け替え (my root post). key null = 「ラベルなし」. */
@@ -811,7 +820,7 @@ class TimelineStore(
             posts = listOf(post) + posts.filterNot { it.id == post.id }
         } else {
             val root = posts.firstOrNull { it.id == post.parentId } ?: return
-            posts = listOf(root.copy(replyCount = root.replyCount + 1, lastActivityAt = post.createdAt)) + posts.filterNot { it.id == root.id }
+            posts = listOf(root.copy(replyCount = root.replyCount + 1, lastActivityAt = post.createdAt, latestReplies = root.latestReplies?.let { LatestReply.adding(it, post) })) + posts.filterNot { it.id == root.id }
         }
     }
 
@@ -859,7 +868,9 @@ class TimelineStore(
                 urlPreview = UrlPreview("https://www.webcg.net/articles/-/50000", title = "ポルシェが未来のミドシップスーパースポーツカー「ミッションS」を発表 【ニュース】 - webCG",
                     description = "ポルシェは未来のミドシップスーパースポーツカーのコンセプトを発表した。",
                     image = "https://www.google.com/images/branding/googlelogo/2x/googlelogo_color_272x92dp.png", siteName = "webCG")),
-            Post(3, authorName = "mazzo", replyCount = 4, text = "うちの犬が今朝こんな顔してました 🐶 https://bsm.backspace.fm",
+            Post(3, authorName = "mazzo", replyCount = 4, latestReplies = listOf(
+                LatestReply(301, "ポンコツ散財王ドリキン", null, "この顔は完全にごはん待ちですね。うちのも毎朝この顔で起こしに来ます。写真もっと見たいです"),
+                LatestReply(302, "takuto", null, "かわいい！")), text = "うちの犬が今朝こんな顔してました 🐶 https://bsm.backspace.fm",
                 images = listOf("/api/media/demo-1.jpg"), createdAt = now.minusSeconds(300).toString(), club = "pet",
                 reactions = listOf(Reaction("❤️", 3, mine = true)), unread = true, unreadReplies = 2),
             Post(2, authorName = "NORIO TAKAHASHI", text = "@ドリキン Android 版入れました。通知もちゃんと来ます",

@@ -451,6 +451,7 @@ fun PostRow(
                         }
                     }
                 }
+                if (showReplyCount) post.latestReplies?.takeIf { it.isNotEmpty() }?.let { LatestRepliesView(it) }
             }
         }
         // At most the window less Material's 48 dp margins: on a phone on its side the menu then scrolls

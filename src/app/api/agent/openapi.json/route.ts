@@ -92,6 +92,11 @@ const spec = {
           },
           unread: { type: "boolean", description: "include=read のときだけ" },
           unread_replies: { type: "integer", description: "include=read のときだけ（ルート投稿）" },
+          latest_replies: {
+            type: "array",
+            description: "include=latest_replies のときだけ（一覧のルート投稿）。最新 2 件・古い順。text は冒頭だけ",
+            items: { type: "object", properties: { id: { type: "integer" }, author_name: { type: "string", nullable: true }, author_avatar: { type: "string", nullable: true }, text: { type: "string" } } },
+          },
           display: { $ref: "#/components/schemas/PostDisplay" },
         },
       },

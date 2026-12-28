@@ -388,7 +388,7 @@ final class APIClient: Sendable {
     /// `club`: only that club's posts (the club list, 2026-11-09).
     func posts(cursor: String? = nil, limit: Int = 30, club: String? = nil) async throws -> PostListResponse {
         var comps = URLComponents(url: APIClient.baseURL.appendingPathComponent("/api/agent/posts"), resolvingAgainstBaseURL: false)!
-        comps.queryItems = [.init(name: "limit", value: String(limit)), .init(name: "include", value: "reactions,read,display")]
+        comps.queryItems = [.init(name: "limit", value: String(limit)), .init(name: "include", value: "reactions,read,display,latest_replies")]
         if let cursor { comps.queryItems?.append(.init(name: "cursor", value: cursor)) }
         if let club { comps.queryItems?.append(.init(name: "club", value: club)) }
         var req = request("GET", "/api/agent/posts")

@@ -465,14 +465,6 @@ struct MemberProfile: Decodable, Equatable, Sendable {
     var muted: Bool?
 }
 
-/// A reply as the timeline list shows it under its post: who, and the start of the text.
-struct LatestReply: Codable, Identifiable, Equatable, Sendable {
-    var id: Int
-    var authorName: String?
-    var authorAvatar: String?
-    var text: String
-}
-
 /// Mirrors `agentPostDto` in src/app/api/agent/posts/route.ts (+ include=reactions,read).
 struct Post: Codable, Identifiable, Equatable, Sendable {
     var id: Int

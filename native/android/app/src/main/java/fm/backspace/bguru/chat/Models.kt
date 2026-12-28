@@ -574,6 +574,8 @@ data class Post(
     val unread: Boolean? = null,
     /** Root posts: replies by others this member has not read yet. */
     val unreadReplies: Int? = null,
+    /** Root posts in a list: the newest replies, oldest of them first (`include=latest_replies`; null = an older server). */
+    val latestReplies: List<LatestReply>? = null,
     /** The page a link in the post points to (title / image), filled in by the server. */
     val urlPreview: UrlPreview? = null,
     /** The server's display decisions (`include=display`, TimelineDisplay.kt); null = decide here. */

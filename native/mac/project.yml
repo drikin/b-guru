@@ -252,6 +252,7 @@ targets:
       - path: Tests
       - path: ../shared/TabFit.swift
       - path: ../shared/ChatCatchupLogic.swift
+      - path: ../shared/LatestReplies.swift
       - path: ../shared/ReadSync.swift
       - path: ../shared/GroupDMLogic.swift
       - path: ../shared/DMLogic.swift

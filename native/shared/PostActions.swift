@@ -135,7 +135,7 @@ extension APIClient {
     /// 👤 That member's posts (their root posts, newest activity first), as the timeline shows them.
     func posts(byAuthor userId: String, cursor: String? = nil) async throws -> PostListResponse {
         var q: [URLQueryItem] = [.init(name: "author_user_id", value: userId), .init(name: "limit", value: "30"),
-                                 .init(name: "include", value: "reactions,read,display")]
+                                 .init(name: "include", value: "reactions,read,display,latest_replies")]
         if let cursor { q.append(.init(name: "cursor", value: cursor)) }
         return try await perform(get("/api/agent/posts", query: q))
     }
@@ -147,7 +147,7 @@ extension APIClient {
 
     /// The pinned posts / bookmarks / favourites' posts, as the timeline (reactions, read, display).
     func postList(_ kind: PostListKind, cursor: String? = nil) async throws -> PostListResponse {
-        var q: [URLQueryItem] = [kind.query, .init(name: "limit", value: "30"), .init(name: "include", value: "reactions,read,display")]
+        var q: [URLQueryItem] = [kind.query, .init(name: "limit", value: "30"), .init(name: "include", value: "reactions,read,display,latest_replies")]
         if let cursor { q.append(.init(name: "cursor", value: cursor)) }
         return try await perform(get("/api/agent/posts", query: q))
     }

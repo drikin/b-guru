@@ -41,6 +41,9 @@ sealed interface AudioChange {
     data class Set(val url: String) : AudioChange
 }
 
+/** What the lists ask for with each post; a thread gets its replies themselves. */
+internal const val LIST_INCLUDE = "reactions,read,display,latest_replies"
+
 sealed class ApiError(message: String) : Exception(message) {
     class Unauthorized(val code: String?) : ApiError("unauthorized")
     class Http(val status: Int, val code: String?, val serverMessage: String?) : ApiError("http $status")
@@ -539,14 +542,14 @@ class ApiClient(val token: String) : PostOpsApi {
     /** 👤 That member's posts (root posts, newest activity first), as the timeline shows them. */
     suspend fun postsBy(userId: String, cursor: String? = null): PostListResponse =
         get("/api/agent/posts", buildMap {
-            put("author_user_id", userId); put("limit", "30"); put("include", "reactions,read,display")
+            put("author_user_id", userId); put("limit", "30"); put("include", LIST_INCLUDE)
             if (cursor != null) put("cursor", cursor)
         })
 
     /** The list with one filter: `pinned=1` (pins now, oldest pin first), `bm=1`, `fav=1`. */
     suspend fun postsWhere(filter: String, cursor: String? = null, limit: Int = 30): PostListResponse =
         get("/api/agent/posts", buildMap {
-            put("limit", "$limit"); put("include", "reactions,read,display"); put(filter, "1")
+            put("limit", "$limit"); put("include", LIST_INCLUDE); put(filter, "1")
             if (cursor != null) put("cursor", cursor)
         })
 
@@ -694,7 +697,7 @@ class ApiClient(val token: String) : PostOpsApi {
         fun clubReadBody(club: String?): JsonObject = buildJsonObject { if (club != null) put("club", club) }
         /** GET /api/agent/posts' query: the first page or the next (cursor), all or one club. Pure, for the tests. */
         fun postsQuery(cursor: String?, limit: Int, club: String?): Map<String, String> = buildMap {
-            put("limit", "$limit"); put("include", "reactions,read,display")
+            put("limit", "$limit"); put("include", LIST_INCLUDE)
             if (cursor != null) put("cursor", cursor)
             if (club != null) put("club", club)
         }

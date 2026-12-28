@@ -24,7 +24,10 @@ export async function GET(req: NextRequest, { params }: Ctx) {
     if (!post) {
       return { status: 404, body: { error: "投稿が見つかりません", code: "not_found" }, headers: {} };
     }
-    const extras = await timelineExtras([post, ...replies], ctx.email, parseInclude(req.nextUrl.searchParams.get("include")));
+    const extras = await timelineExtras([post, ...replies], ctx.email, {
+      ...parseInclude(req.nextUrl.searchParams.get("include")),
+      latestReplies: false, // 返信はそのまま返している
+    });
     // 🔕: この投稿の続きが自分に知らされるか（最初の投稿だけ）。
     const notify = post.parentId ? null : await threadNotifyState(ctx.email, post.id);
     const dto = (p: typeof post) => ({ ...agentPostDto(p), ...extras.get(p.id) });

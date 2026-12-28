@@ -77,9 +77,9 @@ class ClubFilterTest {
     }
 
     @Test fun postsQueryAsksForOneClub() {
-        assertEquals(mapOf("limit" to "30", "include" to "reactions,read,display"), ApiClient.postsQuery(null, 30, null))
-        assertEquals(mapOf("limit" to "30", "include" to "reactions,read,display", "club" to "pet"), ApiClient.postsQuery(null, 30, "pet"))
-        assertEquals(mapOf("limit" to "30", "include" to "reactions,read,display", "cursor" to "c2", "club" to "pet"), ApiClient.postsQuery("c2", 30, "pet"))
+        assertEquals(mapOf("limit" to "30", "include" to "reactions,read,display,latest_replies"), ApiClient.postsQuery(null, 30, null))
+        assertEquals(mapOf("limit" to "30", "include" to "reactions,read,display,latest_replies", "club" to "pet"), ApiClient.postsQuery(null, 30, "pet"))
+        assertEquals(mapOf("limit" to "30", "include" to "reactions,read,display,latest_replies", "cursor" to "c2", "club" to "pet"), ApiClient.postsQuery("c2", 30, "pet"))
     }
 
     @Test fun pickingAClubStartsTheListOverAndDropsTheOlderPage() {
