@@ -448,6 +448,28 @@ struct ImageViewerItem: Identifiable {
     let index: Int
 }
 
+/// The newest replies under a post in the list (オーナー 2026-12-28): who said what, two lines each at most.
+/// A tap opens the thread, like the rest of the row.
+private struct LatestReplies: View {
+    let replies: [LatestReply]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(replies) { r in
+                HStack(alignment: .top, spacing: 6) {
+                    AvatarView(url: r.authorAvatar, name: r.authorName ?? "", size: 18)
+                    (Text(r.authorName ?? "").font(.app(.caption, weight: .bold)) + Text("  ") + Text(r.text).font(.app(.caption)))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(.leading, 8)
+        .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1).fill(Color.primary.opacity(0.12)).frame(width: 2) }
+        .padding(.top, 2)
+    }
+}
+
 /// One post (also used for the thread's root and replies). Compared by what it shows (the
 /// closures act on the same post): a post read or reacted to redraws its own row, not every
 /// row on screen.
@@ -562,6 +584,9 @@ struct PostRow: View, Equatable {
                                 .accessibilityLabel("新しい返信 \(new) 件")
                         }
                     }
+                }
+                if showReplyCount, let latest = post.latestReplies, !latest.isEmpty {
+                    LatestReplies(replies: latest)
                 }
             }
         }

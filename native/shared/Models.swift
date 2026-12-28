@@ -465,6 +465,14 @@ struct MemberProfile: Decodable, Equatable, Sendable {
     var muted: Bool?
 }
 
+/// A reply as the timeline list shows it under its post: who, and the start of the text.
+struct LatestReply: Codable, Identifiable, Equatable, Sendable {
+    var id: Int
+    var authorName: String?
+    var authorAvatar: String?
+    var text: String
+}
+
 /// Mirrors `agentPostDto` in src/app/api/agent/posts/route.ts (+ include=reactions,read).
 struct Post: Codable, Identifiable, Equatable, Sendable {
     var id: Int
@@ -485,6 +493,8 @@ struct Post: Codable, Identifiable, Equatable, Sendable {
     var unread: Bool?
     /// Root posts: replies by others this member has not read yet.
     var unreadReplies: Int?
+    /// Root posts in the list: the newest replies, oldest of them first (`include=latest_replies`; nil = an older server).
+    var latestReplies: [LatestReply]?
     /// The page a link in the post points to (title / image), filled in by the server.
     var urlPreview: UrlPreview?
     /// The server's display decisions (`include=display`); nil from servers without them.

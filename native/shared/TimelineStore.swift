@@ -495,6 +495,21 @@ final class TimelineStore {
                  createdAt: old, club: "chat", reactions: [Reaction(emoji: "❤️", count: 42, mine: true, reactors: []), Reaction(emoji: "👍", count: 9, mine: false, reactors: [])],
                  unread: false, unreadReplies: 30),
         ]
+        // BGURU_DEMO_REPLIES=N: Kenta's thread with its newest N replies in the list (0: as before).
+        if let n = Int(ProcessInfo.processInfo.environment["BGURU_DEMO_REPLIES"] ?? "") {
+            func sample(_ id: Int, _ who: String, _ text: String, _ count: Int, _ replies: [(String, String)], unread: Int = 0) -> Post {
+                var p = Post(id: id, authorId: who, authorName: who, isAuthor: false, replyCount: count, text: text, createdAt: now, club: "chat", unread: false, unreadReplies: unread)
+                p.latestReplies = replies.suffix(n).enumerated().map { LatestReply(id: id * 10 + $0.offset, authorName: $0.element.0, authorAvatar: nil, text: $0.element.1) }
+                return p
+            }
+            posts = [
+                sample(901, "Tamper Kenta", "なんだか B-guru の TL ってやり取りが活発になりにくいんですかね。Discord の時に比べて会話になりにくくなってる印象があります。", 5,
+                       [("ポンコツ散財王ドリキン", "言いたい気持ちはわかるので改善は続けたいですが、だからこそ気軽にこういう投稿していただければと思います🙏"), ("mazzo", "返信が付いてるのに気づかないこと、けっこうありました")], unread: 2),
+                sample(902, "NORIO TAKAHASHI", "新しい iPad mini、512GB にするか迷い中です", 3, [("coban", "写真を入れるなら 512 一択"), ("takuto", "256 で足りてます。クラウドに逃がせば OK")]),
+                sample(903, "ねこ", "今日の夕焼けがすごかった", 1, [("みけ", "こっちも見えました！")]),
+                sample(904, "りとる", "Resolve 21 入れた人いますか？ノイズ除去が気になってます", 0, []),
+            ]
+        }
         clubs = ["chat": "雑談", "pet": "ペット部", "apple": "リンゴ部", "improve": "機能改善", "car": "クルマ部"]
         clubList = DemoPostServer.clubs.map { ClubInfo(key: $0.0, name: $0.1, category: $0.2) }
         clubs = Dictionary(clubList.map { ($0.key, $0.name) }, uniquingKeysWith: { a, _ in a })
