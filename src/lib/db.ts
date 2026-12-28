@@ -664,6 +664,18 @@ export async function initSchema() {
     );
     CREATE INDEX IF NOT EXISTS idx_login_requests_email ON login_requests(email, created_at DESC);
 
+    -- アプリ審査の人のための期限つきのログイン（lib/review-login.ts、2026-12-28）。コードはハッシュだけ。
+    CREATE TABLE IF NOT EXISTS review_access (
+      id SERIAL PRIMARY KEY,
+      email TEXT UNIQUE NOT NULL,
+      code_hash TEXT NOT NULL,
+      until TIMESTAMPTZ NOT NULL,
+      created_by TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      stopped_at TIMESTAMPTZ,
+      last_used_at TIMESTAMPTZ
+    );
+
     -- 一度だけ流す移行の記録。
     CREATE TABLE IF NOT EXISTS schema_flags (
       name TEXT PRIMARY KEY,

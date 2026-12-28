@@ -16,6 +16,7 @@ import { cookies } from "next/headers";
 import { pool } from "./db";
 import { findMemberByEmail, isPaidMember } from "./ghost";
 import { sendEmail } from "./mailgun";
+import { checkReviewCode, isReviewEmail, REVIEW_FAILS_PER_HOUR } from "./review-login";
 
 export const LOGIN_TTL_MIN = 10;
 export const MAX_CODE_ATTEMPTS = 5;
@@ -162,6 +163,9 @@ export async function requestLogin(email: string, ip: string | null): Promise<vo
     throw new LoginError(429, TOO_MANY);
   }
 
+  // アプリ審査用のアドレス: 決まったコードで入るので、メールは送らない（返事はほかと同じ）。
+  if (isReviewEmail(email)) return;
+
   let member;
   try {
     member = await findMemberByEmail(email);
@@ -223,6 +227,7 @@ export async function verifyLoginCode(email: string, code: string, ip: string | 
     return new LoginError(400, msg);
   };
   if (!/^\d{6}$/.test(code)) throw await fail("6 桁の数字を入力してください");
+  if (isReviewEmail(email)) return verifyReviewLogin(email, code, ip, fail);
 
   const res = await pool.query(
     `SELECT id, code_hash, attempts FROM login_requests
@@ -250,6 +255,22 @@ export async function verifyLoginCode(email: string, code: string, ip: string | 
   );
   if (!used.rows[0]) throw await fail();
   return { email: used.rows[0].email, requestId: Number(used.rows[0].id) };
+}
+
+/** アプリ審査用のログイン（lib/review-login.ts）。コードは期限まで何度でも使えるので、失敗は IP をまたいで数える。 */
+async function verifyReviewLogin(email: string, code: string, ip: string | null, fail: (msg?: string) => Promise<LoginError>): Promise<VerifiedLogin> {
+  const key = `review-fail:${email}`;
+  const seen = await pool.query(`SELECT count FROM rate_limits WHERE key = $1 AND window_start >= now() - interval '1 hour'`, [key]);
+  if (Number(seen.rows[0]?.count ?? 0) >= REVIEW_FAILS_PER_HOUR) throw new LoginError(429, TOO_MANY);
+  if (!(await checkReviewCode(email, code))) {
+    await hitLimit(key, { limit: REVIEW_FAILS_PER_HOUR, window: "1 hour" });
+    throw await fail("コードが違います");
+  }
+  const ins = await pool.query(
+    `INSERT INTO login_requests (email, code_hash, link_hash, ip, expires_at, used_at) VALUES ($1, '', $2, $3, now(), now()) RETURNING id`,
+    [email, sha256(newLinkToken()), ip]
+  );
+  return { email, requestId: Number(ins.rows[0].id) };
 }
 
 /** メールのリンクで確認。 */
@@ -286,6 +307,7 @@ export function describeDevice(ua: string | null): string {
  */
 export async function notifyNewLogin(login: VerifiedLogin, ua: string | null): Promise<void> {
   const { email } = login;
+  if (isReviewEmail(email)) return; // 受け取る人がいない（管理者の画面に最後に入った日時が出る）
   try {
     const revokeToken = newLinkToken();
     await pool.query(`UPDATE login_requests SET revoke_hash = $2 WHERE id = $1`, [

@@ -4,6 +4,7 @@
  * - In-process cache (60s TTL) to avoid hammering Ghost on every publish
  */
 import crypto from "crypto";
+import { isReviewEmail, reviewEmailActive, REVIEW_NAME } from "./review-login";
 
 // ---- In-process member cache (TTL 60s) ----
 const MEMBER_CACHE_TTL = 60_000; // 60 seconds
@@ -89,6 +90,11 @@ export async function findMemberByEmail(
   email: string,
   opts: { fresh?: boolean } = {} // fresh = 覚えている答えを使わず、必ず Ghost に聞く
 ): Promise<GhostMember | null> {
+  // アプリ審査用の期限つきのアドレス（lib/review-login.ts）は Ghost に居ない。使える間だけ会員として答える。
+  if (isReviewEmail(email)) {
+    const e = email.trim().toLowerCase();
+    return (await reviewEmailActive(e)) ? { id: `review:${e}`, email: e, name: REVIEW_NAME, status: "paid" } : null;
+  }
   // Try cache first (populated by listMembers or a prior findMemberByEmail)
   const cached = opts.fresh ? null : getCachedMembers();
   if (cached) {
