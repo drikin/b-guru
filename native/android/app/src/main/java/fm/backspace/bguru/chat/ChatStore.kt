@@ -142,8 +142,37 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
             r.message.id > cursor && r.message.id > 0 && !r.message.isAuthor && !r.message.isNotice && r.message.kind != "shogi"
         } ?: return
         unreadMarkerId = first.message.id
+        val unread = rows.count { it.message.id > cursor && !it.message.isAuthor && !it.message.isNotice && it.message.kind != "shogi" }
+        catchup = ChatCatchup.offer(cursor, first.message.id, unread, capabilities?.catchupMin ?: ChatCatchup.DEFAULT_MIN)
         openPendingSince = null
         openSeq += 1
+    }
+
+    /** 🐶 読んでいない間のまとめ, at the line above (ChatCatchup.kt). A new line replaces it. */
+    var catchup by mutableStateOf<ChatCatchup?>(null); private set
+
+    fun closeCatchup() { catchup = null }
+
+    fun loadCatchup() {
+        val c = catchup ?: return
+        val path = capabilities?.catchupPath ?: return
+        if (c.state == ChatCatchup.State.Loading) return
+        catchup = c.copy(state = ChatCatchup.State.Loading)
+        scope.launch {
+            val state = try {
+                if (demo) {
+                    delay(1000)
+                    ChatCatchup.State.Done("・りとるさんがドリキンさんに、明日の収録の時間を聞いている（まだ返事なし）\n・新しい iPad mini の話。mazzo さんは買った、coban さんは様子見\n・オフ会の場所は渋谷に決まった")
+                } else ChatCatchup.State.Done(api.chatCatchup(path, c.afterId))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val http = e as? ApiError.Http
+                ChatCatchup.State.Failed(ChatCatchup.failure(http?.status, http?.serverMessage))
+            }
+            // Only onto the card it was asked from (closed, or another opening since: nothing).
+            if (catchup?.afterId == c.afterId && catchup?.markerId == c.markerId) catchup = catchup?.copy(state = state)
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -259,12 +288,12 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
         MemberSearch.demo = listOf("ビーグル", "mazzo", "NORIO TAKAHASHI", "takuto", "coban", "ポンコツ散財王ドリキン").map { MentionMember(it, it) }
             .also(MemberSearch::remember)
         capabilities = Capabilities(features = Capabilities.Features(
-            Capabilities.ChatFeatures(send = true, editOwn = true, reactions = true, markRead = false, images = true, maxImages = 4),
+            Capabilities.ChatFeatures(send = true, editOwn = true, reactions = true, markRead = false, images = true, maxImages = 4, catchup = "/api/agent/chat/catchup"),
             // Every 段階 3 operation, like an app key on a new server (all offline: TimelineStore.demo).
             Capabilities.PostFeatures(read = true, publish = true, upload = true, reactions = true, maxImages = 5,
                 edit = true, delete = true, editTextOnly = false, whisper = true, video = true, audio = true, maxMediaMb = 100,
                 poll = true, pollVote = true, pollEdit = true, pin = true, pinnedList = true, bookmarks = true, favorites = true,
-                customEmojiList = "/api/agent/emojis", clubSelect = true, clubChange = true, clubVisibility = "/api/agent/clubs/visibility", mutedWords = "/api/agent/muted-words", mutedUsers = "/api/agent/users/:id/mute", mentions = "/api/agent/members",
+                customEmojiList = "/api/agent/emojis", clubSelect = true, clubChange = true, clubVisibility = "/api/agent/clubs/visibility", mutedWords = "/api/agent/muted-words", mutedUsers = "/api/agent/users/:id/mute", threadMute = "/api/agent/posts/{id}/mute", mentions = "/api/agent/members",
                 clubOrder = "/api/agent/clubs/order", clubUnread = "/api/agent/clubs/unread", clubRead = "/api/agent/clubs/read"),
             room = Capabilities.RoomFeatures(enabled = withRoom),
             jukebox = Capabilities.JukeboxFeatures(enabled = true),

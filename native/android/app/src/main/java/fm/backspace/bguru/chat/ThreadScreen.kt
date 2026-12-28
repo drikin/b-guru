@@ -56,6 +56,9 @@ fun ThreadScreen(
     var root by remember(id) { mutableStateOf<Post?>(null) }
     var replies by remember(id) { mutableStateOf<List<Post>>(emptyList()) }
     var failed by remember(id) { mutableStateOf(false) }
+    // 🔕: whether further replies here reach me (null: an older server, or not loaded).
+    var notify by remember(id) { mutableStateOf<ThreadNotify?>(null) }
+    var muteBusy by remember(id) { mutableStateOf(false) }
     val draft = remember(id) { PostDraft(capabilities?.maxImages ?: 5, capabilities?.maxMediaMb ?: 100) }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -74,6 +77,7 @@ fun ThreadScreen(
 
     suspend fun load() {
         if (timeline.demo) {
+            if (notify == null) notify = ThreadNotify(following = true)
             root = timeline.posts.firstOrNull { it.id == id }
             replies = listOf(
                 Post(100, authorName = "takuto", parentId = id, text = "かわいい！", createdAt = root?.createdAt ?: "", unread = true),
@@ -85,6 +89,7 @@ fun ThreadScreen(
             val t = timeline.api.thread(id)
             root = t.post
             replies = t.replies
+            if (!muteBusy) notify = t.notify
             failed = false
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -114,6 +119,24 @@ fun ThreadScreen(
         }
     }
 
+    fun toggleMute() {
+        val now = notify ?: return
+        if (muteBusy) return
+        muteBusy = true
+        notify = now.copy(muted = !now.muted)
+        scope.launch {
+            try {
+                if (!timeline.demo) timeline.api.setThreadMuted(id, !now.muted)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                notify = notify?.copy(muted = now.muted)
+            } finally {
+                muteBusy = false
+            }
+        }
+    }
+
     fun react(post: Post, emoji: String) = timeline.react(post, emoji)
 
     fun sendReply(whisper: Boolean = false) {
@@ -121,6 +144,7 @@ fun ThreadScreen(
         scope.launch {
             draft.send(timeline.api, id, whisper = whisper && canWhisper, demo = timeline.demo)?.let { post ->
                 replies = replies + post
+                notify = notify?.copy(following = true) // from now on further replies reach me too
                 root = root?.copy(replyCount = (root?.replyCount ?: 0) + 1)
                 // 「うなる」 does not lift the thread: the list keeps its place.
                 if (!whisper) timeline.didPublish(post)
@@ -151,6 +175,13 @@ fun ThreadScreen(
                         ReadWhenSeen(listState, "root", active = r.unread == true) { read(r, isRoot = true) }
                         Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
                             PostRow(r, timeline.clubName(r.club), canReact, { react(r, it) }, { onOpenImage(r.images, it) }, showReplyCount = false, memberNames = timeline.memberNames)
+                            notify?.takeIf { (it.following || it.muted) && capabilities?.canMuteThreads == true }?.let { n ->
+                                // 🔔 返信を知らせる / 🔕: for the post's author and everyone who replied.
+                                TextButton(onClick = { toggleMute() }, enabled = !muteBusy, modifier = Modifier.align(Alignment.End)) {
+                                    Text(if (n.muted) "🔕 返信を知らせない" else "🔔 返信を知らせる", style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                             HorizontalDivider()
                             if (replies.isEmpty()) Text("まだ返信はありません", color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.fillMaxWidth().padding(24.dp))

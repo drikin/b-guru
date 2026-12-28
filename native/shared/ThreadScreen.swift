@@ -11,6 +11,9 @@ struct ThreadScreen: View {
     @State private var root: Post?
     @State private var replies: [Post] = []
     @State private var failed = false
+    /// 🔕: whether further replies here reach me (nil: an older server, or not loaded).
+    @State private var notify: ThreadNotify?
+    @State private var muteBusy = false
     @State private var draft: PostDraft
     @State private var needsReconnect = false
     @State private var viewing: ImageViewerItem?
@@ -37,6 +40,7 @@ struct ThreadScreen: View {
                         if let root {
                             row(root, isRoot: true)
                                 .id("root")
+                            muteButton
                             Divider()
                             if replies.isEmpty {
                                 Text("まだ返信はありません").font(.app(.callout)).foregroundStyle(.secondary)
@@ -124,6 +128,38 @@ struct ThreadScreen: View {
             }
         }
         #endif
+    }
+
+    /// 🔔 返信を知らせる / 🔕 返信を知らせない, under the post: for its author and everyone who replied.
+    @ViewBuilder private var muteButton: some View {
+        if let notify, notify.following || notify.muted, capabilities?.canMuteThreads == true {
+            Button { toggleMute() } label: {
+                Label(notify.muted ? "返信を知らせない" : "返信を知らせる", systemImage: notify.muted ? "bell.slash" : "bell")
+                    .font(.app(.caption, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(muteBusy)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .help(notify.muted ? "この投稿に返信が付いたら知らせる" : "この投稿に返信が付いても知らせない（@ で呼ばれたときは知らせます）")
+            .accessibilityHint(notify.muted ? "押すと、返信が付いたら知らせます" : "押すと、返信が付いても知らせません。@ で呼ばれたときは知らせます")
+            .accessibilityIdentifier("thread-mute")
+        }
+    }
+
+    private func toggleMute() {
+        guard let now = notify, !muteBusy else { return }
+        muteBusy = true
+        notify?.muted = !now.muted
+        Task {
+            defer { muteBusy = false }
+            #if DEBUG
+            if timeline.api.token == "demo" { return }
+            #endif
+            do { try await timeline.api.setThreadMuted(id: id, muted: !now.muted) } catch { notify?.muted = now.muted }
+        }
     }
 
     private func row(_ p: Post, isRoot: Bool) -> some View {
@@ -215,6 +251,7 @@ struct ThreadScreen: View {
         Task {
             if let post = await draft.send(api: timeline.api, parentId: id, whisper: whisper) {
                 replies.append(post)
+                notify?.following = true // from now on further replies reach me too
                 timeline.didPublish(post, whisper: whisper)
                 if keepKeyboard { replyFocused = true }
             }
@@ -245,6 +282,7 @@ struct ThreadScreen: View {
                 return
             }
             root = p
+            if notify == nil { notify = ThreadNotify(following: true, muted: false) }
             timeline.onThreadOpened?(p)
             replies = [Post(id: 9100, authorId: "t", authorName: "takuto", isAuthor: false, parentId: id, text: "かわいい！", createdAt: p.createdAt, unread: true),
                        Post(id: 9101, authorId: "me", authorName: "ドリキン", isAuthor: true, parentId: id, text: "名前なんでしたっけ", createdAt: p.createdAt)]
@@ -256,6 +294,7 @@ struct ThreadScreen: View {
             HangWatch.note("thread \(id) loaded: \(t.replies.count) replies")
             root = t.post
             replies = t.replies
+            if !muteBusy { notify = t.notify }
             failed = false
             timeline.onThreadOpened?(t.post)
         } catch {

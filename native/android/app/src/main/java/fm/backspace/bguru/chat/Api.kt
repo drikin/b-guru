@@ -140,8 +140,8 @@ class ApiClient(val token: String) : PostOpsApi {
     /** The body is read off the caller's thread: the stores call from the main thread, and
      *  `await()` comes back as soon as the headers are in — waiting for the rest of a slow
      *  answer there froze the screen (2026-11-09 のレビュー). */
-    private suspend fun send(req: Request): String = withContext(Dispatchers.IO) {
-        Net.http.newCall(req).await().use { resp ->
+    private suspend fun send(req: Request, client: OkHttpClient = Net.http): String = withContext(Dispatchers.IO) {
+        client.newCall(req).await().use { resp ->
             val text = try { resp.body.string() } catch (e: IOException) { throw ApiError.Transport(e.message ?: "network") }
             if (!resp.isSuccessful) {
                 val err = runCatching { ApiJson.decodeFromString<ApiErrorBody>(text) }.getOrNull()
@@ -216,6 +216,16 @@ class ApiClient(val token: String) : PostOpsApi {
         }))).message
 
     /** 🐶 Ask the server's Beagle to answer my @ビーグル question now (the answer comes on the stream). */
+    suspend fun chatCatchup(path: String, afterId: Long): String =
+        // The server waits for the AI up to 45 s.
+        decode<CatchupResponse>(send(request("POST", path, buildJsonObject { put("after_id", afterId) }),
+            Net.http.newBuilder().callTimeout(60, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build())).text
+
+    /** 🔕 Further replies to this post do not notify me (an @mention still does) / do again. */
+    suspend fun setThreadMuted(id: Long, muted: Boolean) {
+        send(request(if (muted) "POST" else "DELETE", "/api/agent/posts/$id/mute", if (muted) buildJsonObject {} else null))
+    }
+
     suspend fun askBeagle(questionId: Long) {
         send(request("POST", "/api/agent/chat/beagle/ask", buildJsonObject { put("question_id", questionId) }))
     }

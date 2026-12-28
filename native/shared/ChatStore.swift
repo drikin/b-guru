@@ -104,8 +104,46 @@ final class ChatStore {
             r.message.id > cursor && r.message.id > 0 && !r.message.isAuthor && !r.message.isNotice
         }) else { return }
         unreadMarkerId = first.message.id
+        let unread = rows.count { $0.message.id > cursor && !$0.message.isAuthor && !$0.message.isNotice }
+        catchup = ChatCatchup.offer(afterId: cursor, markerId: first.message.id, unread: unread, min: capabilities?.catchupMin ?? ChatCatchup.defaultMin)
         openPendingSince = nil
         openSeq += 1
+    }
+
+    /// 🐶 読んでいない間のまとめ, at the line above (ChatCatchup.swift). A new line replaces it.
+    private(set) var catchup: ChatCatchup?
+
+    func closeCatchup() { catchup = nil }
+
+    func loadCatchup() {
+        guard let c = catchup, let path = capabilities?.catchupPath, c.state != .loading else { return }
+        catchup?.state = .loading
+        Task {
+            let result: ChatCatchup.State
+            do {
+                #if DEBUG
+                if api.token == "demo" {
+                    try? await Task.sleep(for: .seconds(1))
+                    apply(.done("・りとるさんがドリキンさんに、明日の収録の時間を聞いている（まだ返事なし）\n・新しい iPad mini の話。mazzo さんは買った、coban さんは様子見\n・オフ会の場所は渋谷に決まった"), to: c)
+                    return
+                }
+                #endif
+                result = .done(try await api.chatCatchup(path: path, afterId: c.afterId))
+            } catch {
+                if case let APIError.http(status, _, message) = error {
+                    result = .failed(ChatCatchup.failure(status: status, message: message))
+                } else {
+                    result = .failed(ChatCatchup.failedText)
+                }
+            }
+            apply(result, to: c)
+        }
+    }
+
+    /// Only onto the card it was asked from (closed, or another opening since: nothing).
+    private func apply(_ state: ChatCatchup.State, to asked: ChatCatchup) {
+        guard catchup?.afterId == asked.afterId, catchup?.markerId == asked.markerId else { return }
+        catchup?.state = state
     }
 
     var onMention: ((ChatMessage) -> Void)?
@@ -1082,7 +1120,7 @@ final class ChatStore {
         let textOnly = ProcessInfo.processInfo.arguments.contains("-demoTextOnly") || env["BGURU_DEMO_TEXT_ONLY"] == "1"
         // -demoNoEdit: a key from before the operations' mark (post, but edit false): 「編集するには一度ログインし直してください」.
         let noEdit = ProcessInfo.processInfo.arguments.contains("-demoNoEdit") || env["BGURU_DEMO_NO_EDIT"] == "1"
-        let postOps = oldServer ? "" : #","edit":\#(!textOnly && !noEdit),"delete":\#(!noEdit),"edit_text_only":\#(textOnly && !noEdit),"whisper":true,"video":true,"audio":true,"max_media_mb":100,"poll":true,"poll_vote":true,"poll_edit":true,"pin":true,"pinned_list":true,"bookmarks":true,"bookmarks_set":true,"favorites":true,"custom_emoji_list":"/api/agent/emojis","custom_emoji_register":"/api/agent/emojis","custom_emoji_delete":"/api/agent/emojis/{id}","club_select":true,"club_change":true,"club_visibility":"/api/agent/clubs/visibility","muted_words":"/api/agent/muted-words","mentions":"/api/agent/members","display":true,"include":["reactions","read","display"]"#
+        let postOps = oldServer ? "" : #","edit":\#(!textOnly && !noEdit),"delete":\#(!noEdit),"edit_text_only":\#(textOnly && !noEdit),"whisper":true,"video":true,"audio":true,"max_media_mb":100,"poll":true,"poll_vote":true,"poll_edit":true,"pin":true,"pinned_list":true,"bookmarks":true,"bookmarks_set":true,"favorites":true,"custom_emoji_list":"/api/agent/emojis","custom_emoji_register":"/api/agent/emojis","custom_emoji_delete":"/api/agent/emojis/{id}","club_select":true,"club_change":true,"club_visibility":"/api/agent/clubs/visibility","muted_words":"/api/agent/muted-words","thread_mute":"/api/agent/posts/{id}/mute","mentions":"/api/agent/members","display":true,"include":["reactions","read","display"]"#
         // チャットの上に重ねる形 (on with BGURU_DEMO_OVERLAY=1 / -demoOverlay): 📺 too (BGURU_WATCH_FAKE_VIDEO=ID plays
         // one on this device only); BGURU_DEMO_OVERLAY_SHOW / _EXPAND set the windows (OverlayModel.debugApplyDemoEnv).
         let overlayOn = env["BGURU_DEMO_OVERLAY"] == "1" || ProcessInfo.processInfo.arguments.contains("-demoOverlay")
@@ -1090,7 +1128,7 @@ final class ChatStore {
         // BGURU_DEMO_ALL_TABS=1: 📝 and 📜 too, as a paid member has them (their web pages stay empty without a login).
         let netaCaps = env["BGURU_DEMO_ALL_TABS"] == "1" ? #","neta":{"enabled":false,"tab":"/neta/app/enter","script_tab":"/neta/app/enter?to=script"}"# : ""
         if !netaCaps.isEmpty { onlineCount = 123 } // the title bar at its fullest (TabSwitchFitUITests)
-        let caps = #"{"api_version":1,"scopes":["read","read_state","chat","post"],"features":{"chat":{"send":true,"edit_own":true,"reactions":true,"images":true,"max_images":4,"beagle_ondevice":true},"posts":{"read":true,"publish":true,"upload":true,"reactions":true,"max_images":5\#(postOps)},"jukebox":{"enabled":\#(ProcessInfo.processInfo.arguments.contains("-demoJukebox") || ProcessInfo.processInfo.environment["BGURU_DEMO_JUKEBOX"] != nil),"path":"/api/agent/jukebox"}\#(shogiCaps)\#(minigameCaps)\#(offkaiCaps)\#(overlayCaps)\#(netaCaps),"mac_assistant":true}}"#
+        let caps = #"{"api_version":1,"scopes":["read","read_state","chat","post"],"features":{"chat":{"send":true,"edit_own":true,"reactions":true,"images":true,"max_images":4,"beagle_ondevice":true,"catchup":"/api/agent/chat/catchup"},"posts":{"read":true,"publish":true,"upload":true,"reactions":true,"max_images":5\#(postOps)},"jukebox":{"enabled":\#(ProcessInfo.processInfo.arguments.contains("-demoJukebox") || ProcessInfo.processInfo.environment["BGURU_DEMO_JUKEBOX"] != nil),"path":"/api/agent/jukebox"}\#(shogiCaps)\#(minigameCaps)\#(offkaiCaps)\#(overlayCaps)\#(netaCaps),"mac_assistant":true}}"#
         let dec = JSONDecoder()
         dec.keyDecodingStrategy = .convertFromSnakeCase
         capabilities = try? dec.decode(Capabilities.self, from: Data(caps.utf8))

@@ -152,7 +152,10 @@ private struct ChatMessageList: View {
                     let editingId = composer.editingId
                     ForEach(Array(store.rows.enumerated()), id: \.element.id) { idx, row in
                         let prev = idx > 0 ? store.rows[idx - 1].message : nil
-                        if store.unreadMarkerId == row.message.id { UnreadDivider() }
+                        if store.unreadMarkerId == row.message.id {
+                            UnreadDivider()
+                            CatchupCard(store: store, markerId: row.message.id)
+                        }
                         MessageRow(
                             row: row,
                             showHeader: prev == nil || prev?.authorId != row.message.authorId || row.message.isAuthor != prev?.isAuthor,

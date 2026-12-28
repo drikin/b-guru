@@ -31,7 +31,7 @@ class PushContentTest {
         assertEquals("B-guru", PushContent.defaultTitle("reply"))
         assertEquals("B-guru チャット", PushContent.defaultTitle("chat_new"))
         assertEquals("新着メッセージがあります", PushContent.defaultText("chat_new"))
-        assertEquals("あなたの投稿に返信がありました", PushContent.defaultText("reply"))
+        assertEquals("返信がありました", PushContent.defaultText("reply"))
     }
 
     @Test fun tapOpensThreadForPosts() {

@@ -551,7 +551,7 @@ object PushContent {
         OFFKAI_START -> "オフ会が始まりました。チャットの 🍻 から聞けます"
         DM -> DMLogic.FALLBACK_TEXT
         GDM -> GDMLogic.FALLBACK_TEXT
-        else -> "あなたの投稿に返信がありました"
+        else -> "返信がありました"
     }
 
     /** With the game (read with this device's token) the names; without it the generic line. */

@@ -133,6 +133,9 @@ struct Capabilities: Decodable, Sendable, Equatable {
         var beagleOndevice: Bool?
         /// 🐶 the server's Beagle (さくらの AI Engine) answers: POST /api/agent/chat/beagle/ask.
         var beagleServer: Bool?
+        /// 🐶 読んでいない間のまとめ (POST { after_id }); absent or null (older server, another key) → not offered.
+        var catchup: String?
+        var catchupMin: Int?
     }
     struct PostFeatures: Decodable, Sendable, Equatable {
         var read: Bool?
@@ -173,6 +176,8 @@ struct Capabilities: Decodable, Sendable, Equatable {
         var clubRead: String?
         /// NG ワード（GET で一覧、PUT { words } で置き換え）。無い（古いサーバ）なら出さない。
         var mutedWords: String?
+        /// 🔕 投稿ごと (POST / DELETE "/api/agent/posts/{id}/mute")。無い（古いサーバ）なら出さない。
+        var threadMute: String?
         var mentions: String?
     }
     struct RoomFeatures: Decodable, Sendable, Equatable {
@@ -333,6 +338,9 @@ struct Capabilities: Decodable, Sendable, Equatable {
     /// The server takes Beagle's answers from this device (the device must also have Apple Intelligence).
     var beagleOnDevice: Bool { features?.chat?.beagleOndevice ?? false }
     var beagleServer: Bool { features?.chat?.beagleServer ?? false }
+    var catchupPath: String? { features?.chat?.catchup.flatMap { $0.hasPrefix("/api/") ? $0 : nil } }
+    var catchupMin: Int { features?.chat?.catchupMin ?? ChatCatchup.defaultMin }
+    var canMuteThreads: Bool { features?.posts?.threadMute != nil }
     var canReact: Bool { features?.chat?.reactions ?? false }
     var canMarkRead: Bool { features?.chat?.markRead ?? false }
     var maxBody: Int { features?.chat?.maxBody ?? 1000 }
@@ -509,6 +517,14 @@ struct PostListResponse: Decodable, Sendable {
 struct ThreadResponse: Decodable, Sendable {
     var post: Post
     var replies: [Post]
+    /// 🔕 (root posts; absent on older servers)
+    var notify: ThreadNotify?
+}
+
+/// Whether further replies to a post reach this member (its author, and everyone who replied) and whether they turned it off.
+struct ThreadNotify: Decodable, Sendable, Equatable {
+    var following: Bool
+    var muted: Bool
 }
 
 struct PublishResponse: Decodable, Sendable {

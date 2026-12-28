@@ -279,6 +279,21 @@ final class APIClient: Sendable {
         return r.message
     }
 
+    /// 🐶 読んでいない間のまとめ: what was said after `afterId`, in a few lines, for this member only.
+    func chatCatchup(path: String, afterId: Int) async throws -> String {
+        struct R: Decodable { var text: String }
+        var req = request("POST", path, json: ["after_id": afterId])
+        req.timeoutInterval = 60 // the server waits for the AI up to 45 s
+        let r: R = try await send(req)
+        return r.text
+    }
+
+    /// 🔕 Further replies to this post do not notify me (an @mention still does) / do again.
+    func setThreadMuted(id: Int, muted: Bool) async throws {
+        struct R: Decodable { var muted: Bool }
+        let _: R = try await send(request(muted ? "POST" : "DELETE", "/api/agent/posts/\(id)/mute"))
+    }
+
     /// 🐶 Ask the server's Beagle to answer my question now (the answer comes on the stream).
     func askBeagle(questionId: Int) async throws {
         struct Accepted: Decodable { var accepted: Int? }

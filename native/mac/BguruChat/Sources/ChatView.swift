@@ -265,7 +265,10 @@ private struct ChatMessageList: View {
                 let headers = Self.headerIds(rows)
                 ForEach(rows) { row in
                     VStack(alignment: .leading, spacing: 6) {
-                        if store.unreadMarkerId == row.message.id { UnreadDivider() }
+                        if store.unreadMarkerId == row.message.id {
+                            UnreadDivider()
+                            CatchupCard(store: store, markerId: row.message.id)
+                        }
                         MessageRow(
                             row: row,
                             showHeader: headers.contains(row.id),

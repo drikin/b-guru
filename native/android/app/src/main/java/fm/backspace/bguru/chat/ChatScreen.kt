@@ -224,6 +224,18 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
         newBelow = if (atBottom) 0 else unread
     }
     LaunchedEffect(atBottom) { if (atBottom) newBelow = 0 }
+    // 🐶 The summary makes its row taller, and a bottom-up list grows upwards: bring the top of it (the
+    // 「ここから未読」 line and the first lines of the summary) back on screen.
+    LaunchedEffect(store.catchup?.state) {
+        if (store.catchup?.state !is ChatCatchup.State.Done) return@LaunchedEffect
+        val marker = store.catchup?.markerId ?: return@LaunchedEffect
+        repeat(2) { androidx.compose.runtime.withFrameNanos { } } // laid out with the text
+        val i = store.rows.asReversed().indexOfFirst { it.message.id == marker }
+        val info = listState.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.index == i } ?: return@LaunchedEffect
+        val over = item.offset + item.size - (info.viewportEndOffset - info.afterContentPadding)
+        if (over > 0) listState.scrollBy(over.toFloat())
+    }
     LaunchedEffect(store) { snapshotFlow { store.scrollTarget to store.rows.size }.collectLatest { (target, _) ->
         if (target == null) return@collectLatest
         val i = store.rows.asReversed().indexOfFirst { it.message.id == target }
@@ -384,7 +396,12 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
                                 })
                                 // One child per item: a reversed list would put a second one below.
                                 if (store.unreadMarkerId == row.message.id) {
-                                    Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) { UnreadDivider(); bubble() }
+                                    Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
+                                        UnreadDivider()
+                                        store.catchup?.takeIf { it.markerId == row.message.id && store.capabilities?.catchupPath != null }
+                                            ?.let { CatchupCard(it, onLoad = store::loadCatchup, onClose = store::closeCatchup) }
+                                        bubble()
+                                    }
                                 } else bubble()
                             }
                         }

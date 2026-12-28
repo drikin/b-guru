@@ -263,6 +263,8 @@ data class Capabilities(val scopes: List<String> = emptyList(), val features: Fe
         val mutedWords: String? = null,
         /** 人のミュート（POST で入れる・DELETE で外す。`:id` を置き換える。一覧は muted-words の GET の users）。無い（古いサーバ・アプリの鍵でない）ならボタンを出さない（2026-11-25）。 */
         val mutedUsers: String? = null,
+        /** 🔕 投稿ごと (POST / DELETE "/api/agent/posts/{id}/mute"). */
+        val threadMute: String? = null,
         val mentions: String? = null,
         /** 部活一覧の自分の順番（GET で順番、PUT { order } で置き換え。サーバに保存して全端末で同じ）。無い（古いサーバ）なら並べ替えを出さない（2026-11-09）。 */
         val clubOrder: String? = null,
@@ -284,7 +286,13 @@ data class Capabilities(val scopes: List<String> = emptyList(), val features: Fe
         val imageMaxSide: Int? = null,
         /** 🐶 the server's Beagle (さくらの AI Engine) answers @ビーグル: POST beagle/ask. */
         val beagleServer: Boolean? = null,
+        /** 🐶 読んでいない間のまとめ (POST { after_id }); absent or null → not offered. */
+        val catchup: String? = null,
+        val catchupMin: Int? = null,
     )
+    val catchupPath get() = features?.chat?.catchup?.takeIf { it.startsWith("/api/") }
+    val catchupMin get() = features?.chat?.catchupMin ?: ChatCatchup.DEFAULT_MIN
+    val canMuteThreads get() = features?.posts?.threadMute != null
     val canAskBeagle get() = features?.chat?.beagleServer ?: false
     val canSend get() = features?.chat?.send ?: false
     val canEdit get() = features?.chat?.editOwn ?: false
@@ -653,7 +661,10 @@ data class PostPoll(
 @Serializable data class MemberProfileResponse(val profile: MemberProfile)
 @Serializable data class MyAvatarResponse(val avatar: String, val custom: Boolean = false)
 @Serializable data class PostListResponse(val posts: List<Post> = emptyList(), val nextCursor: String? = null)
-@Serializable data class ThreadResponse(val post: Post, val replies: List<Post> = emptyList())
+@Serializable data class ThreadResponse(val post: Post, val replies: List<Post> = emptyList(), val notify: ThreadNotify? = null)
+/** Whether further replies to a post reach this member (its author, and everyone who replied) and whether they turned it off. */
+@Serializable data class ThreadNotify(val following: Boolean = false, val muted: Boolean = false)
+@Serializable data class CatchupResponse(val text: String)
 @Serializable data class PublishResponse(val post: Post)
 @Serializable data class UploadResponse(val urls: List<String> = emptyList())
 @Serializable data class ClubInfo(val key: String, val name: String)
