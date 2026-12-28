@@ -62,6 +62,8 @@ export function buildPushPayload(
     ...(ids.messageId != null ? { message_id: ids.messageId } : {}),
     ...(ids.postId != null ? { post_id: ids.postId } : {}),
     ...(ids.replyId != null ? { reply_id: ids.replyId } : {}),
+    // Android は aps が届かないので、文言はこれで決める。
+    ...(ids.about ? { about: ids.about } : {}),
   };
 }
 
@@ -128,7 +130,7 @@ const SEND_CONCURRENCY = 20;
 /** Per recipient + kind: one push per THROTTLE_MS (a burst of mentions becomes one). */
 const THROTTLE_MS = 20_000;
 const lastPushed = new Map<string, number>();
-export function throttled(email: string, kind: PushKind | `reply:${number}`, now = Date.now()): boolean {
+export function throttled(email: string, kind: PushKind | `reply:${number}` | `reply-id:${number}` | `timeline_mention:${string}`, now = Date.now()): boolean {
   const key = `${kind}:${email}`;
   const prev = lastPushed.get(key);
   if (prev !== undefined && now - prev < THROTTLE_MS) return true;
@@ -235,7 +237,7 @@ export async function pushChatMessage(m: { id: number; body: string }, authorEma
  *  - 投稿そのものの @（返信ではない）は「新しい投稿」の形で送る（いまのアプリが本文を出して投稿を開ける形） */
 export async function pushPersonalNotification(
   recipientEmail: string,
-  n: { type: string; isActor: boolean; postId: number | null; replyId: number | null },
+  n: { type: string; isActor: boolean; postId: number | null; replyId: number | null; actorId?: string | null },
   opts: { follow?: boolean } = {}
 ): Promise<number> {
   if (!pushEnabled() || (n.type !== "reply" && n.type !== "mention") || n.isActor) return 0;
@@ -243,7 +245,16 @@ export async function pushPersonalNotification(
   const quiet = !!opts.follow && !mention && isQuietHourJst();
   const devices = (await activePushDevices([recipientEmail])).filter((d) => !(quiet && d.quietHours));
   if (devices.length === 0) return 0;
-  if (throttled(recipientEmail.trim().toLowerCase(), `reply:${n.postId ?? 0}`)) return 0;
+  const to = recipientEmail.trim().toLowerCase();
+  if (mention) {
+    // 同じ返信をもう「返信」として鳴らしていたら、重ねない（投稿者が @ でも呼ばれたとき）。
+    if (n.replyId != null && throttled(to, `reply-id:${n.replyId}`)) return 0;
+    // 同じ人からの @ は 20 秒に 1 回（文面を変えた連投で鳴らし続けられないように。一覧には全部載る）。続きの知らせとは別に数える。
+    if (throttled(to, `timeline_mention:${n.actorId ?? ""}`)) return 0;
+  } else {
+    if (throttled(to, `reply:${n.postId ?? 0}`)) return 0;
+    if (n.replyId != null) throttled(to, `reply-id:${n.replyId}`);
+  }
   if (mention && n.replyId == null) {
     return deliver(devices, buildPushPayload("timeline_new", { postId: n.postId, about: "mention" }), `post-${n.postId}`);
   }
@@ -254,12 +265,14 @@ export async function pushPersonalNotification(
 
 /** A new timeline post: to every device that chose timeline notifications, except the
  *  author's. Quiet hours hold it like a chat message; at most one per 20 s per member. */
-export async function pushNewPost(postId: number, authorEmail: string): Promise<number> {
+export async function pushNewPost(postId: number, authorEmail: string, alreadyTold: string[] = []): Promise<number> {
   if (!pushEnabled()) return 0;
   const author = authorEmail.trim().toLowerCase();
   const quiet = isQuietHourJst();
+  // alreadyTold: この投稿の @ で呼ばれて、もう鳴らした人。
+  const told = new Set(alreadyTold.map((e) => e.trim().toLowerCase()));
   const devices = (await activePushDevices(null)).filter(
-    (d) => d.notifyTimeline && d.email !== author && !(quiet && d.quietHours)
+    (d) => d.notifyTimeline && d.email !== author && !told.has(d.email) && !(quiet && d.quietHours)
   );
   const candidates = [...new Set(devices.map((d) => d.email))];
   // NG ワード (2026-10-29): not to members whose timeline hides this post. Checked before the

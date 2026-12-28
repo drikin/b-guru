@@ -6085,6 +6085,11 @@ export default function Home() {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, [chatSideOn, loadChat]);
 
+  // 🐶 まとめの帯は、チャットを離れたら消す（戻ったときは既読なのに「読んでいない発言が 25 件」と出ていた。離れ方はいくつもある）。
+  useEffect(() => {
+    if (!chatView && !chatSideOn) setChatCatchup(null);
+  }, [chatView, chatSideOn]);
+
   // Open the chat window (fresh history + mark read).
   const openChat = useCallback(() => {
     setActiveNav((n) => (CENTER_NAVS.includes(n) ? n : "feed")); // チャットは中央の枠にだけ出る（ネタ帳などからはタイムラインへ）
@@ -6127,7 +6132,6 @@ export default function Home() {
 
   // Close the chat window (messages kept so reopening is instant).
   const closeChat = useCallback(() => {
-    setChatCatchup(null);
     chatViewRef.current = false;
     setChatView(false);
     setChatMention(null);
@@ -13884,7 +13888,8 @@ export default function Home() {
                         postId={threadPost.id}
                         // 返信したばかりなら、もう知らせる側（次に開くまで待たせない）。
                         notify={{ ...threadNotify.n, following: threadNotify.n.following || threadReplies.some((r) => r.isAuthor && r.id > 0) }}
-                        onChange={(n) => setThreadNotify({ postId: threadPost.id, n })}
+                        // 保存中に別の投稿へ移っていたら、そちらのボタンは変えない。
+                        onChange={(n) => setThreadNotify((prev) => (prev?.postId === threadPost.id ? { postId: threadPost.id, n } : prev))}
                       />
                     )}
                   </Group>

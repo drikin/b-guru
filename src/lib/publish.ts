@@ -21,6 +21,8 @@ import { setPostClub } from "@/lib/posts";
 // If the same author posts the exact same text + parentId within 30 seconds,
 // return the previously created post instead of creating a duplicate.
 const DEDUP_WINDOW = 30_000;
+/** 1 つの投稿の @ でスマホを鳴らす人数の安全弁（超えた分はお知らせの一覧にだけ載る）。 */
+export const MENTION_PUSH_MAX = 20;
 const recentPosts = new Map<string, { at: number; post: any }>();
 
 export interface PublishBody {
@@ -39,6 +41,12 @@ export interface PublishBody {
 // Chat photos (chat-…) are deleted after 24 h, so a post may not borrow one.
 export const LOCAL_IMAGE_RE = /^\/api\/media\/(?!chat-)[A-Za-z0-9._-]+$/;
 
+async function rootPostId(id: number): Promise<number> {
+  if (!Number.isInteger(id) || id > 2147483647) return id;
+  const r = await pool.query(`SELECT parent_id FROM posts WHERE id = $1`, [id]);
+  return r.rows[0]?.parent_id ?? id;
+}
+
 export async function publishPost(
   email: string,
   body: PublishBody,
@@ -46,8 +54,10 @@ export async function publishPost(
 ): Promise<{ status: number; body: any }> {
   const text = (body.text ?? "").toString().trim();
   const rawImages = Array.isArray(body.images) ? body.images : [];
+  // 返信の id を渡されたら、その最初の投稿への返信にする（agent-write.ts と同じ。画面は最初の投稿しか渡さないが、
+  // 直接呼ばれると、どこにも出ない返信や、🔕 をすり抜ける知らせができていた）。
   const parentId =
-    typeof body.parentId === "number" && body.parentId > 0 ? body.parentId : null;
+    typeof body.parentId === "number" && body.parentId > 0 ? await rootPostId(body.parentId) : null;
   const isWhisper = body.whisper === true;
   // At most one video: only accept a non-empty string; anything else → null.
   const videoUrl =
@@ -188,7 +198,7 @@ export async function publishPost(
     // to hold every post that long. Posts without "@" skip it entirely.
     // Replies also go to the members who replied to the same post before (lib/thread-follow.ts);
     // whispers don't.
-    void notifyMentionsAndFollowers({ text, email, authorName, postId: post.id, parentId, isWhisper });
+    const told = notifyMentionsAndFollowers({ text, email, authorName, postId: post.id, parentId, isWhisper });
 
     // Push a live "timeline changed" signal to connected clients.
     // Include the author's OPAQUE user id (never the email — this payload is
@@ -232,7 +242,8 @@ export async function publishPost(
         excludeEmail: email,
       }).catch(() => {});
       // The apps: a new post (not a comment) to members who turned timeline notifications on.
-      if (isRoot) void pushNewPost(post.id, email).catch((pe) => console.error("pushNewPost:", (pe as any)?.message));
+      // Those named with @ in it got their own notification: not twice.
+      if (isRoot) void told.then((m) => pushNewPost(post.id, email, m)).catch((pe) => console.error("pushNewPost:", (pe as any)?.message));
     }
 
     // Record in dedup map so a double-submit within 30s returns this post.
@@ -252,7 +263,7 @@ export async function publishPost(
   }
 }
 
-/** 応答のあとに送る知らせ: @ で呼ばれた人 → その投稿に返信したことのある人（@ の人は除く）。 */
+/** 応答のあとに送る知らせ（失敗しても投げない。@ で鳴らした人を返す）: @ で呼ばれた人 → その投稿に返信したことのある人（@ の人は除く）。 */
 export async function notifyMentionsAndFollowers(p: {
   text: string;
   email: string;
@@ -260,7 +271,7 @@ export async function notifyMentionsAndFollowers(p: {
   postId: number;
   parentId: number | null;
   isWhisper?: boolean;
-}): Promise<void> {
+}): Promise<string[]> {
   let mentioned: string[] = [];
   if (p.text.includes("@")) {
     try {
@@ -270,11 +281,12 @@ export async function notifyMentionsAndFollowers(p: {
     }
   }
   // うなる（ささやき）は続きとして知らせない。
-  if (!p.parentId || p.isWhisper) return;
+  if (!p.parentId || p.isWhisper) return mentioned.slice(0, MENTION_PUSH_MAX);
   await notifyFollowers(
     { rootId: p.parentId, replyId: p.postId, actorEmail: p.email, actorName: p.authorName, text: p.text },
     mentioned
   );
+  return mentioned;
 }
 
 /** @name / @[Full Name] → notification for each paid member it names. Names are matched
@@ -317,7 +329,8 @@ async function notifyMentions(
       replyId: parentId ? postId : null,
       text: text.length > 60 ? text.slice(0, 57) + "…" : text,
       // うなるは静かに（一覧には載る。スマホは鳴らさない）。
-      silent: isWhisper,
+      // 1 つの投稿で鳴らすのは MENTION_PUSH_MAX 人まで（名前を並べて全員を鳴らせないように）。
+      silent: isWhisper || notified.size > MENTION_PUSH_MAX,
     });
   }
   return [...notified];

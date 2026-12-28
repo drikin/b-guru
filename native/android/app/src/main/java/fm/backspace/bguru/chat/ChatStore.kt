@@ -142,7 +142,8 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
             r.message.id > cursor && r.message.id > 0 && !r.message.isAuthor && !r.message.isNotice && r.message.kind != "shogi"
         } ?: return
         unreadMarkerId = first.message.id
-        val unread = rows.count { it.message.id > cursor && !it.message.isAuthor && !it.message.isNotice && it.message.kind != "shogi" }
+        // The same messages the server counts (chat-catchup.ts): members' own words, not ☗ cards or 🐶 answers.
+        val unread = rows.count { it.message.id > cursor && !it.message.isAuthor && it.message.kind == null }
         catchup = ChatCatchup.offer(cursor, first.message.id, unread, capabilities?.catchupMin ?: ChatCatchup.DEFAULT_MIN)
         openPendingSince = null
         openSeq += 1

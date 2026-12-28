@@ -104,7 +104,8 @@ final class ChatStore {
             r.message.id > cursor && r.message.id > 0 && !r.message.isAuthor && !r.message.isNotice
         }) else { return }
         unreadMarkerId = first.message.id
-        let unread = rows.count { $0.message.id > cursor && !$0.message.isAuthor && !$0.message.isNotice }
+        // The same messages the server counts (chat-catchup.ts): members' own words, not ☗ cards or 🐶 answers.
+        let unread = rows.count { $0.message.id > cursor && !$0.message.isAuthor && $0.message.kind == nil }
         catchup = ChatCatchup.offer(afterId: cursor, markerId: first.message.id, unread: unread, min: capabilities?.catchupMin ?? ChatCatchup.defaultMin)
         openPendingSince = nil
         openSeq += 1

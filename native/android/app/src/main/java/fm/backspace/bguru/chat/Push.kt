@@ -183,7 +183,7 @@ object Push {
         val api = session.api ?: session.savedToken()?.let(::ApiClient) ?: return
 
         var title = PushContent.defaultTitle(kind)
-        var text = PushContent.defaultText(kind)
+        var text = PushContent.defaultText(kind, data["about"])
         if (messageId != null) {
             runBlocking {
                 withTimeoutOrNull(8000) { runCatching { api.chatMessage(messageId) }.getOrNull() }
@@ -542,7 +542,8 @@ object PushContent {
         else -> "B-guru チャット"
     }
 
-    fun defaultText(kind: String) = when (kind) {
+    /** [about] (2026-12-28): why a reply came — "follow" (a post I replied to too) or "mention". */
+    fun defaultText(kind: String, about: String? = null) = if (about == "mention") "あなたへのメンションがあります" else when (kind) {
         "chat_mention" -> "あなたへのメンションがあります"
         "chat_new" -> "新着メッセージがあります"
         TIMELINE_NEW -> "新しい投稿があります"
@@ -551,7 +552,7 @@ object PushContent {
         OFFKAI_START -> "オフ会が始まりました。チャットの 🍻 から聞けます"
         DM -> DMLogic.FALLBACK_TEXT
         GDM -> GDMLogic.FALLBACK_TEXT
-        else -> "返信がありました"
+        else -> if (about == "follow") "あなたも返信した投稿に返信がありました" else "あなたの投稿に返信がありました"
     }
 
     /** With the game (read with this device's token) the names; without it the generic line. */

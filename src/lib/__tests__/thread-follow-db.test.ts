@@ -14,10 +14,11 @@ vi.mock("../apns", () => ({
   },
 }));
 let quietHours = false;
+let timelineOn: string[] = []; // 「タイムラインの新着」をオンにした人
 vi.mock("../push-devices", () => ({
   pushDeviceOwners: async () => [],
   activePushDevices: async (emails: string[] | null) =>
-    (emails ?? []).map((email) => ({ email, apnsToken: email, environment: "production", notifyMode: "all", quietHours, notifyTimeline: false })),
+    (emails ?? timelineOn).map((email) => ({ email, apnsToken: email, environment: "production", notifyMode: "all", quietHours, notifyTimeline: true })),
   markPushSent: async () => {},
   removePushDevice: async () => {},
 }));
@@ -87,6 +88,7 @@ d("返信した人にも続きを知らせる（DB）", () => {
     m.push.__resetThrottleForTests();
     pushed.length = 0;
     quietHours = false;
+    timelineOn = [];
     ghostDown = false;
   });
   afterAll(async () => {
@@ -185,6 +187,51 @@ d("返信した人にも続きを知らせる（DB）", () => {
     await sql(`INSERT INTO posts (author_email, author_name, text, parent_id, is_whisper) VALUES ('system@backspace.fm', 'ビーグル', 'わん', $1, true)`, [root]);
     await sql(`INSERT INTO muted_users (email, muted_email) VALUES ($1, $2)`, [ANN, CAT]);
     expect(await got(await say(CAT, "d", root))).toEqual(["bob:reply", "root:reply"]);
+  });
+
+  it("返信の id を親に渡しても、最初の投稿への返信になる（🔕 をすり抜けない）", async () => {
+    const root = await say(ROOT, "a");
+    const rep = await say(ANN, "b", root);
+    await m.tf.setThreadMutedApi(ANN, String(root), true);
+    const id = await say(BOB, "c", rep);
+    expect((await sql(`SELECT parent_id FROM posts WHERE id = $1`, [id])).rows[0].parent_id).toBe(root);
+    expect(await got(id)).toEqual(["root:reply"]);
+  });
+
+  it("@ の連投で鳴らし続けられない（投稿をまたいで 20 秒に 1 回、一覧には全部載る）", async () => {
+    for (let i = 0; i < 3; i++) await got(await say(ROOT, "@ann ねえ"));
+    expect(pushed.filter((p) => p.to === ANN)).toHaveLength(1);
+    expect((await m.notif.listNotifications(ANN)).filter((n) => n.type === "mention")).toHaveLength(3);
+  });
+
+  it("続きの直後 20 秒以内の @ も鳴る（続きの枠に飲まれない）。投稿者が @ でも呼ばれたら 1 回", async () => {
+    const root = await say(ROOT, "a");
+    await got(await say(ANN, "b", root));
+    await got(await say(BOB, "c", root));
+    pushed.length = 0;
+    const id = await say(CAT, "@ann @root これ", root);
+    await got(id);
+    expect(pushed.filter((p) => p.to === ANN).map((p) => p.payload.about)).toEqual(["mention"]);
+    m.push.__resetThrottleForTests();
+    pushed.length = 0;
+    await got(await say(CAT, "@root もう一度", root));
+    expect(pushed.filter((p) => p.to === ROOT)).toHaveLength(1);
+  });
+
+  it("新着もオンの人が投稿の @ で呼ばれても 1 回。ほかの人には新着として届く", async () => {
+    timelineOn = [ANN, BOB, ROOT];
+    await got(await say(ROOT, "@ann 見て"));
+    expect(pushed.map((p) => p.to).sort()).toEqual([ANN, BOB].sort());
+  });
+
+  it("投稿が消えたら、返信した人のお知らせからも消える", async () => {
+    const root = await say(ROOT, "a");
+    await say(ANN, "b", root);
+    await got(await say(BOB, "c", root));
+    expect(await m.notif.countUnreadNotifications(ANN)).toBe(1);
+    const { deletePost } = await import("../posts");
+    expect((await deletePost(root, ROOT)).ok).toBe(true);
+    expect(await m.notif.countUnreadNotifications(ANN)).toBe(0);
   });
 
   it("静かな時間: 続きは鳴らさず一覧に載る。自分の投稿への返信は今までどおり鳴る", async () => {

@@ -36,7 +36,7 @@ export interface Notification {
 /**
  * Create a notification. Caller should ensure the notification is meaningful
  * (e.g. a reply to someone else's post). Idempotent-ish: dedupes consecutive
- * identical (user, type, replyId) entries so spamming replies/ likes doesn't
+ * identical (user, type, postId, replyId) entries so spamming replies/ likes doesn't
  * flood the same user.
  *
  * NOTE: the INPUT keeps `userEmail` / `actorEmail` — the DB stores emails and
@@ -68,9 +68,10 @@ export async function createNotification(input: {
     `SELECT id FROM notifications
      WHERE user_email = $1 AND type = $2 AND actor_email = $3
        AND (reply_id IS NOT DISTINCT FROM $4)
+       AND (post_id IS NOT DISTINCT FROM $5)
        AND read_at IS NULL
      LIMIT 1`,
-    [input.userEmail, input.type, input.actorEmail, input.replyId ?? null]
+    [input.userEmail, input.type, input.actorEmail, input.replyId ?? null, input.postId ?? null]
   );
   if (dup.rows.length > 0) {
     const r = dup.rows[0];

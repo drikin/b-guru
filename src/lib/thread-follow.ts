@@ -40,21 +40,20 @@ export async function notifyFollowers(
   p: { rootId: number; replyId: number; actorEmail: string; actorName: string | null; text: string },
   mentioned: string[] = []
 ): Promise<void> {
-  try {
-    for (const userEmail of followTargets(await threadFollowers(p.rootId), p.actorEmail, mentioned)) {
-      await createNotification({
-        userEmail,
-        type: "reply",
-        actorEmail: p.actorEmail,
-        actorName: p.actorName,
-        postId: p.rootId,
-        replyId: p.replyId,
-        text: p.text.length > 60 ? p.text.slice(0, 57) + "…" : p.text,
-        follow: true,
-      });
-    }
-  } catch (e) {
-    console.error("follower notify error:", (e as Error)?.message);
+  const fail = (e: unknown) => console.error("follower notify error:", (e as Error)?.message);
+  const targets = followTargets(await threadFollowers(p.rootId).catch((e) => (fail(e), [])), p.actorEmail, mentioned);
+  for (const userEmail of targets) {
+    // 1 人ずつ: だれかの分が失敗しても、残りの人には届ける。
+    await createNotification({
+      userEmail,
+      type: "reply",
+      actorEmail: p.actorEmail,
+      actorName: p.actorName,
+      postId: p.rootId,
+      replyId: p.replyId,
+      text: p.text.length > 60 ? p.text.slice(0, 57) + "…" : p.text,
+      follow: true,
+    }).catch(fail);
   }
 }
 

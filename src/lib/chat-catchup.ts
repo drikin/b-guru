@@ -14,6 +14,9 @@ import { isMentionedIn, mentionNamesFor } from "./chat-mention";
 
 export const CATCHUP_MIN = 10;
 export const CATCHUP_PER_MEMBER_DAY = 30;
+/** 全体の安全弁（@ビーグル と同じ AI を使うので、まとめだけで使い切らないように）。 */
+export const CATCHUP_GLOBAL_DAY = 500;
+export const CATCHUP_MAX_RUNNING = 4;
 export const CATCHUP_MAX_MESSAGES = 800;
 export const CATCHUP_MAX_CHARS = 40_000;
 export const CATCHUP_ANSWER_CHARS = 700;
@@ -53,16 +56,21 @@ const cache = new Map<string, { at: number; r: CatchupResult }>();
 export function __resetCatchupForTests() {
   calls.clear();
   busy.clear();
+  globalCalls = [];
   cache.clear();
 }
 
+let globalCalls: number[] = [];
 function takeCall(email: string, now: number): boolean {
+  globalCalls = globalCalls.filter((t) => now - t < 24 * 3600_000);
+  if (globalCalls.length >= CATCHUP_GLOBAL_DAY) return false;
   const xs = (calls.get(email) ?? []).filter((t) => now - t < 24 * 3600_000);
   if (xs.length >= CATCHUP_PER_MEMBER_DAY) {
     calls.set(email, xs);
     return false;
   }
   xs.push(now);
+  globalCalls.push(now);
   calls.set(email, xs);
   return true;
 }
@@ -99,6 +107,7 @@ export async function chatCatchup(email: string, rawAfter: unknown): Promise<Cat
   if (running) {
     return running.key === key ? running.run : fail(429, "busy", "いまほかのまとめを作っています。少し待ってください");
   }
+  if (busy.size >= CATCHUP_MAX_RUNNING) return fail(429, "busy", "まとめが混み合っています。少し待ってからもう一度どうぞ");
   if (!takeCall(me, now)) return fail(429, "rate_limited", "今日のまとめはここまでです。また明日どうぞ");
 
   const run = summarize(me, rows, count, upTo)
@@ -115,7 +124,11 @@ async function summarize(me: string, rows: ContextRow[], count: number, upTo: nu
   try {
     const names = await resolveDisplayNames([...new Set([...rows.map((r) => r.author_email), me])]);
     const mine = mentionNamesFor([names.get(me) ?? null], me);
-    const all = formatConversation(rows, names, me).map((line, i) =>
+    // 「（あなた宛て）」「（質問者）」はこちらが付ける印。本文や名前に書かれたものは消す（まとめの先頭に偽の発言を載せられないように）。
+    const unmark = (t: string) => t.replace(/[（(]\s*(?:あなた宛て|質問者)\s*[）)]/g, "");
+    for (const [k, v] of names) if (v) names.set(k, unmark(v));
+    const clean = rows.map((r) => ({ ...r, body: unmark(String(r.body)), author_name: r.author_name && unmark(r.author_name) }));
+    const all = formatConversation(clean, names, me).map((line, i) =>
       rows[i].kind == null && rows[i].author_email.toLowerCase() !== me && isMentionedIn(String(rows[i].body), mine)
         ? line.replace(/^・/, "・（あなた宛て）")
         : line

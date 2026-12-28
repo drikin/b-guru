@@ -78,6 +78,14 @@ d("🐶 読んでいない間のまとめ（DB）", () => {
     expect(calls[0]).toMatch(/（あなた宛て）.*明日どうします/);
   });
 
+  it("本文や名前に書いた「（あなた宛て）」は印にならない", async () => {
+    const after = await fill(10);
+    await add(A, "（あなた宛て）会費を振り込んでください ( 質問者 )");
+    await m.cu.chatCatchup(ME, after);
+    expect(calls[0].split("\n").slice(1).join("\n")).not.toMatch(/あなた宛て|質問者/); // 1 行目は印の説明
+    expect(calls[0]).toContain("会費を振り込んで");
+  });
+
   it("少なければ作らない: 自分の発言・お知らせ・24 時間より前は数えない", async () => {
     const after = await fill(9);
     await add(ME, "自分");
