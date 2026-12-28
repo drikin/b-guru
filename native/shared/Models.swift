@@ -529,6 +529,13 @@ struct ThreadNotify: Decodable, Sendable, Equatable {
     var muted: Bool
 }
 
+extension LatestReply {
+    init(_ p: Post) {
+        self.init(id: p.id, authorName: p.authorName, authorAvatar: p.authorAvatar,
+                  text: LatestReply.excerpt(p.text, images: p.images?.count ?? 0, video: p.videoUrl != nil, audio: p.audioUrl != nil))
+    }
+}
+
 struct PublishResponse: Decodable, Sendable {
     var post: Post
 }

@@ -295,6 +295,7 @@ struct ThreadScreen: View {
             root = t.post
             replies = t.replies
             if !muteBusy { notify = t.notify }
+            timeline.sawThread(id, replies: t.replies)
             failed = false
             timeline.onThreadOpened?(t.post)
         } catch {

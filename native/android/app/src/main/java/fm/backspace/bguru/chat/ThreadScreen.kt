@@ -90,6 +90,7 @@ fun ThreadScreen(
             root = t.post
             replies = t.replies
             if (!muteBusy) notify = t.notify
+            timeline.sawThread(id, t.replies)
             failed = false
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -147,7 +148,7 @@ fun ThreadScreen(
                 notify = notify?.copy(following = true) // from now on further replies reach me too
                 root = root?.copy(replyCount = (root?.replyCount ?: 0) + 1)
                 // 「うなる」 does not lift the thread: the list keeps its place.
-                if (!whisper) timeline.didPublish(post)
+                timeline.didPublish(post, whisper)
                 listState.animateScrollToItem(replies.size)
             }
         }

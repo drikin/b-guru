@@ -421,6 +421,13 @@ final class TimelineStore {
         }
     }
 
+    /// A thread was read: its post in the list shows those replies (further down, the list is not re-read every minute).
+    func sawThread(_ id: Int, replies: [Post]) {
+        guard let i = posts.firstIndex(where: { $0.id == id }), posts[i].latestReplies != nil else { return }
+        let latest = replies.suffix(LatestReply.shown).map(LatestReply.init)
+        if posts[i].latestReplies != latest { posts[i].latestReplies = latest }
+    }
+
     /// After posting or replying: show it at once (the next refresh confirms it).
     /// うなる (`whisper`): the reply counts but the thread stays where it is (the web's).
     func didPublish(_ post: Post, whisper: Bool = false) {
@@ -430,9 +437,7 @@ final class TimelineStore {
             posts.insert(post, at: 0)
         } else if let i = posts.firstIndex(where: { $0.id == post.parentId }) {
             // nil: an older server — nothing is shown under its posts.
-            posts[i].latestReplies = posts[i].latestReplies?.adding(LatestReply(
-                id: post.id, authorName: post.authorName, authorAvatar: post.authorAvatar,
-                text: LatestReply.excerpt(post.text, images: post.images?.count ?? 0, video: post.videoUrl != nil, audio: post.audioUrl != nil)))
+            posts[i].latestReplies = posts[i].latestReplies?.adding(LatestReply(post))
             if whisper {
                 posts[i].replyCount = (posts[i].replyCount ?? 0) + 1
                 return

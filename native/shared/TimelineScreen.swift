@@ -457,6 +457,7 @@ private struct LatestReplies: View {
             ForEach(replies) { r in
                 HStack(alignment: .top, spacing: 6) {
                     AvatarView(url: r.authorAvatar, name: r.authorName ?? "", size: 18)
+                        .accessibilityHidden(true)
                     (Text(r.authorName ?? "").font(.app(.caption, weight: .bold)) + Text("  ") + Text(r.text).font(.app(.caption)))
                         .foregroundStyle(.secondary)
                         .lineLimit(2)

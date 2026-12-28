@@ -13,6 +13,8 @@ final class LatestRepliesTests: XCTestCase {
     func testExcerptLikeTheServers() {
         XCTAssertEqual(LatestReply.excerpt("いい\n\nですね  @[柳家 三之助] さん"), "いい ですね @柳家 三之助 さん")
         XCTAssertEqual(LatestReply.excerpt(String(repeating: "🐶", count: 300)).count, LatestReply.maxChars + 1)
+        XCTAssertEqual(LatestReply.excerpt("**いい** `code` [リンク](https://x.example)"), "いい code リンク")
+        XCTAssertEqual([r(1)].editing(id: 1, text: "").map(\.text), ["📷 写真"])
         XCTAssertEqual(LatestReply.excerpt(" ", images: 1), "📷 写真")
         XCTAssertEqual(LatestReply.excerpt("", video: true), "🎬 動画")
         XCTAssertEqual(LatestReply.excerpt("", audio: true), "🎵 音声")

@@ -504,7 +504,7 @@ class TimelineStore(
         post.parentId?.let { root ->
             patch(root) { r ->
                 r.copy(latestReplies = r.latestReplies?.map {
-                    if (it.id == post.id) it.copy(text = LatestReply.excerpt(post.text, post.images.size, post.videoUrl != null, post.audioUrl != null)) else it
+                    if (it.id == post.id) LatestReply.of(post) else it
                 })
             }
         }
@@ -815,11 +815,23 @@ class TimelineStore(
     }
 
     /** After posting or replying: show it at once (the next refresh confirms it). */
-    fun didPublish(post: Post) {
+    /** A thread was read: its post in the list shows those replies. */
+    fun sawThread(id: Long, replies: List<Post>) {
+        val latest = replies.takeLast(LatestReply.SHOWN).map(LatestReply::of)
+        if (posts.any { it.id == id && it.latestReplies != null && it.latestReplies != latest })
+            posts = posts.map { if (it.id == id) it.copy(latestReplies = latest) else it }
+    }
+
+    /** うなる ([whisper]): counts and shows, but the thread stays where it is (the web's). */
+    fun didPublish(post: Post, whisper: Boolean = false) {
         if (post.parentId == null) {
             posts = listOf(post) + posts.filterNot { it.id == post.id }
         } else {
             val root = posts.firstOrNull { it.id == post.parentId } ?: return
+            if (whisper) {
+                posts = posts.map { if (it.id == root.id) it.copy(replyCount = it.replyCount + 1, latestReplies = it.latestReplies?.let { l -> LatestReply.adding(l, post) }) else it }
+                return
+            }
             posts = listOf(root.copy(replyCount = root.replyCount + 1, lastActivityAt = post.createdAt, latestReplies = root.latestReplies?.let { LatestReply.adding(it, post) })) + posts.filterNot { it.id == root.id }
         }
     }

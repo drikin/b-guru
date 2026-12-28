@@ -15,6 +15,7 @@ class LatestRepliesTest {
     @Test fun excerptLikeTheServers() {
         assertEquals("いい ですね @柳家 三之助 さん", LatestReply.excerpt("いい\n\nですね  @[柳家 三之助] さん"))
         assertEquals(LatestReply.MAX_CHARS * 2 + 1, LatestReply.excerpt("🐶".repeat(300)).length)
+        assertEquals("いい code リンク", LatestReply.excerpt("**いい** `code` [リンク](https://x.example)"))
         assertEquals("📷 写真", LatestReply.excerpt(" ", images = 1))
         assertEquals("🎬 動画", LatestReply.excerpt("", video = true))
         assertEquals("🎵 音声", LatestReply.excerpt("", audio = true))

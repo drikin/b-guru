@@ -29,5 +29,9 @@ describe("一覧に見せる最新の返信", () => {
     expect(out.get(10)?.latest_replies).toHaveLength(1);
     expect(out.get(10)?.latest_replies?.[0].author_avatar).toMatch(/^\/api\/avatar\//);
     expect(out.get(12)?.latest_replies).toBeUndefined();
+    // 返信があるのに読んでいない（since_id の取得）: 空の一覧にしない
+    const since = await timelineExtras([rep(20, "z", { replyCount: 5 }), rep(21, "w", { replyCount: 0 })], "me@x.com", parseInclude("latest_replies"));
+    expect(since.get(20)?.latest_replies).toBeUndefined();
+    expect(since.get(21)?.latest_replies).toEqual([]);
   });
 });

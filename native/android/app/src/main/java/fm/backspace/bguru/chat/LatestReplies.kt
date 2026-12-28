@@ -25,11 +25,13 @@ data class LatestReply(val id: Long, val authorName: String? = null, val authorA
         /** How many the list shows (the server sends as many). */
         const val SHOWN = 2
         const val MAX_CHARS = 120
+        /** The marks most used: bold, code, links (the server takes them all away). */
+        private val MARKS = listOf(Regex("""\*\*([^*]+)\*\*"""), Regex("`([^`]+)`"), Regex("""\[([^\]]+)\]\([^)]*\)"""))
         private val NAMED = Regex("""@\[([^\]\n]+)\](?!\()""")
 
-        /** The same as the server's `replyExcerpt` for what was just written here. */
+        /** Close to the server's `replyExcerpt`, for what was just written here. */
         fun excerpt(text: String, images: Int = 0, video: Boolean = false, audio: Boolean = false): String {
-            val t = NAMED.replace(text) { "@" + it.groupValues[1] }.replace(Regex("\\s+"), " ").trim()
+            val t = MARKS.fold(NAMED.replace(text) { "@" + it.groupValues[1] }) { s, m -> m.replace(s) { it.groupValues[1] } }.replace(Regex("\\s+"), " ").trim()
             if (t.isNotEmpty()) {
                 if (t.codePointCount(0, t.length) <= MAX_CHARS) return t
                 return t.substring(0, t.offsetByCodePoints(0, MAX_CHARS)) + "…"
@@ -39,8 +41,9 @@ data class LatestReply(val id: Long, val authorName: String? = null, val authorA
 
         /** A reply just sent: the newest, the oldest shown goes. */
         fun adding(list: List<LatestReply>, p: Post): List<LatestReply> =
-            (list.filterNot { it.id == p.id } + LatestReply(p.id, p.authorName, p.authorAvatar,
-                excerpt(p.text, p.images.size, p.videoUrl != null, p.audioUrl != null))).takeLast(SHOWN)
+            (list.filterNot { it.id == p.id } + of(p)).takeLast(SHOWN)
+
+        fun of(p: Post) = LatestReply(p.id, p.authorName, p.authorAvatar, excerpt(p.text, p.images.size, p.videoUrl != null, p.audioUrl != null))
     }
 }
 

@@ -75,7 +75,8 @@ export async function timelineExtras(
     if (reactions && include.reactions) e.reactions = reactions.get(p.id) ?? [];
     if (readIds) e.unread = !p.isAuthor && !read.has(p.id);
     if (replyCounts && !p.parentId) e.unread_replies = replyCounts.get(p.id) ?? 0;
-    if (include.latestReplies && !p.parentId) e.latest_replies = latestReplies(p.replies as FeedPost[] | undefined, toProxiedAvatar);
+    // since_id の取得（agent-posts-since.ts）は返信を読まない: 「返信なし」と取り違えないように、その時は付けない。
+    if (include.latestReplies && !p.parentId && (p.replies || !p.replyCount)) e.latest_replies = latestReplies(p.replies as FeedPost[] | undefined, toProxiedAvatar);
     if (include.display) {
       e.display = computePostDisplay(
         { text: p.text, images: p.images, url_preview: p.urlPreview, club: p.club, reactions: reactions?.get(p.id) ?? [] },

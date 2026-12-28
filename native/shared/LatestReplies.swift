@@ -12,9 +12,13 @@ struct LatestReply: Codable, Identifiable, Equatable, Sendable {
     static let shown = 2
     static let maxChars = 120
 
-    /// The same as the server's `replyExcerpt` for what was just written here (the next refresh brings the server's).
+    /// Close to the server's `replyExcerpt`, for what was just written here (the next refresh brings the server's).
     static func excerpt(_ text: String, images: Int = 0, video: Bool = false, audio: Bool = false) -> String {
         let t = text.replacingOccurrences(of: #"@\[([^\]\n]+)\](?!\()"#, with: "@$1", options: .regularExpression)
+            // The marks most used (the server takes them all away).
+            .replacingOccurrences(of: #"\*\*([^*]+)\*\*"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"`([^`]+)`"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"\[([^\]]+)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
         if !t.isEmpty { return t.count > maxChars ? String(t.prefix(maxChars)) + "…" : t }
         return images > 0 ? "📷 写真" : video ? "🎬 動画" : audio ? "🎵 音声" : ""
@@ -31,7 +35,8 @@ extension [LatestReply] {
         map { r in
             guard r.id == id else { return r }
             var q = r
-            q.text = LatestReply.excerpt(text)
+            // Emptied: it has a photo or another attachment (a reply with nothing cannot be saved).
+            q.text = LatestReply.excerpt(text, images: 1)
             return q
         }
     }
