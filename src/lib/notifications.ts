@@ -7,6 +7,7 @@ import { emailToUserId, emailToUserIds } from "./user";
 import { emitPersonal } from "./personal-live";
 import { pushPersonalNotification, syncRead } from "./push-notify";
 import { isMutedFor } from "./muted-words";
+import { isThreadMuted } from "./thread-follow";
 
 /**
  * A notification as serialized to the client.
@@ -25,6 +26,8 @@ export interface Notification {
   isActor: boolean;
   postId: number | null;
   replyId: number | null;
+  /** type "reply": 自分の投稿への返信か（false = 自分も返信した投稿の続き。2026-12-28）。 */
+  onOwnPost?: boolean;
   text: string;
   readAt: string | null;
   createdAt: string;
@@ -48,12 +51,18 @@ export async function createNotification(input: {
   postId?: number | null;
   replyId?: number | null;
   text: string;
+  /** 返信した人への続きの知らせ（lib/thread-follow.ts）。静かな時間はプッシュしない（一覧には載る）。 */
+  follow?: boolean;
+  /** 一覧に載せるだけで、プッシュはしない（うなるの中の @）。 */
+  silent?: boolean;
 }): Promise<Notification | null> {
   // NG ワード (drikin 2026-10-29): a reply/mention about a post hidden from the recipient's
   // timeline (the reply itself or the post it answers) is not made at all — no list entry, no push.
   if ((input.type === "reply" || input.type === "mention") && (await isMutedFor(input.userEmail, [input.replyId, input.postId]))) {
     return null;
   }
+  // 🔕 この投稿の続きは知らせない（@ で呼ばれたときは知らせる）。
+  if (input.type === "reply" && input.postId != null && (await isThreadMuted(input.userEmail, input.postId))) return null;
   // De-duplicate: if an identical unread notification already exists, skip.
   const dup = await pool.query(
     `SELECT id FROM notifications
@@ -73,6 +82,7 @@ export async function createNotification(input: {
       isActor: input.actorEmail === input.userEmail,
       postId: input.postId ?? null,
       replyId: input.replyId ?? null,
+      onOwnPost: !input.follow,
       text: input.text,
       readAt: null,
       createdAt: "",
@@ -101,14 +111,15 @@ export async function createNotification(input: {
     isActor: r.actor_email === input.userEmail,
     postId: r.post_id,
     replyId: r.reply_id,
+    onOwnPost: !input.follow,
     text: r.text,
     readAt: r.read_at ? new Date(r.read_at).toISOString() : null,
     createdAt: new Date(r.created_at).toISOString(),
   };
   // Personal stream (native clients): only the recipient's listeners get it.
   emitPersonal(input.userEmail, { type: "notification", notification: created });
-  // APNs (iPhone/iPad): replies to your posts. No-op until APNs is configured.
-  void pushPersonalNotification(input.userEmail, created).catch((e) =>
+  // APNs / FCM: replies (your posts, and posts you replied to) and @mentions. No-op until configured.
+  if (!input.silent) void pushPersonalNotification(input.userEmail, created, { follow: input.follow }).catch((e) =>
     console.error("notification push:", (e as Error)?.message)
   );
   return created;
@@ -121,7 +132,9 @@ export const RETIRED_NOTIFICATION_TYPES = ["like", "favorite"];
 /** List notifications for a user, newest first. */
 export async function listNotifications(userEmail: string): Promise<Notification[]> {
   const res = await pool.query(
-    `SELECT * FROM notifications WHERE user_email = $1 AND type <> ALL($2::text[]) ORDER BY id DESC LIMIT 50`,
+    `SELECT n.*, (p.id IS NULL OR lower(p.author_email) = lower(n.user_email)) AS on_own_post
+       FROM notifications n LEFT JOIN posts p ON p.id = n.post_id
+      WHERE n.user_email = $1 AND n.type <> ALL($2::text[]) ORDER BY n.id DESC LIMIT 50`,
     [userEmail, RETIRED_NOTIFICATION_TYPES]
   );
   const rows = res.rows;
@@ -139,6 +152,7 @@ export async function listNotifications(userEmail: string): Promise<Notification
       isActor: r.actor_email === userEmail,
       postId: r.post_id,
       replyId: r.reply_id,
+      onOwnPost: r.on_own_post !== false,
       text: r.text,
       readAt: r.read_at ? new Date(r.read_at).toISOString() : null,
       createdAt: new Date(r.created_at).toISOString(),

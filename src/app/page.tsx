@@ -50,6 +50,8 @@ import { mdToHtml } from "@/lib/md";
 import { computeNextKbdId } from "@/lib/kbd-nav";
 import { createLatestOnly } from "@/lib/latest-only";
 import { mergeLoadedReplies, settleReply } from "@/lib/thread-replies";
+import { ChatCatchup, catchupOffer, type CatchupOffer } from "@/components/ChatCatchup";
+import { ThreadMuteButton, type ThreadNotify } from "@/components/ThreadMuteButton";
 import { orderClubKeys } from "@/lib/club-order";
 import { notifJumpClub } from "@/lib/notif-jump";
 import {
@@ -5400,6 +5402,8 @@ export default function Home() {
   const [threadPost, setThreadPost] = useState<FeedPost | null>(null);
   const [threadReplies, setThreadReplies] = useState<FeedPost[]>([]);
   const [threadLoading, setThreadLoading] = useState(false);
+  // 🔕 この投稿の続きを知らせるか（投稿者と返信した人だけ。サーバの返事が来るまで null）。
+  const [threadNotify, setThreadNotify] = useState<{ postId: number; n: ThreadNotify } | null>(null);
   // 遅い通信で、閉じた後や次の投稿を開いた後に届いた返事が画面を変えないようにする
   // （戻ったのに投稿がひとりでに開き直していた、2026-12-25）。閉じるときは必ず leaveThread を通す。
   const [threadLoad] = useState(createLatestOnly);
@@ -5923,6 +5927,7 @@ export default function Home() {
   const bmInFlightRef = useRef<Set<number>>(new Set());
   const [chatMessages, setChatMessages] = useState<ChatRow[]>([]);
   const [chatUnread, setChatUnread] = useState(0);
+  const [chatCatchup, setChatCatchup] = useState<CatchupOffer | null>(null);
   // True while the first chat fetch of a given open is in flight. Without this
   // the view rendered "まだメッセージはありません" during the wait, so a slow
   // fetch (media-saturated connection) looked like an empty/broken chat.
@@ -6052,6 +6057,9 @@ export default function Home() {
       //   確定済みと重なった pending は、POST 応答 / SSE の reconcileChat が片付ける。
       setChatMessages((prev) => [...(d.messages ?? []), ...prev.filter((m) => m.id < 0)]);
       if (open) {
+        // 🐶 未読が多いまま開いたら「まとめ」を出せるようにする（既読にする前の位置から。読み込み直しでは消さない）。
+        const offer = catchupOffer(d);
+        if (offer) setChatCatchup(offer);
         setChatUnread(0);
         fetch("/api/chat/read", { method: "POST" }).then((r) => r.text()).catch(() => {}); // 応答を読み切る（読まないと接続が開いたままに見える）
       } else {
@@ -6119,6 +6127,7 @@ export default function Home() {
 
   // Close the chat window (messages kept so reopening is instant).
   const closeChat = useCallback(() => {
+    setChatCatchup(null);
     chatViewRef.current = false;
     setChatView(false);
     setChatMention(null);
@@ -8952,6 +8961,7 @@ export default function Home() {
         if (!r.ok) throw new Error(d.error || "取得失敗");
         if (!current()) return;
         setThreadPost(d.post);
+        setThreadNotify(d.notify ? { postId, n: d.notify } : null);
         setThreadReplies((prev) => mergeLoadedReplies(d.replies ?? [], prev, seeded, sendingRepliesRef.current));
       })
       .catch((err) => { if (current()) setReplyError(err.message); })
@@ -11458,6 +11468,7 @@ export default function Home() {
           <OffkaiPanel />
         </>
       )}
+      {chatCatchup && <ChatCatchup key={chatCatchup.afterId} offer={chatCatchup} onClose={() => setChatCatchup(null)} />}
       {/* Message list (the overlay's layer sits on top of it) */}
       <div style={{ position: "relative", flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       {chatOverlay && !featureTabs && <OverlayLayer />}
@@ -13045,7 +13056,7 @@ export default function Home() {
                       <div style={{ minWidth: 0 }}>
                         <Text size="sm" c="inherit" style={{ wordBreak: "break-word" }}>
                           <b>{n.actorName}</b>
-                          {n.type === "voice_report" ? " が通報しました（ボイスルーム）" : n.type === "reply" ? " があなたの投稿に返信しました" : n.type === "mention" ? " があなたをメンションしました" : " からのお知らせ"}
+                          {n.type === "voice_report" ? " が通報しました（ボイスルーム）" : n.type === "reply" ? (n.onOwnPost === false ? " が、あなたも返信した投稿に返信しました" : " があなたの投稿に返信しました") : n.type === "mention" ? " があなたをメンションしました" : " からのお知らせ"}
                         </Text>
                         {n.text ? (
                           <Text size="xs" c="dimmed" lineClamp={2}>
@@ -13858,16 +13869,25 @@ export default function Home() {
               ) : threadPost ? (
                 /* ---- Thread view: timeline filtered to one post + replies ---- */
                 <Stack gap="md">
-                  <Button
-                    variant="subtle"
-                    size="xs"
-                    onClick={closeThread}
-                    leftSection={<span style={{ fontSize: "0.75rem" }}>←</span>}
-                    mb="xs"
-                    color="gray"
-                  >
-                    タイムラインに戻る
-                  </Button>
+                  <Group justify="space-between" gap="xs" mb="xs">
+                    <Button
+                      variant="subtle"
+                      size="xs"
+                      onClick={closeThread}
+                      leftSection={<span style={{ fontSize: "0.75rem" }}>←</span>}
+                      color="gray"
+                    >
+                      タイムラインに戻る
+                    </Button>
+                    {threadNotify?.postId === threadPost.id && (
+                      <ThreadMuteButton
+                        postId={threadPost.id}
+                        // 返信したばかりなら、もう知らせる側（次に開くまで待たせない）。
+                        notify={{ ...threadNotify.n, following: threadNotify.n.following || threadReplies.some((r) => r.isAuthor && r.id > 0) }}
+                        onChange={(n) => setThreadNotify({ postId: threadPost.id, n })}
+                      />
+                    )}
+                  </Group>
                   {threadLoading ? (
                     <Text c="dimmed">読み込み中…</Text>
                   ) : (

@@ -488,6 +488,16 @@ export async function initSchema() {
     );
     CREATE INDEX IF NOT EXISTS idx_muted_users_muted ON muted_users(muted_email);
 
+    -- 🔕 投稿ごと (2026-12-28): no notifications for further replies to this post. email lowercase.
+    -- @mentions still arrive. lib/thread-follow.ts.
+    CREATE TABLE IF NOT EXISTS thread_mutes (
+      email TEXT NOT NULL,
+      post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (email, post_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_thread_mutes_post ON thread_mutes(post_id);
+
     -- Per-user club pins (snize 2026-10-17): pinned clubs stay at the top of
     -- the sidebar in pin order (pinned_at) instead of moving with activity.
     -- One row per (email, club) only when pinned. Independent of club_visibility.

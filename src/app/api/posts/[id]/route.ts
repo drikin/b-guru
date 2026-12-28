@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getPostThread } from "@/lib/posts";
 import { getSessionEmail } from "@/lib/session";
 import { getMutedWords } from "@/lib/muted-words";
+import { threadNotifyState } from "@/lib/thread-follow";
 import { deleteOwnPost, editOwnPost } from "@/lib/post-actions";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +32,9 @@ export async function GET(
 
   const { post, replies } = await getPostThread(postId, email, await getMutedWords(email));
   if (!post) return NextResponse.json({ error: "投稿が見つかりません" }, { status: 404, headers: NO_CACHE });
-  return NextResponse.json({ post, replies }, { headers: NO_CACHE });
+  // 🔕: この投稿の続きが自分に知らされるか（最初の投稿だけ）。
+  const notify = post.parentId ? null : await threadNotifyState(email, post.id);
+  return NextResponse.json({ post, replies, ...(notify ? { notify } : {}) }, { headers: NO_CACHE });
 }
 
 // DELETE /api/posts/[id] — delete own post（lib/post-actions.ts。アプリ用 API と同じ正本）

@@ -114,6 +114,8 @@ export function toAgentNotificationDto(n: Notification) {
     is_actor: n.isActor,
     post_id: n.postId,
     reply_id: n.replyId,
+    // reply: false = 自分も返信した投稿の続き（自分の投稿への返信ではない）。
+    on_own_post: n.onOwnPost !== false,
     text: n.text,
     read_at: n.readAt,
     created_at: n.createdAt,
@@ -259,6 +261,9 @@ export function agentCapabilities(
         // 🐶 サーバのビーグル（さくらの AI Engine）も答える: アプリはあいさつ・雑談以外を POST beagle/ask { question_id } で
         // すぐ頼む（頼まなくても 10 秒後にサーバが答える）。BEAGLE_SERVER_ENABLED。
         beagle_server: !!opts.beagleServer && can("chat"),
+        // 🐶 読んでいない間のまとめ: POST catchup { after_id } → { text }（本人にだけ。未読が catchup_min 件以上のとき）。
+        catchup: !!opts.beagleServer && app ? "/api/agent/chat/catchup" : null,
+        catchup_min: 10,
         reaction_events: true, // stream: event "chat", action "reactions" { id, reactions }
         // Photos: POST upload (multipart images[]) → urls, then send them as `images`.
         // Resize on the device to a long side of image_max_side px first.
@@ -290,6 +295,8 @@ export function agentCapabilities(
         video: app,
         audio: app,
         max_media_mb: 100,
+        // 🔕 投稿ごと: POST / DELETE（今の状態は GET /api/agent/posts/:id の notify）。
+        thread_mute: app ? "/api/agent/posts/{id}/mute" : null,
         poll: app,
         poll_vote: app,
         poll_edit: app,

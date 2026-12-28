@@ -1,10 +1,12 @@
 import { scheduleBeagleAnswer } from "@/lib/beagle-server";
 import { NextRequest } from "next/server";
 import { getSessionEmail } from "@/lib/session";
+import { catchupEnabledFor } from "@/lib/chat-catchup";
 import {
   CHAT_PAGE_SIZE,
   ChatMessage,
   getLatestChatId,
+  getChatLastReadId,
   getUnreadCount,
   listChatMessages,
   normalizeChatInput,
@@ -38,13 +40,14 @@ export async function GET(req: NextRequest) {
   // Non-integers (limit=abc → NaN) used to reach SQL as `LIMIT NaN` → 500.
   const limitNum = limitRaw ? Number(limitRaw) : CHAT_PAGE_SIZE;
   const limit = Number.isInteger(limitNum) && limitNum > 0 ? limitNum : CHAT_PAGE_SIZE;
-  const [messages, unreadCount, latestId] = await Promise.all([
+  const [messages, unreadCount, latestId, lastReadId] = await Promise.all([
     listChatMessages({ before, limit, viewerEmail: email }),
     getUnreadCount(email),
     getLatestChatId(),
+    getChatLastReadId(email),
   ]);
   return new Response(
-    JSON.stringify({ messages, unreadCount, latestId }),
+    JSON.stringify({ messages, unreadCount, latestId, lastReadId, catchup: catchupEnabledFor(email) }),
     { status: 200, headers: NO_STORE }
   );
 }

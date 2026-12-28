@@ -2,7 +2,8 @@
  *
  * - Chat: members whose name is @mentioned (same matching as the web bark and
  *   the native stream — chat-mention.ts). Never the author.
- * - Personal: a reply to one of your posts (createNotification type "reply").
+ * - Personal: a reply to one of your posts or to a post you replied to, and an @mention in the
+ *   timeline (createNotification types "reply" / "mention"; lib/thread-follow.ts).
  * - Timeline: a new post (not a comment, not a whisper) to devices that chose it.
  *
  * Privacy: the payload carries ids and a generic text only, never the message.
@@ -30,7 +31,7 @@ export function isQuietHourJst(now = new Date()): boolean {
 /** The APNs payload (pure — tested). */
 export function buildPushPayload(
   kind: PushKind,
-  ids: { messageId?: number; postId?: number | null; replyId?: number | null; gameId?: number }
+  ids: { messageId?: number; postId?: number | null; replyId?: number | null; gameId?: number; about?: "mention" | "follow" }
 ) {
   if (kind === "shogi_offer" || kind === "shogi_turn") return buildShogiPayload(kind, ids.gameId ?? 0);
   const alert =
@@ -39,8 +40,16 @@ export function buildPushPayload(
       : kind === "chat_new"
         ? { title: "B-guru チャット", body: "新着メッセージがあります" }
         : kind === "timeline_new"
-          ? { title: "B-guru タイムライン", body: "新しい投稿があります" }
-          : { title: "B-guru", body: "あなたの投稿に返信がありました" };
+          ? { title: "B-guru タイムライン", body: ids.about === "mention" ? "あなたへのメンションがあります" : "新しい投稿があります" }
+          : {
+              title: "B-guru",
+              body:
+                ids.about === "mention"
+                  ? "あなたへのメンションがあります"
+                  : ids.about === "follow"
+                    ? "あなたも返信した投稿に返信がありました"
+                    : "あなたの投稿に返信がありました",
+            };
   return {
     aps: {
       alert,
@@ -119,7 +128,7 @@ const SEND_CONCURRENCY = 20;
 /** Per recipient + kind: one push per THROTTLE_MS (a burst of mentions becomes one). */
 const THROTTLE_MS = 20_000;
 const lastPushed = new Map<string, number>();
-export function throttled(email: string, kind: PushKind, now = Date.now()): boolean {
+export function throttled(email: string, kind: PushKind | `reply:${number}`, now = Date.now()): boolean {
   const key = `${kind}:${email}`;
   const prev = lastPushed.get(key);
   if (prev !== undefined && now - prev < THROTTLE_MS) return true;
@@ -220,16 +229,27 @@ export async function pushChatMessage(m: { id: number; body: string }, authorEma
   return sent;
 }
 
+/** 返信（自分の投稿・自分も返信した投稿）と、タイムラインの @メンション。
+ *  - まとめるのは同じ投稿の中だけ（20 秒に 1 回。別の投稿の返信は落とさない）
+ *  - 続き（follow）は、静かな時間を選んだ端末には送らない。自分の投稿への返信と @ は今までどおり送る
+ *  - 投稿そのものの @（返信ではない）は「新しい投稿」の形で送る（いまのアプリが本文を出して投稿を開ける形） */
 export async function pushPersonalNotification(
   recipientEmail: string,
-  n: { type: string; isActor: boolean; postId: number | null; replyId: number | null }
+  n: { type: string; isActor: boolean; postId: number | null; replyId: number | null },
+  opts: { follow?: boolean } = {}
 ): Promise<number> {
-  if (!pushEnabled() || n.type !== "reply" || n.isActor) return 0;
-  if (throttled(recipientEmail.trim().toLowerCase(), "reply")) return 0;
-  const devices = await activePushDevices([recipientEmail]);
+  if (!pushEnabled() || (n.type !== "reply" && n.type !== "mention") || n.isActor) return 0;
+  const mention = n.type === "mention";
+  const quiet = !!opts.follow && !mention && isQuietHourJst();
+  const devices = (await activePushDevices([recipientEmail])).filter((d) => !(quiet && d.quietHours));
   if (devices.length === 0) return 0;
+  if (throttled(recipientEmail.trim().toLowerCase(), `reply:${n.postId ?? 0}`)) return 0;
+  if (mention && n.replyId == null) {
+    return deliver(devices, buildPushPayload("timeline_new", { postId: n.postId, about: "mention" }), `post-${n.postId}`);
+  }
   if (n.postId != null) notePushed([recipientEmail], `reply:${n.postId}`, n.replyId ?? n.postId);
-  return deliver(devices, buildPushPayload("reply", { postId: n.postId, replyId: n.replyId }), `reply-${n.replyId ?? n.postId}`);
+  const about = mention ? "mention" : opts.follow ? "follow" : undefined;
+  return deliver(devices, buildPushPayload("reply", { postId: n.postId, replyId: n.replyId, about }), `reply-${n.replyId ?? n.postId}`);
 }
 
 /** A new timeline post: to every device that chose timeline notifications, except the

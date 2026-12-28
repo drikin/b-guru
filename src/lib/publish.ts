@@ -4,6 +4,7 @@
 import { cleanDisplayName, resolveDisplayNames } from "@/lib/display-name";
 import { createPost } from "@/lib/posts";
 import { createNotification } from "@/lib/notifications";
+import { notifyFollowers } from "@/lib/thread-follow";
 import { listMembers } from "@/lib/ghost";
 import { resolveAuthorName } from "@/lib/author-name";
 import { pool } from "@/lib/db";
@@ -185,11 +186,9 @@ export async function publishPost(
     // After the response (fire-and-forget): matching needs the whole member list from
     // Ghost (910 members = 10 pages ≈ 1.5 s when its 60 s cache is cold), and it used
     // to hold every post that long. Posts without "@" skip it entirely.
-    if (text.includes("@")) {
-      void notifyMentions(text, email, authorName, post.id).catch((me) =>
-        console.error("mention notify error:", (me as any)?.message)
-      );
-    }
+    // Replies also go to the members who replied to the same post before (lib/thread-follow.ts);
+    // whispers don't.
+    void notifyMentionsAndFollowers({ text, email, authorName, postId: post.id, parentId, isWhisper });
 
     // Push a live "timeline changed" signal to connected clients.
     // Include the author's OPAQUE user id (never the email — this payload is
@@ -253,15 +252,47 @@ export async function publishPost(
   }
 }
 
+/** 応答のあとに送る知らせ: @ で呼ばれた人 → その投稿に返信したことのある人（@ の人は除く）。 */
+export async function notifyMentionsAndFollowers(p: {
+  text: string;
+  email: string;
+  authorName: string | null;
+  postId: number;
+  parentId: number | null;
+  isWhisper?: boolean;
+}): Promise<void> {
+  let mentioned: string[] = [];
+  if (p.text.includes("@")) {
+    try {
+      mentioned = await notifyMentions(p.text, p.email, p.authorName, p.postId, p.parentId, !!p.isWhisper);
+    } catch (e) {
+      console.error("mention notify error:", (e as Error)?.message);
+    }
+  }
+  // うなる（ささやき）は続きとして知らせない。
+  if (!p.parentId || p.isWhisper) return;
+  await notifyFollowers(
+    { rootId: p.parentId, replyId: p.postId, actorEmail: p.email, actorName: p.authorName, text: p.text },
+    mentioned
+  );
+}
+
 /** @name / @[Full Name] → notification for each paid member it names. Names are matched
  *  against both the B-guru display name (what the @ picker and the 返信 button insert)
  *  and the Ghost account name, case-insensitively. */
-async function notifyMentions(text: string, email: string, authorName: string | null, postId: number): Promise<void> {
+async function notifyMentions(
+  text: string,
+  email: string,
+  authorName: string | null,
+  postId: number,
+  parentId: number | null,
+  isWhisper: boolean
+): Promise<string[]> {
   const tokens = [
     ...(text.match(/@\[([^\]]+)\]/g) || []).map((t) => t.slice(2, -1)),
     ...(text.match(/@([^\s@\[]+)/g) || []).map((t) => t.slice(1)),
   ];
-  if (tokens.length === 0) return;
+  if (tokens.length === 0) return [];
   const members = (await listMembers()).filter((m) => m.status === "paid" || m.status === "comped");
   const shown = await resolveDisplayNames(members.map((m) => m.email));
   const nameMap = new Map<string, string>();
@@ -281,9 +312,13 @@ async function notifyMentions(text: string, email: string, authorName: string | 
       type: "mention",
       actorEmail: email,
       actorName: authorName,
-      postId,
-      replyId: null,
+      // 返信の中の @ は、最初の投稿を開いてその返信を見せる。
+      postId: parentId ?? postId,
+      replyId: parentId ? postId : null,
       text: text.length > 60 ? text.slice(0, 57) + "…" : text,
+      // うなるは静かに（一覧には載る。スマホは鳴らさない）。
+      silent: isWhisper,
     });
   }
+  return [...notified];
 }

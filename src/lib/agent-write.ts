@@ -10,6 +10,7 @@ import { toggleReaction } from "./reactions";
 import { markPostsRead } from "./read-state-server";
 import { addBookmark, removeBookmark, isBookmarked } from "./bookmarks";
 import { createNotification } from "./notifications";
+import { notifyFollowers } from "./thread-follow";
 import { getProfile } from "./profile";
 import { emitLive } from "./live";
 import { isActiveClubKey } from "./club-store";
@@ -177,6 +178,8 @@ export async function agentCreatePost(
     } catch {
       /* 通知はベストエフォート */
     }
+    // 返信したことのある人にも続きを知らせる（/api/publish と同じ）。
+    void notifyFollowers({ rootId: parentId, replyId: post.id, actorEmail: ctx.email, actorName: authorName, text });
   }
 
   // club を付け替えたら setPostClub（posts.ts / PATCH /api/posts/[id]/club）と

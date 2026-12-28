@@ -2,6 +2,7 @@
 import { NextRequest } from "next/server";
 import { getPostThread } from "@/lib/posts";
 import { getMutedWords } from "@/lib/muted-words";
+import { threadNotifyState } from "@/lib/thread-follow";
 import { withAgent, type AgentContext } from "@/lib/agent-auth";
 import { deleteOwnPost, editOwnPost } from "@/lib/post-actions";
 import { agentUpdatePost, agentDeletePost, editScope } from "@/lib/agent-write";
@@ -24,10 +25,12 @@ export async function GET(req: NextRequest, { params }: Ctx) {
       return { status: 404, body: { error: "投稿が見つかりません", code: "not_found" }, headers: {} };
     }
     const extras = await timelineExtras([post, ...replies], ctx.email, parseInclude(req.nextUrl.searchParams.get("include")));
+    // 🔕: この投稿の続きが自分に知らされるか（最初の投稿だけ）。
+    const notify = post.parentId ? null : await threadNotifyState(ctx.email, post.id);
     const dto = (p: typeof post) => ({ ...agentPostDto(p), ...extras.get(p.id) });
     return {
       status: 200,
-      body: { apiVersion: 1, post: dto(post), replies: replies.map(dto) },
+      body: { apiVersion: 1, post: dto(post), replies: replies.map(dto), ...(notify ? { notify } : {}) },
       headers: {},
     };
   });
