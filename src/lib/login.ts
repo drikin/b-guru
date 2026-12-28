@@ -16,7 +16,7 @@ import { cookies } from "next/headers";
 import { pool } from "./db";
 import { findMemberByEmail, isPaidMember } from "./ghost";
 import { sendEmail } from "./mailgun";
-import { checkReviewCode, isReviewEmail, REVIEW_FAILS_PER_HOUR } from "./review-login";
+import { checkReviewCode, isReviewEmail, REVIEW_TRIES_PER_HOUR } from "./review-login";
 
 export const LOGIN_TTL_MIN = 10;
 export const MAX_CODE_ATTEMPTS = 5;
@@ -257,15 +257,12 @@ export async function verifyLoginCode(email: string, code: string, ip: string | 
   return { email: used.rows[0].email, requestId: Number(used.rows[0].id) };
 }
 
-/** アプリ審査用のログイン（lib/review-login.ts）。コードは期限まで何度でも使えるので、失敗は IP をまたいで数える。 */
+/** アプリ審査用のログイン（lib/review-login.ts）。コードは期限まで何度でも使えるので、試した回数は IP をまたいで数える。 */
 async function verifyReviewLogin(email: string, code: string, ip: string | null, fail: (msg?: string) => Promise<LoginError>): Promise<VerifiedLogin> {
-  const key = `review-fail:${email}`;
-  const seen = await pool.query(`SELECT count FROM rate_limits WHERE key = $1 AND window_start >= now() - interval '1 hour'`, [key]);
-  if (Number(seen.rows[0]?.count ?? 0) >= REVIEW_FAILS_PER_HOUR) throw new LoginError(429, TOO_MANY);
-  if (!(await checkReviewCode(email, code))) {
-    await hitLimit(key, { limit: REVIEW_FAILS_PER_HOUR, window: "1 hour" });
-    throw await fail("コードが違います");
-  }
+  // 照合の前に、1 回の問い合わせで数える（見てから数えると、同時に送られた分がすり抜ける。security-reviewer 2026-12-28）。
+  // 成功も数えるが、審査の人が 1 時間に 20 回も入り直すことはない。
+  if (!(await hitLimit(`review-try:${email}`, { limit: REVIEW_TRIES_PER_HOUR, window: "1 hour" }))) throw new LoginError(429, TOO_MANY);
+  if (!(await checkReviewCode(email, code))) throw await fail("コードが違います");
   const ins = await pool.query(
     `INSERT INTO login_requests (email, code_hash, link_hash, ip, expires_at, used_at) VALUES ($1, '', $2, $3, now(), now()) RETURNING id`,
     [email, sha256(newLinkToken()), ip]

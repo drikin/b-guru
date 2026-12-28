@@ -3,6 +3,8 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ADMIN_EMAILS } from "../admin";
+
 const URL_ = process.env.DM_TEST_DATABASE_URL;
 if (URL_) process.env.DATABASE_URL = URL_;
 const d = URL_ ? describe : describe.skip;
@@ -12,7 +14,7 @@ vi.mock("../mailgun", () => ({ sendEmail: async (m: { to: string }) => void mail
 const who = vi.hoisted(() => ({ email: null as string | null }));
 vi.mock("@/lib/session", () => ({ getSessionEmail: async () => who.email }));
 
-const ADMIN = "drikin@gmail.com";
+const ADMIN = [...ADMIN_EMAILS][0];
 let m: {
   db: typeof import("../db");
   rl: typeof import("../review-login");
@@ -84,9 +86,31 @@ d("アプリ審査用のログイン（DB）", () => {
 
   it("間違いは断る。IP を変えて試しても、アドレス全体で 1 時間 20 回で止まる（正しいコードでも）", async () => {
     const r = await m.rl.issueReview(ADMIN, 14);
-    for (let i = 0; i < m.rl.REVIEW_FAILS_PER_HOUR; i++)
+    for (let i = 0; i < m.rl.REVIEW_TRIES_PER_HOUR; i++)
       await expect(m.login.verifyLoginCode(r.email, wrong(r.code), `10.1.0.${i}`)).rejects.toMatchObject({ status: 400 });
     await expect(m.login.verifyLoginCode(r.email, r.code, "10.9.9.9")).rejects.toMatchObject({ status: 429 });
+  });
+
+  it("同時に大量に試されても、照合まで届くのは 20 回まで", async () => {
+    const r = await m.rl.issueReview(ADMIN, 14);
+    const res = await Promise.allSettled(Array.from({ length: 120 }, (_, i) => m.login.verifyLoginCode(r.email, wrong(r.code), `10.2.0.${i}`)));
+    expect(res.filter((x) => x.status === "rejected" && x.reason.status === 400)).toHaveLength(m.rl.REVIEW_TRIES_PER_HOUR);
+  });
+
+  it("止めるのと同時に入った端末も、次の後始末で切れる。使える間の端末とほかの会員は切らない", async () => {
+    const r = await m.rl.issueReview(ADMIN, 14);
+    const add = (e: string) => sql(`INSERT INTO sessions (token, email, expires_at) VALUES ($1, $2, now() + interval '9 days')`, [`rv-${Math.random()}`, e]);
+    const left = async (e: string) => (await sql(`SELECT 1 FROM sessions WHERE email = $1`, [e])).rows.length;
+    const other = `rv-other-${Date.now()}@example.com`;
+    await add(r.email);
+    await add(other);
+    expect(await m.rl.cutStaleReviewLogins()).toBe(0);
+    expect(await left(r.email)).toBe(1);
+    await m.rl.stopReview();
+    await add(r.email); // 止めた直後にできたログイン
+    await m.rl.stopReview({ expiredOnly: true }); // 1 時間ごとの後始末
+    expect([await left(r.email), await left(other)]).toEqual([0, 1]);
+    await sql(`DELETE FROM sessions WHERE email = $1`, [other]);
   });
 
   it("止めると、もう入れず、入っていた端末とアプリの鍵も切れる", async () => {

@@ -2,7 +2,7 @@
  * ふだんのログインはメールに届くコードだけなので、審査の人は入れない。管理者が /settings/review で発行する。
  *   - アドレスもコードも乱数。発行したときに 1 回だけ画面に出し、サーバはハッシュだけを持つ
  *   - 使えるのは期限まで（最長 30 日）で、一度に 1 つだけ。期限の間は同じコードで何度でも入れる（審査の人は何度も入り直す）
- *   - 総当たり: ふつうの IP ごとの制限に加え、このアドレスへの失敗は全体で 1 時間 20 回まで
+ *   - 総当たり: ふつうの IP ごとの制限に加え、このアドレスを試せるのは全体で 1 時間 20 回まで
  *   - 期限切れ・「止める」・作り直しで、ログイン中の端末もアプリの鍵も切る（期限切れは 1 時間ごとの後始末で）
  *   - 会員としての扱いは Ghost に作らず、findMemberByEmail がこのアドレスのときだけ答える。会員の一覧には出ない
  * そのアドレスにメールは送らない（受け取る人がいない）。 */
@@ -11,7 +11,7 @@ import { pool } from "./db";
 
 export const REVIEW_NAME = "Apple 審査（テスト）";
 export const REVIEW_MAX_DAYS = 30;
-export const REVIEW_FAILS_PER_HOUR = 20;
+export const REVIEW_TRIES_PER_HOUR = 20;
 const REVIEW_EMAIL_RE = /^review-[a-z0-9]{12}@bsm\.backspace\.fm$/;
 
 export function isReviewEmail(email: string | null | undefined): boolean {
@@ -73,6 +73,21 @@ export async function stopReview(opts: { expiredOnly?: boolean } = {}): Promise<
   const r = await pool.query(
     `UPDATE review_access SET stopped_at = now() WHERE stopped_at IS NULL${opts.expiredOnly ? " AND until <= now()" : ""} RETURNING email`
   );
+  await cutStaleReviewLogins();
+  return r.rows.length;
+}
+
+/** 使えなくなった審査用のアドレスで、まだ入っている端末を切る。「止める」のときと 1 時間ごとの後始末で、止めた印に関係なく見る
+ *  （止めるのと同時に入った端末や、途中で失敗した分も、次の回で切れるように。security-reviewer 2026-12-28）。 */
+export async function cutStaleReviewLogins(): Promise<number> {
+  const r = await pool.query(
+    `SELECT DISTINCT x.email FROM (
+       SELECT lower(email) AS email FROM sessions
+       UNION SELECT lower(email) FROM agent_tokens WHERE revoked_at IS NULL
+       UNION SELECT lower(email) FROM push_subscriptions) x
+      WHERE x.email ~ '^review-[a-z0-9]{12}@bsm\\.backspace\\.fm$'
+        AND NOT EXISTS (SELECT 1 FROM review_access a WHERE a.email = x.email AND a.stopped_at IS NULL AND a.until > now())`
+  );
   if (r.rows.length === 0) return 0;
   const { destroyAllSessionsFor } = await import("./login");
   const { emitLapsed } = await import("./personal-live");
@@ -80,6 +95,16 @@ export async function stopReview(opts: { expiredOnly?: boolean } = {}): Promise<
     await destroyAllSessionsFor(email);
     await pool.query(`DELETE FROM push_subscriptions WHERE lower(email) = $1`, [email]);
     emitLapsed(email); // 開いたままの画面
+    // 部室・ボイスに入ったままなら出す（いなければ何も起きない）。
+    try {
+      const { livekitConfig, removeParticipant } = await import("./voice");
+      const { emailToUserId } = await import("./user");
+      const cfg = livekitConfig();
+      const id = cfg && (await emailToUserId(email));
+      if (cfg && id) await removeParticipant(cfg, id);
+    } catch {
+      /* 入っていない */
+    }
   }
   return r.rows.length;
 }

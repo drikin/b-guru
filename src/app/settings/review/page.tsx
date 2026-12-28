@@ -80,7 +80,7 @@ export default function ReviewLoginPage() {
         <Title order={2}>アプリ審査用のログイン</Title>
         <Text size="sm" c="dimmed">
           Apple などの審査の人が B-guru に入るためのアドレスとコードです。入った人には、会員のタイムラインとチャットが見え、投稿もできます（名前は「Apple 審査（テスト）」）。
-          期限が来るか「止める」を押すと、入っている端末も使えなくなります。
+          「止める」を押すと、入っている端末も使えなくなります（開いたままのアプリは 5 分以内）。期限が来たときは、1 時間以内に切れます。
         </Text>
         {state === "loading" && <Loader size="sm" />}
         {state === "denied" && <Alert color="gray">このページは管理者だけが使えます。</Alert>}

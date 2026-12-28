@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { avatarPathForMd5 } from "@/lib/custom-avatar";
 import { findMemberByEmail, isPaidMember } from "@/lib/ghost";
+import { isReviewEmail } from "@/lib/review-login";
 import { gravatarUrl } from "@/lib/posts";
 import { clientIp } from "@/lib/client-ip";
 
@@ -96,7 +97,8 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const member = await findMemberByEmail(email);
+    // 審査用の期限つきのアドレスは、外のアプリでは会員として扱わない（lib/review-login.ts）。
+    const member = isReviewEmail(email) ? null : await findMemberByEmail(email);
     if (!member || !isPaidMember(member)) {
       // Do not leak identity of non-members / non-paid — only isPaidMember:false.
       return NextResponse.json({ isPaidMember: false }, { headers: NO_CACHE });
