@@ -60,6 +60,7 @@ internal fun DMMessageBody(
     onEdit: () -> Unit,
     onReply: (() -> Unit)?,
     onSelect: () -> Unit,
+    onReport: (() -> Unit)?,
     onOpenImage: (List<String>, Int) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -119,6 +120,7 @@ internal fun DMMessageBody(
                     })
                     DropdownMenuItem(text = { Text("テキストを選択") }, onClick = { menu = false; onSelect() })
                 }
+                ReportMenuItem(onReport) { menu = false }
             }
         }
         if (reactions.isNotEmpty()) {

@@ -336,7 +336,7 @@ private fun DMConversationScreen(dm: DMStore, peer: DMPeer, visible: Boolean) {
                 val reversed = dm.rows.asReversed()
                 if (reversed.isEmpty()) {
                     item {
-                        Text(if (dm.threadLoaded) "${shown.displayName}さんとの DM はまだありません" else "読み込み中…",
+                        Text(if (dm.blockedHere) "ブロック中の人です。外すと、30 日以内の DM は戻ります" else if (dm.threadLoaded) "${shown.displayName}さんとの DM はまだありません" else "読み込み中…",
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 40.dp))
                     }
                 }
@@ -349,6 +349,7 @@ private fun DMConversationScreen(dm: DMStore, peer: DMPeer, visible: Boolean) {
                             runCatching { focus.requestFocus() }
                         },
                         onSelect = { selecting = row.message },
+                        onReport = reportAction(remember(row, shown) { ReportBlockRules.of(row, shown) }),
                         onRetry = { dm.retry(row) }, onDiscard = { dm.discard(row) },
                         onOpenImage = { urls, i -> viewing = urls to i },
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth())
@@ -421,6 +422,7 @@ private fun DMBubble(
     onReact: (String) -> Unit,
     onEdit: () -> Unit,
     onSelect: () -> Unit,
+    onReport: (() -> Unit)?,
     onRetry: () -> Unit,
     onDiscard: () -> Unit,
     onOpenImage: (List<String>, Int) -> Unit,
@@ -438,7 +440,7 @@ private fun DMBubble(
             DMMessageBody(
                 body = m.body, images = m.images, localImages = row.localImages, mine = mine, mentionsMe = false, editing = editing,
                 reactions = m.reactions, canReact = canReact && stored, canEdit = canEdit && DMLogic.canEdit(row),
-                onReact = onReact, onEdit = onEdit, onReply = null, onSelect = onSelect, onOpenImage = onOpenImage,
+                onReact = onReact, onEdit = onEdit, onReply = null, onSelect = onSelect, onReport = onReport, onOpenImage = onOpenImage,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
                 when (row.state) {
@@ -481,9 +483,9 @@ private fun DMComposer(
         ) {
             Column(Modifier.widthIn(max = 760.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 (dm.error ?: photos.error)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                if (!allowed) {
+                if (!allowed && dm.error != DMLogic.CANNOT_SEND) {
                     Text(
-                        if (!dm.canSendCap) "このアプリからは DM を送れません（読むだけ）" else "この人にはまだ DM を送れません",
+                        if (!dm.canSendCap) "このアプリからは DM を送れません（読むだけ）" else DMLogic.CANNOT_SEND,
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
