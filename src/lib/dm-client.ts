@@ -53,6 +53,8 @@ export interface DmSnapshot {
   peer: DmPeer | null;
   messages: DmMessage[];
   canSend: boolean;
+  /** ⃠ 自分がこの人をブロック中（会話は出ない）。 */
+  blocked?: boolean;
   loadingThread: boolean;
   error: string | null;
 }
@@ -183,7 +185,7 @@ export function closeDm(): void {
 /** 会話を開く（チャットの名前から: 名前とアイコンは分かっている）。 */
 export async function openDm(peer: DmPeer): Promise<void> {
   dropUnsentPhotoJobs(snap.messages);
-  set({ open: true, peer, messages: [], loadingThread: true, error: null, canSend: true });
+  set({ open: true, peer, messages: [], loadingThread: true, error: null, canSend: true, blocked: false });
   const r = await api(`/api/dm/${encodeURIComponent(peer.user_id)}`);
   if (snap.peer?.user_id !== peer.user_id) return; // 別の会話へ移った
   if (r.status !== 200 || !r.body) {
@@ -195,9 +197,20 @@ export async function openDm(peer: DmPeer): Promise<void> {
     peer: (r.body.peer as DmPeer) ?? peer,
     messages,
     canSend: r.body.can_send !== false,
+    blocked: r.body.blocked === true,
     loadingThread: false,
   });
   markSeen();
+}
+
+/** ⃠ ブロックを変えたあと: 一覧と、開いている会話を読み直す（グループの発言も「ブロック中の人の発言です」に変わる）。 */
+export function refreshAfterBlock(): void {
+  void loadDm();
+  if (snap.open && snap.peer) void openDm(snap.peer);
+  void import("./gdm-client").then((g) => {
+    const cur = g.getGdmSnapshot().current;
+    if (cur) void g.openGroup(cur.id);
+  });
 }
 
 let readTimer: ReturnType<typeof setTimeout> | null = null;

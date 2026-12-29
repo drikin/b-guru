@@ -52,6 +52,8 @@ import { createLatestOnly } from "@/lib/latest-only";
 import { mergeLoadedReplies, settleReply } from "@/lib/thread-replies";
 import { ChatCatchup, catchupOffer, type CatchupOffer } from "@/components/ChatCatchup";
 import { ThreadMuteButton, type ThreadNotify } from "@/components/ThreadMuteButton";
+import { askBlock, MoreButton, openReport, SafetyHost, setBlocked } from "@/components/Safety";
+import { refreshAfterBlock } from "@/lib/dm-client";
 import { orderClubKeys } from "@/lib/club-order";
 import { notifJumpClub } from "@/lib/notif-jump";
 import {
@@ -1996,6 +1998,10 @@ function PostCard({
           </ActionIcon>
         )}
         {reactionBar}
+        {/* ⚑ 通報（2026-12-28）。番組の自動投稿・送信中のものには出さない。 */}
+        {!post.isAuthor && post.id > 0 && post.authorId && post.authorAvatar !== "/icon-192.png" && (
+          <MoreButton size="sm" target={{ kind: "post", id: post.id, person: { userId: post.authorId, name: post.authorName || "会員" }, excerpt: post.text }} />
+        )}
         {post.isAuthor && (
           <>
             {!post.parentId && (
@@ -3211,6 +3217,7 @@ function ProfileView({
   onQuoteToChat,
   onSendToNeta,
   onToggleMute,
+  onUnblock,
 }: {
   profile: ProfileData | null;
   posts: FeedPost[];
@@ -3219,6 +3226,8 @@ function ProfileView({
   isOwn: boolean;
   /** 人のミュート (2026-11-25): ほかの人のプロフィールだけ。 */
   onToggleMute?: () => void;
+  /** ⃠ ブロックを外す（かけるのは確認の窓から）。 */
+  onUnblock?: () => void;
   auth: { email: string; isAdmin?: boolean };
   avatarSrc?: string | null;
   mentionMembers?: MentionMember[];
@@ -3299,7 +3308,28 @@ function ProfileView({
             </Button>
           )}
         </Box>
-        {!isOwn && profile?.muted ? (
+        {!isOwn && profile?.userId && typeof profile.blocked === "boolean" && (
+          <Group gap={6} justify="flex-end" px={12} mt={6}>
+            <Button
+              size="xs"
+              variant={profile.blocked ? "filled" : "light"}
+              color="red"
+              onClick={() => (profile.blocked ? onUnblock?.() : askBlock({ userId: profile.userId!, name: profile.name }))}
+              title="タイムライン・チャット・DM から隠します"
+              data-cx="profile-block"
+            >
+              {profile.blocked ? "⃠ ブロック中（外す）" : "⃠ ブロック…"}
+            </Button>
+            <Button size="xs" variant="subtle" color="red" onClick={() => openReport({ kind: "user", person: { userId: profile.userId!, name: profile.name } })} data-cx="profile-report">
+              ⚑ 通報…
+            </Button>
+          </Group>
+        )}
+        {!isOwn && profile?.blocked ? (
+          <Text size="xs" c="dimmed" px="md" mt={6}>
+            ブロック中: この人の投稿・チャット・DM は出ず、知らせも来ません。
+          </Text>
+        ) : !isOwn && profile?.muted ? (
           <Text size="xs" c="dimmed" px="md" mt={6}>
             ミュート中: この人の投稿・返信はタイムラインと検索に出ず、知らせも来ません。ここでは見られます。
           </Text>
@@ -9062,6 +9092,34 @@ export default function Home() {
     }
   }, [profileData, profileUserId, loadFeed]);
 
+  // ⃠ ブロックを変えたあと: 出ているものから外して、全部読み直す（サーバが相手の分を落として返す）。
+  const afterBlock = useCallback(
+    (userId: string, blocked: boolean) => {
+      setProfileData((cur) => (cur && cur.userId === userId ? { ...cur, blocked } : cur));
+      if (blocked) {
+        setChatMessages((prev) => prev.filter((m) => m.authorId !== userId));
+        setProfilePosts((prev) => prev.filter((p) => p.authorId !== userId));
+        if (threadPostRef.current?.authorId === userId) leaveThread();
+      }
+      const t = threadPostRef.current;
+      if (t && t.authorId !== userId) openThreadRef.current(t.id);
+      loadFeed(undefined, searchQueryRef.current.trim() || undefined);
+      loadersRef.current?.loadHot();
+      void loadersRef.current?.loadChat();
+      loadNotifications();
+      refreshAfterBlock();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [loadFeed, leaveThread, loadNotifications]
+  );
+  const unblockProfile = useCallback(async () => {
+    if (!profileUserId) return;
+    const e = await setBlocked(profileUserId, false);
+    if (e) return void mantineNotifications.show({ message: e, color: "red" });
+    afterBlock(profileUserId, false);
+    mantineNotifications.show({ message: "ブロックを外しました", color: "gray" });
+  }, [profileUserId, afterBlock]);
+
   const closeProfile = useCallback(() => {
     setProfileUserId(null);
     setProfileData(null);
@@ -11569,6 +11627,9 @@ export default function Home() {
                       </svg>
                     </ActionIcon>
                   )}
+                  {!mine && m.kind !== "beagle_ai" && m.authorId && (
+                    <MoreButton target={{ kind: "chat", id: m.id, person: { userId: m.authorId, name: name || "会員" }, excerpt: m.body }} />
+                  )}
                   {mine && (
                     <ActionIcon
                       size="xs"
@@ -12631,7 +12692,7 @@ export default function Home() {
           >
             <Group gap="sm" wrap="nowrap" align="center">
               <span style={{ lineHeight: 1 }}>🚫</span>
-              <span>NG ワード・ミュート…</span>
+              <span>NG ワード・ミュート・ブロック…</span>
             </Group>
             <span style={{ color: "var(--text-muted)" }}>›</span>
           </UnstyledButton>
@@ -13637,7 +13698,7 @@ export default function Home() {
                     />
                   ))}
                   <ClubChip label="未設定" active={clubFilter === CLUB_UNSET} onClick={() => selectClub(CLUB_UNSET)} />
-                  <ClubChip label="NG ワード・ミュート…" active={false} onClick={() => setMutedWordsOpen(true)} />
+                  <ClubChip label="NG ワード・ミュート・ブロック…" active={false} onClick={() => setMutedWordsOpen(true)} />
                 </Box>
               )}
 
@@ -13780,6 +13841,7 @@ export default function Home() {
                   searchQuery={searchActive ? searchQuery : undefined}
                   onClose={closeProfile}
                   onToggleMute={toggleProfileMute}
+                  onUnblock={unblockProfile}
                   onLoadMore={loadMoreProfile}
                   onEdit={openEditProfile}
                   onOpenThread={openThread}
@@ -15702,7 +15764,9 @@ export default function Home() {
           loadFeed(undefined, searchQueryRef.current.trim() || undefined);
           loadersRef.current?.loadHot();
         }}
+        onUnblocked={(id) => afterBlock(id, false)}
       />
+      <SafetyHost onBlocked={(id) => afterBlock(id, true)} />
 </AppShell>
   );
 }

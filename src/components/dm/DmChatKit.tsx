@@ -8,6 +8,7 @@
  * 見た目と操作はチャット（page.tsx）に合わせる。 */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActionIcon, Box, Button, Group, Text } from "@mantine/core";
+import { MoreButton, type ReportTarget } from "@/components/Safety";
 import { FitTextarea } from "@/components/FitTextarea";
 import { ReactionBar, type CustomEmoji, type ReactionSummary } from "@/components/ReactionBar";
 
@@ -40,6 +41,7 @@ export function DmActions({
   replyName,
   onReply,
   onEdit,
+  report,
 }: {
   reactions: ReactionSummary[];
   onToggleReaction?: (emoji: string) => void;
@@ -48,10 +50,12 @@ export function DmActions({
   onReply?: () => void;
   /** 自分の発言だけ。 */
   onEdit?: () => void;
+  /** ⚑ ほかの会員の発言だけ。 */
+  report?: ReportTarget;
 }) {
   const kit = useDmChatKit();
   const touch = touchDevice();
-  if (!onToggleReaction && !onReply && !onEdit) return null;
+  if (!onToggleReaction && !onReply && !onEdit && !report) return null;
   return (
     <Box
       data-cx="dm-actions"
@@ -84,6 +88,7 @@ export function DmActions({
           </svg>
         </ActionIcon>
       )}
+      {report && <MoreButton target={report} />}
     </Box>
   );
 }

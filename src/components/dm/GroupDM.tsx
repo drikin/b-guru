@@ -456,7 +456,7 @@ function GBubble({
   // 同じ人が続けて話したら名前とアイコンは最初だけ
   const showName = !mine && (!prev || prev.kind === "system" || prev.from_id !== m.from_id);
   const actions = (
-    <DmActions reactions={m.reactions ?? []} onToggleReaction={onToggleReaction} replyName={m.from_name} onReply={onReply} onEdit={onEdit} />
+    <DmActions reactions={m.reactions ?? []} onToggleReaction={onToggleReaction} replyName={m.from_name} onReply={onReply} onEdit={onEdit} report={!mine && !m.is_beagle && m.id > 0 && m.from_id ? { kind: "gdm", id: m.id, person: { userId: m.from_id, name: m.from_name ?? "会員" }, excerpt: m.body } : undefined} />
   );
   return (
     <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", gap: 6, opacity: m.pending ? 0.6 : 1 }}>

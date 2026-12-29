@@ -7,6 +7,7 @@
  *   DmPane       DM の一覧／1 つの会話（30 日以内のやりとり・入力欄）。チャットと同じく画面の中央に出す
  *                （2026-11-08 オーナー「DMもチャット欄と同様に、中央に表示してください」。以前は右から出る引き出し）。
  * DM_ENABLED の対象でない人には何も出さない（GET /api/dm が 404）。 */
+import type { ReportTarget } from "@/components/Safety";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ActionIcon, Avatar, Badge, Box, Button, Group, Indicator, Loader, Menu, ScrollArea, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import { FitTextarea } from "@/components/FitTextarea";
@@ -372,8 +373,9 @@ function DmThread({ s, peer }: { s: DmSnapshot; peer: DmPeer }) {
               <DmBubble
                 key={m.client_id ?? m.id}
                 m={m}
+                peer={peer}
                 editing={editingId === m.id}
-                onToggleReaction={kit && m.id > 0 ? (emoji) => void toggleDmReaction(m.id, emoji, kit.myName) : undefined}
+                onToggleReaction={kit && s.canSend && m.id > 0 ? (emoji) => void toggleDmReaction(m.id, emoji, kit.myName) : undefined}
                 onEdit={m.is_author && m.id > 0 && !m.pending && !m.failed ? () => setEditingId(m.id) : undefined}
                 onSaveEdit={async (text) => {
                   const err = await editDmMessage(m.id, text);
@@ -418,7 +420,7 @@ function DmThread({ s, peer }: { s: DmSnapshot; peer: DmPeer }) {
           </>
         ) : (
           <Text size="xs" c="dimmed" ta="center">
-            この人にはまだ DM を送れません
+            {s.blocked ? "この人をブロック中です（プロフィールか「NG ワード・ミュート・ブロック」で外せます）" : "この人にはいま DM を送れません"}
           </Text>
         )}
       </Box>
@@ -428,6 +430,7 @@ function DmThread({ s, peer }: { s: DmSnapshot; peer: DmPeer }) {
 
 function DmBubble({
   m,
+  peer,
   editing,
   onToggleReaction,
   onEdit,
@@ -435,6 +438,7 @@ function DmBubble({
   onCancelEdit,
 }: {
   m: DmMessage;
+  peer: DmPeer;
   editing: boolean;
   onToggleReaction?: (emoji: string) => void;
   onEdit?: () => void;
@@ -442,7 +446,10 @@ function DmBubble({
   onCancelEdit: () => void;
 }) {
   const mine = m.is_author;
-  const actions = <DmActions reactions={m.reactions ?? []} onToggleReaction={onToggleReaction} onEdit={onEdit} />;
+  // ⚑ 通報は相手の発言だけ（ビーグルからのお知らせには出さない）。
+  const report: ReportTarget | undefined =
+    !mine && m.id > 0 && peer.avatar !== "/icon-192.png" ? { kind: "dm", id: m.id, person: { userId: peer.user_id, name: peer.name ?? "会員" }, excerpt: m.body } : undefined;
+  const actions = <DmActions reactions={m.reactions ?? []} onToggleReaction={onToggleReaction} onEdit={onEdit} report={report} />;
   return (
     <div style={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", opacity: m.pending ? 0.6 : 1 }}>
       <div style={{ maxWidth: "82%", display: "flex", flexDirection: "column", alignItems: mine ? "flex-end" : "flex-start" }}>

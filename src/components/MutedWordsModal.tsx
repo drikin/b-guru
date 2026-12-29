@@ -2,6 +2,7 @@
 /* NG ワード（本人の設定。サーバに保存してアプリと共通。drikin 2026-10-29）。
  * 言葉を含むほかの人の投稿・返信はタイムラインに出ず、その知らせも来ない（自分の投稿は出る）。 */
 import { useEffect, useState } from "react";
+import { setBlocked } from "@/components/Safety";
 import { ActionIcon, Avatar, Badge, Button, Divider, Group, Modal, Stack, Text, TextInput } from "@mantine/core";
 
 type MutedUser = { user_id: string; name: string; avatar: string | null };
@@ -10,11 +11,14 @@ export default function MutedWordsModal({
   opened,
   onClose,
   onChanged,
+  onUnblocked,
 }: {
   opened: boolean;
   onClose: () => void;
   /** Called after a successful save (the timeline reloads). */
   onChanged: () => void;
+  /** ⃠ ブロックを外した（チャット・DM も読み直す）。 */
+  onUnblocked: (userId: string) => void;
 }) {
   const [words, setWords] = useState<string[]>([]);
   const [max, setMax] = useState(50);
@@ -24,6 +28,7 @@ export default function MutedWordsModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [users, setUsers] = useState<MutedUser[]>([]);
+  const [blocked, setBlockedUsers] = useState<MutedUser[]>([]);
 
   useEffect(() => {
     if (!opened) return;
@@ -36,6 +41,7 @@ export default function MutedWordsModal({
         if (!r.ok) throw new Error(d?.error || "読み込めませんでした");
         setWords(d.words ?? []);
         setUsers(Array.isArray(d.users) ? d.users : []);
+        setBlockedUsers(Array.isArray(d.blocked) ? d.blocked : []);
         if (d.max) setMax(d.max);
         if (d.maxLength) setMaxLength(d.maxLength);
         setLoaded(true);
@@ -82,6 +88,16 @@ export default function MutedWordsModal({
     }
   };
 
+  const unblock = async (u: MutedUser) => {
+    setBusy(true);
+    const e = await setBlocked(u.user_id, false);
+    setBusy(false);
+    setError(e ?? "");
+    if (e) return;
+    setBlockedUsers((cur) => cur.filter((x) => x.user_id !== u.user_id));
+    onUnblocked(u.user_id);
+  };
+
   const add = async () => {
     const w = draft.trim();
     if (!w) return;
@@ -89,7 +105,7 @@ export default function MutedWordsModal({
   };
 
   return (
-    <Modal opened={opened} onClose={onClose} title="NG ワード・ミュート" centered>
+    <Modal opened={opened} onClose={onClose} title="NG ワード・ミュート・ブロック" centered>
       <Stack gap="sm">
         <Text size="sm" c="dimmed">
           ここに入れた言葉を含む投稿・返信はタイムラインと検索に出ず、知らせも来ません（自分の投稿は出ます）。大文字小文字・全角半角は区別しません。アプリと同じ設定です。
@@ -163,24 +179,40 @@ export default function MutedWordsModal({
             まだいません
           </Text>
         )}
-        <Stack gap={6}>
-          {users.map((u) => (
-            <Group key={u.user_id} gap="sm" wrap="nowrap" justify="space-between">
-              <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
-                <Avatar src={u.avatar || undefined} size="sm" radius="xl">
-                  {u.name.slice(0, 1)}
-                </Avatar>
-                <Text size="sm" truncate>
-                  {u.name}
-                </Text>
-              </Group>
-              <Button size="xs" variant="light" color="gray" disabled={busy} onClick={() => void unmute(u)}>
-                外す
-              </Button>
-            </Group>
-          ))}
-        </Stack>
+        <People list={users} busy={busy} onRemove={unmute} />
+        <Divider label="ブロックした人" labelPosition="left" mt="xs" />
+        <Text size="sm" c="dimmed">
+          ブロックした人の投稿・チャット・DM は出ず、知らせも来ません。1 対 1 の DM は、お互いに送れません（相手には知らせません）。ブロックはプロフィールからできます。
+        </Text>
+        {loaded && blocked.length === 0 && (
+          <Text size="sm" c="dimmed">
+            まだいません
+          </Text>
+        )}
+        <People list={blocked} busy={busy} onRemove={unblock} />
       </Stack>
     </Modal>
+  );
+}
+
+function People({ list, busy, onRemove }: { list: MutedUser[]; busy: boolean; onRemove: (u: MutedUser) => Promise<void> }) {
+  return (
+    <Stack gap={6}>
+      {list.map((u) => (
+        <Group key={u.user_id} gap="sm" wrap="nowrap" justify="space-between">
+          <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
+            <Avatar src={u.avatar || undefined} size="sm" radius="xl">
+              {u.name.slice(0, 1)}
+            </Avatar>
+            <Text size="sm" truncate>
+              {u.name}
+            </Text>
+          </Group>
+          <Button size="xs" variant="light" color="gray" disabled={busy} onClick={() => void onRemove(u)}>
+            外す
+          </Button>
+        </Group>
+      ))}
+    </Stack>
   );
 }
