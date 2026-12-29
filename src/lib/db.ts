@@ -498,6 +498,43 @@ export async function initSchema() {
     );
     CREATE INDEX IF NOT EXISTS idx_thread_mutes_post ON thread_mutes(post_id);
 
+    -- ⃠ ブロック (2026-12-28): email never sees blocked_email's posts, chat and DMs and gets no
+    -- notification from them; 1:1 DMs stop both ways. Both lowercase. lib/blocks.ts.
+    CREATE TABLE IF NOT EXISTS user_blocks (
+      email TEXT NOT NULL,
+      blocked_email TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (email, blocked_email)
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks(blocked_email);
+
+    -- ⚑ 通報 (2026-12-28). body / images are a copy taken when reported (chat goes after 24 h, DMs after
+    -- 30 days); images are file names in data/report-media. Seen by admins only. lib/reports.ts.
+    CREATE TABLE IF NOT EXISTS content_reports (
+      id SERIAL PRIMARY KEY,
+      kind TEXT NOT NULL,
+      target_id INTEGER NOT NULL DEFAULT 0,
+      target_email TEXT NOT NULL,
+      reporter_email TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      detail TEXT,
+      body TEXT NOT NULL DEFAULT '',
+      images TEXT[] NOT NULL DEFAULT '{}',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      content_deleted_at TIMESTAMPTZ,
+      handled_at TIMESTAMPTZ,
+      handled_by TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_content_reports_open
+      ON content_reports (kind, target_id, target_email, reporter_email) WHERE handled_at IS NULL;
+
+    -- 利用停止 (2026-12-28): cannot sign in to B-guru. The BSM membership itself is untouched. lib/suspend.ts.
+    CREATE TABLE IF NOT EXISTS suspended_members (
+      email TEXT PRIMARY KEY,
+      by_email TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
     -- Per-user club pins (snize 2026-10-17): pinned clubs stay at the top of
     -- the sidebar in pin order (pinned_at) instead of moving with activity.
     -- One row per (email, club) only when pinned. Independent of club_visibility.

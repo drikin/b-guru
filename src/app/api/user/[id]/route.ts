@@ -4,6 +4,7 @@ import { getSessionEmail } from "@/lib/session";
 import { isAdmin } from "@/lib/admin";
 import { resolveEmailSegment } from "@/lib/user";
 import { isUserMuted } from "@/lib/muted-words";
+import { hasBlocked } from "@/lib/blocks";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -21,7 +22,7 @@ async function popProfile(email: string, me: string) {
   // (useful for the editor / gravatar rebuild).
   if (!profile.isSelf) delete profile.email;
   // 人のミュート (2026-11-25): whether the viewer has muted this member.
-  return profile.isSelf ? profile : { ...profile, muted: await isUserMuted(me.toLowerCase(), email) };
+  return profile.isSelf ? profile : { ...profile, muted: await isUserMuted(me.toLowerCase(), email), blocked: await hasBlocked(me, email) };
 }
 
 // GET /api/user/[id] — profile header info + summary (own view, no-store).

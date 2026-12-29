@@ -9,6 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const sent: { token: string; payload: { kind: string }; collapseId?: string }[] = [];
+vi.mock("../blocks", async (orig) => ({ ...(await orig<typeof import("../blocks")>()), blockersOf: async () => new Set() }));
 vi.mock("../apns", () => ({
   apnsEnabled: () => true,
   isDeadToken: () => false,

@@ -53,7 +53,7 @@ d("↩️ チャットの返信（DB）", () => {
   it("返信は返信先（名前と冒頭）つきで返り、一覧・1 件・編集・エージェントの形でも同じ", async () => {
     const q = await m.chat.sendChatMessage(A, "今日のオフ会、何時からでしたっけ？   場所も知りたいです");
     const r = await m.chat.sendChatMessage(B, "@ねこ 19 時からです", null, [], q.id);
-    expect(r.replyTo).toEqual({ id: q.id, authorName: "ねこ", excerpt: "今日のオフ会、何時からでしたっけ？ 場所も知りたいです" });
+    expect(r.replyTo).toMatchObject({ id: q.id, authorName: "ねこ", excerpt: "今日のオフ会、何時からでしたっけ？ 場所も知りたいです" });
 
     const list = await m.chat.listChatMessages({ viewerEmail: A, limit: 200 });
     const inList = list.find((x) => x.id === r.id);

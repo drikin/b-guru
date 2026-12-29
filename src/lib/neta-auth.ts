@@ -276,7 +276,8 @@ export async function paidLoginFromNeta(email: string, ip: string | null, ua: st
   let paid = false;
   try {
     const g = await findMemberByEmail(email);
-    paid = !!g && isPaidMember(g);
+    const { isSuspended } = await import("./suspend");
+    paid = !!g && isPaidMember(g) && !(await isSuspended(email)); // 利用停止中は B-guru には入れない
   } catch (e) {
     console.error("[neta-auth] paid check failed:", (e as Error)?.message);
     return false;

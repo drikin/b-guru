@@ -15,6 +15,7 @@ import { emailToUserId, emailToUserIds } from "./user";
 import { emitLive } from "./live";
 import { CHAT_BODY_LIMIT } from "./chat-optimistic";
 import { pushChatMessage, syncRead } from "./push-notify";
+import { notBlockedSql } from "./blocks";
 
 /**
  * A chat message as serialized to the client.
@@ -50,7 +51,8 @@ export interface ChatMessage {
   clientId?: string;
 }
 
-export type ChatReplyRef = { id: number; authorName: string | null; excerpt: string };
+/** `authorId`: 配信だけで使う（ブロックした人の引用を、見る人ごとに落とす。lib/blocks.ts）。 */
+export type ChatReplyRef = { id: number; authorName: string | null; excerpt: string; authorId?: string | null };
 
 /** How long the quoted first words of the answered message are. */
 export const CHAT_REPLY_EXCERPT = 60;
@@ -75,21 +77,24 @@ export function chatReplyExcerpt(body: string, images: string[] | null | undefin
 
 /** Fill `replyTo` of members' replies (not the Beagle's answers) with one query. */
 async function attachReplies(
-  pairs: { m: ChatMessage; replyToId: number | null | undefined; kind: string | null | undefined }[]
+  pairs: { m: ChatMessage; replyToId: number | null | undefined; kind: string | null | undefined }[],
+  viewerEmail: string | null
 ): Promise<void> {
   const want = pairs.filter((p) => p.replyToId && p.kind !== "beagle_ai");
   if (want.length === 0) return;
   const ids = [...new Set(want.map((p) => p.replyToId as number))];
   const res = await pool.query(
     `SELECT id, author_email, author_name, body, images, kind FROM chat_messages
-     WHERE id = ANY($1::int[]) AND created_at >= now() - ($2::text)::interval`,
-    [ids, CHAT_TTL]
+     WHERE id = ANY($1::int[]) AND created_at >= now() - ($2::text)::interval
+       AND ${notBlockedSql("$3", "chat_messages.author_email")}`,
+    [ids, CHAT_TTL, viewerEmail ?? ""]
   );
   const names = await resolveDisplayNames(res.rows.map((r) => r.author_email));
+  const authorIds = await emailToUserIds(res.rows.map((r) => r.author_email));
   const byId = new Map<number, ChatReplyRef>();
   for (const r of res.rows) {
     const resolved = r.kind !== "beagle_ai" ? names.get(r.author_email) : null;
-    byId.set(r.id, { id: r.id, authorName: resolved ?? r.author_name ?? null, excerpt: chatReplyExcerpt(r.body, r.images) });
+    byId.set(r.id, { id: r.id, authorName: resolved ?? r.author_name ?? null, excerpt: chatReplyExcerpt(r.body, r.images), authorId: authorIds.get(r.author_email?.trim().toLowerCase()) ?? null });
   }
   for (const p of want) {
     const id = p.replyToId as number;
@@ -197,9 +202,10 @@ export async function listChatMessages(opts: {
        AND ($5::int IS NULL OR id >= $5)
        AND ($6::int IS NULL OR id <= $6)
        AND ($7::int[] IS NULL OR id = ANY($7::int[]))
+       AND ${notBlockedSql("$8", "chat_messages.author_email")}
      ORDER BY id DESC
      LIMIT $3`,
-    [opts.before ?? null, CHAT_TTL, limit, opts.after ?? null, opts.from ?? null, opts.to ?? null, opts.ids ?? null]
+    [opts.before ?? null, CHAT_TTL, limit, opts.after ?? null, opts.from ?? null, opts.to ?? null, opts.ids ?? null, opts.viewerEmail ?? ""]
   );
   // Reverse so the returned array is chronological (oldest first).
   const rows = res.rows.reverse();
@@ -221,7 +227,7 @@ export async function listChatMessages(opts: {
       return m;
     })
   );
-  await attachReplies(rows.map((r, i) => ({ m: out[i], replyToId: r.reply_to_id, kind: r.kind })));
+  await attachReplies(rows.map((r, i) => ({ m: out[i], replyToId: r.reply_to_id, kind: r.kind })), viewerEmail);
   return out;
 }
 
@@ -427,7 +433,7 @@ async function insertAndBroadcast(
   );
   const row = res.rows[0];
   const message = await mapRow(row, email, row.user_id ?? null);
-  await attachReplies([{ m: message, replyToId: row.reply_to_id, kind: row.kind }]);
+  await attachReplies([{ m: message, replyToId: row.reply_to_id, kind: row.kind }], null);
   if (clientId) message.clientId = clientId;
 
   const { isAuthor: _perReceiver, ...broadcast } = message;
@@ -462,7 +468,8 @@ export async function editChatMessage(
   );
   if (res.rowCount === 0) return null;
   const m = await mapRow(res.rows[0], viewerEmail, await emailToUserId(email));
-  await attachReplies([{ m, replyToId: res.rows[0].reply_to_id, kind: res.rows[0].kind }]);
+  // 全員への配信に使うので、直した人のブロックでは落とさない（見る人ごとに落とすのは配信の側）。
+  await attachReplies([{ m, replyToId: res.rows[0].reply_to_id, kind: res.rows[0].kind }], null);
   return m;
 }
 
@@ -484,8 +491,9 @@ export async function editChatMessageAndBroadcast(
 export async function getChatMessage(id: number, viewerEmail: string | null): Promise<ChatMessage | null> {
   const res = await pool.query(
     `SELECT id, author_email, author_name, body, edited, edited_at, created_at, images, kind, reply_to_id FROM chat_messages
-     WHERE id = $1 AND created_at >= now() - ($2::text)::interval`,
-    [id, CHAT_TTL]
+     WHERE id = $1 AND created_at >= now() - ($2::text)::interval
+       AND ${notBlockedSql("$3", "chat_messages.author_email")}`,
+    [id, CHAT_TTL, viewerEmail ?? ""]
   );
   const row = res.rows[0];
   if (!row) return null;
@@ -493,7 +501,7 @@ export async function getChatMessage(id: number, viewerEmail: string | null): Pr
   const names = await resolveDisplayNames([row.author_email]);
   const name = names.get(row.author_email);
   if (name && row.kind !== "beagle_ai") m.authorName = name;
-  await attachReplies([{ m, replyToId: row.reply_to_id, kind: row.kind }]);
+  await attachReplies([{ m, replyToId: row.reply_to_id, kind: row.kind }], viewerEmail);
   return m;
 }
 
@@ -573,8 +581,9 @@ export async function getUnreadCount(email: string): Promise<number> {
   const cnt = await pool.query(
     `SELECT count(*)::int AS c FROM chat_messages
      WHERE id > $1 AND created_at >= now() - ($2::text)::interval
-       AND kind IS DISTINCT FROM 'notice' AND kind IS DISTINCT FROM 'shogi' AND kind IS DISTINCT FROM 'beagle_ai'`,
-    [lastRead, CHAT_TTL]
+       AND kind IS DISTINCT FROM 'notice' AND kind IS DISTINCT FROM 'shogi' AND kind IS DISTINCT FROM 'beagle_ai'
+       AND ${notBlockedSql("$3", "chat_messages.author_email")}`,
+    [lastRead, CHAT_TTL, email]
   );
   return cnt.rows[0].c;
 }

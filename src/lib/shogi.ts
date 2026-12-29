@@ -14,6 +14,7 @@
  *   対局者は users.user_id で持つ（メールは持たない。配信にも載せない）。
  *   ビーグル戦: 相手は system アカウント（SYSTEM_EMAIL、表示名「ビーグル」）。申し込み・受諾なしで
  *     すぐ active。ビーグルの手は lib/shogi-beagle.ts（探索は別スレッド）が playMove で指す。 */
+import { pairBlocked } from "./blocks";
 import crypto from "crypto";
 import type { PoolClient } from "pg";
 import { pool } from "./db";
@@ -493,6 +494,8 @@ export async function createGame(
     if (invitee === actor.userId) throw new ShogiError(400, "invalid_request", "自分は指名できません");
     const email = await emailOf(invitee);
     if (!email || email === SYSTEM_EMAIL) throw new ShogiError(400, "invalid_request", "指名できる会員が見つかりません");
+    // ⃠ どちらかがブロックしている（再戦の申し込みも）。理由は言わない。
+    if (await pairBlocked(actor.email, email)) throw new ShogiError(400, "invalid_request", "この人はいま指名できません");
   }
   // 対局はサイト全体で 1 つだけ（ドリキン 2026-10-21「セッションは常に 1 個だけで早い者勝ち」）。
   // 期限が過ぎた募集・終わっている対局は先に片付けてから数える。

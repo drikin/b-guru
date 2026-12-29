@@ -9,6 +9,7 @@
  *     ship features first and the app picks them up when it is ready.
  * Compatibility policy: adding fields/capabilities is free; removing or
  * changing the meaning of one requires bumping AGENT_API_VERSION. */
+import { REPORT_REASONS } from "./report-reasons";
 import { createHash } from "crypto";
 import type { ChatMessage } from "./chat";
 import { CHAT_MAX_BODY, CHAT_MAX_IMAGES, CHAT_TTL } from "./chat";
@@ -325,6 +326,11 @@ export function agentCapabilities(
         muted_words: app ? "/api/agent/muted-words" : null,
         // 人のミュート (2026-11-25): POST/DELETE /api/agent/users/:id/mute、一覧は muted-words の users。
         muted_users: app ? "/api/agent/users/:id/mute" : null,
+        // ⃠ ブロック・⚑ 通報（2026-12-28、チャット・DM にも）。POST/DELETE、一覧は muted-words の blocked。
+        // 通報は POST { kind: "post"|"chat"|"dm"|"gdm", id, reason, detail? } か { kind: "user", user_id, … }。
+        blocks: app ? "/api/agent/users/:id/block" : null,
+        reports: app ? "/api/agent/reports" : null,
+        report_reasons: Object.entries(REPORT_REASONS).map(([key, label]) => ({ key, label })),
         mentions: can("read") ? "/api/agent/members" : null,
       },
       stream: {

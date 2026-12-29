@@ -1,6 +1,7 @@
 import { pool } from "./db";
 import { emitLive } from "./live";
 import { REACTOR_LIMIT, sortReactions } from "./timeline-display";
+import { notBlockedSql } from "./blocks";
 
 /**
  * Reactions on posts and chat messages.
@@ -172,7 +173,7 @@ export async function getReactions(
                -- these to other members (drikin 2026-09-25).
                ${REACTOR_NAME_SQL}
                ORDER BY r.created_at
-             ))[1:${REACTOR_LIMIT}] AS reactors
+             ) FILTER (WHERE ${notBlockedSql("$3", "r.user_email")}))[1:${REACTOR_LIMIT}] AS reactors
        FROM reactions r
        LEFT JOIN user_profiles up ON up.email = r.user_email
       WHERE r.target_type = $1 AND r.target_id = ANY($2::int[])
@@ -267,7 +268,8 @@ export async function broadcastChatReactions(messageId: number): Promise<void> {
               (ARRAY_AGG(
                  ${REACTOR_NAME_SQL}
                  ORDER BY r.created_at
-               ))[1:${REACTOR_LIMIT}] AS reactors
+               ))[1:${REACTOR_LIMIT}] AS reactors,
+              (ARRAY_AGG(u.user_id ORDER BY r.created_at))[1:${REACTOR_LIMIT}] AS reactor_ids
          FROM reactions r
          LEFT JOIN user_profiles up ON up.email = r.user_email
          LEFT JOIN users u ON u.email = r.user_email
@@ -279,11 +281,12 @@ export async function broadcastChatReactions(messageId: number): Promise<void> {
     emitLive({
       type: "chat_reaction",
       messageId,
-      reactions: res.rows.map((row: { emoji: string; count: number; user_ids: string[] | null; reactors: string[] | null }) => ({
+      reactions: res.rows.map((row: { emoji: string; count: number; user_ids: string[] | null; reactors: string[] | null; reactor_ids: (string | null)[] | null }) => ({
         emoji: row.emoji,
         count: Number(row.count),
         reactors: row.reactors ?? [],
         userIds: row.user_ids ?? [],
+        reactorIds: row.reactor_ids ?? [],
       })),
     });
   } catch (e) {

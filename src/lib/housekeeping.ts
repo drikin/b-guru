@@ -17,6 +17,8 @@ import { purgeOldVoiceLog } from "./voice";
 import { purgeCameraRows } from "./camera";
 import { endLapsedSessions } from "./membership-sweep";
 import { stopReview } from "./review-login";
+import { cutSuspendedLogins } from "./suspend";
+import { purgeOldReports } from "./reports";
 
 /** true にすると、解約した会員を数えるだけでログインを終えない（様子がおかしいとき用）。2026-12-25 に人数を見て false に。 */
 const LAPSED_DRY_RUN = false;
@@ -72,6 +74,10 @@ export function ensureHousekeeping(): void {
       .catch((e) => console.error("[bsm] camera housekeeping error:", (e as Error)?.message))
       .then(() => stopReview({ expiredOnly: true }))
       .catch((e) => console.error("[bsm] review login error:", (e as Error)?.message))
+      .then(() => cutSuspendedLogins())
+      .catch((e) => console.error("[bsm] suspended logins error:", (e as Error)?.message))
+      .then(() => purgeOldReports())
+      .catch((e) => console.error("[bsm] reports purge error:", (e as Error)?.message))
       .then(() => endLapsedSessions({ dryRun: LAPSED_DRY_RUN }))
       .then((r) => {
         if (LAPSED_DRY_RUN || r.lapsed || r.pushOnly || r.notFound || r.unsure || r.skipped)

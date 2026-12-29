@@ -4,6 +4,7 @@
  *   - 未読が CATCHUP_MIN 件より少なければ出さない（読んだ方が早い）
  *   - 文章は @ビーグル と同じさくらの AI Engine（BEAGLE_SERVER_ENABLED）。渡すのも @ビーグル と同じくチャットの発言だけ
  *   - 1 人 1 つずつ、24 時間に CATCHUP_PER_MEMBER_DAY 回。同じ範囲の作り直しはしない（覚えはメモリ、pm2 は 1 つ） */
+import { notBlockedSql } from "./blocks";
 import { pool } from "./db";
 import { CHAT_TTL } from "./chat";
 import { BEAGLE_MODEL, sakuraChat } from "./sakura";
@@ -89,8 +90,9 @@ export async function chatCatchup(email: string, rawAfter: unknown): Promise<Cat
       `SELECT id, author_email, author_name, body, kind, images, created_at FROM chat_messages
         WHERE id > $1 AND created_at >= now() - ($2::text)::interval
           AND (kind IS NULL OR kind = 'beagle_ai') AND (body <> '' OR cardinality(images) > 0)
+          AND ${notBlockedSql("$4", "chat_messages.author_email")}
         ORDER BY id DESC LIMIT $3`,
-      [after, CHAT_TTL, CATCHUP_MAX_MESSAGES]
+      [after, CHAT_TTL, CATCHUP_MAX_MESSAGES, me]
     )
   ).rows.reverse();
   const count = rows.filter((r) => r.kind == null && r.author_email.toLowerCase() !== me).length;

@@ -1,8 +1,7 @@
 /* Voice room actions shared by the native apps (/api/agent/voice/*, agent token
  * with the "voice" scope) and the web (/api/voice/*, session cookie). Each
  * returns { status, body } and the route only does its own authentication. */
-import { ADMIN_EMAILS, isAdmin } from "./admin";
-import { createNotification } from "./notifications";
+import { isAdmin } from "./admin";
 import { resolveDisplayName } from "./display-name";
 import { findMemberByEmail, isPaidMember } from "./ghost";
 import { livekitConfig } from "./livekit";
@@ -136,14 +135,9 @@ export async function reportVoice(email: string, userId: string | null, input: {
   }
   const reason = typeof input.reason === "string" ? input.reason.trim().slice(0, 300) || null : null;
   await recordReport(email, target, reason);
-  const [reporterName, targetName] = await Promise.all([resolveDisplayName(email), resolveDisplayName(targetEmail)]);
-  const text = `ボイスルームで ${targetName ?? "（名前なし）"} さんを通報しました${reason ? `：${reason}` : ""}`;
-  for (const admin of ADMIN_EMAILS) {
-    if (admin === email) continue;
-    await createNotification({ userEmail: admin, type: "voice_report", actorEmail: email, actorName: reporterName, text }).catch((e) =>
-      console.error("[voice] report notify:", (e as Error)?.message)
-    );
-  }
+  // 管理者の一覧（/settings/reports）と知らせは、ほかの通報と同じ（2026-12-28。前は同じ人の 2 件目が知らされず、プッシュも無かった）。
+  const { addReport } = await import("./reports");
+  await addReport(email.trim().toLowerCase(), "voice", 0, { author: targetEmail, body: "", images: [] }, "other", reason);
   return { status: 200, body: { ok: true } };
 }
 

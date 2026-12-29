@@ -10,6 +10,7 @@
  * The app's Notification Service Extension fetches the real text with the
  * device's own token (mutable-content); if that fails the generic text shows.
  * Everything here is fire-and-forget and a no-op until APNs is configured. */
+import { blockersOf } from "./blocks";
 import { apnsEnabled, isDeadToken, sendApns } from "./apns";
 import { fcmEnabled, isDeadFcmToken, sendFcm, toFcmData } from "./fcm";
 import { activePushDevices, markPushSent, pushDeviceOwners, removePushDevice, type PushDevice } from "./push-devices";
@@ -199,7 +200,9 @@ export async function mentionedRecipients(body: string, authorEmail: string, own
 export async function pushChatMessage(m: { id: number; body: string }, authorEmail: string, alsoMention: string[] = []): Promise<number> {
   if (!pushEnabled()) return 0;
   const author = authorEmail.trim().toLowerCase();
-  const owners = await pushDeviceOwners();
+  // ⃠ この人をブロックしている人には、@ でも新着でも送らない。
+  const blockers = await blockersOf(author);
+  const owners = (await pushDeviceOwners()).filter((e) => !blockers.has(e));
   if (owners.length === 0) return 0;
 
   // 1) @mentions: their own notification (bark), always — also in quiet hours.

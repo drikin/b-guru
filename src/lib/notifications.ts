@@ -8,6 +8,7 @@ import { emitPersonal } from "./personal-live";
 import { pushPersonalNotification, syncRead } from "./push-notify";
 import { isMutedFor } from "./muted-words";
 import { isThreadMuted } from "./thread-follow";
+import { hasBlocked, notBlockedSql } from "./blocks";
 
 /**
  * A notification as serialized to the client.
@@ -61,6 +62,8 @@ export async function createNotification(input: {
   if ((input.type === "reply" || input.type === "mention") && (await isMutedFor(input.userEmail, [input.replyId, input.postId]))) {
     return null;
   }
+  // ⃠ ブロックした人が起こした知らせは作らない（管理者への通報の知らせは別）。
+  if (input.type !== "voice_report" && (await hasBlocked(input.userEmail, input.actorEmail))) return null;
   // 🔕 この投稿の続きは知らせない（@ で呼ばれたときは知らせる）。
   if (input.type === "reply" && input.postId != null && (await isThreadMuted(input.userEmail, input.postId))) return null;
   // De-duplicate: if an identical unread notification already exists, skip.
@@ -135,7 +138,8 @@ export async function listNotifications(userEmail: string): Promise<Notification
   const res = await pool.query(
     `SELECT n.*, (p.id IS NULL OR lower(p.author_email) = lower(n.user_email)) AS on_own_post
        FROM notifications n LEFT JOIN posts p ON p.id = n.post_id
-      WHERE n.user_email = $1 AND n.type <> ALL($2::text[]) ORDER BY n.id DESC LIMIT 50`,
+      WHERE n.user_email = $1 AND n.type <> ALL($2::text[])
+        AND (n.type = 'voice_report' OR ${notBlockedSql("$1", "n.actor_email")}) ORDER BY n.id DESC LIMIT 50`,
     [userEmail, RETIRED_NOTIFICATION_TYPES]
   );
   const rows = res.rows;
@@ -164,7 +168,8 @@ export async function listNotifications(userEmail: string): Promise<Notification
 /** Count unread notifications for a user. */
 export async function countUnreadNotifications(userEmail: string): Promise<number> {
   const res = await pool.query(
-    `SELECT COUNT(*) AS c FROM notifications WHERE user_email = $1 AND read_at IS NULL AND type <> ALL($2::text[])`,
+    `SELECT COUNT(*) AS c FROM notifications WHERE user_email = $1 AND read_at IS NULL AND type <> ALL($2::text[])
+        AND (type = 'voice_report' OR ${notBlockedSql("$1", "notifications.actor_email")})`,
     [userEmail, RETIRED_NOTIFICATION_TYPES]
   );
   return Number(res.rows[0].c);

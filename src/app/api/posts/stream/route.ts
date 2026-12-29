@@ -20,6 +20,7 @@ import { ensureOffkaiSweeper, offkaiEnabledFor } from "@/lib/offkai";
 import { dmEnabledFor, ensureDmSweeper } from "@/lib/dm";
 import { gdmEnabledFor } from "@/lib/gdm";
 import { isMutedFor } from "@/lib/muted-words";
+import { liveForViewer, watchBlocks } from "@/lib/blocks";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -47,6 +48,13 @@ export async function GET(req: NextRequest) {
   }
   // HEAD has no body, so nothing would ever read or cancel the stream.
   if (req.method === "HEAD") return new Response(null, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform" } });
+  // ⃠ ブロック中の人の発言は流さない。読めないまま流し始めない（DB に届かないときは、この前のログインの確認も失敗する）。
+  let blocks: Awaited<ReturnType<typeof watchBlocks>>;
+  try {
+    blocks = await watchBlocks(email);
+  } catch {
+    return new Response(null, { status: 503, headers: { "Retry-After": "5", "Cache-Control": "no-store" } });
+  }
   const roomOn = roomEnabledFor(email);
   // ☗ 将棋: signed-in members with the feature (SHOGI_ENABLED). Offers to me come over the
   // personal bus (the same `event: shogi` shape, action "offer").
@@ -86,6 +94,7 @@ export async function GET(req: NextRequest) {
       leaveRoom();
     }
     liveBus.off("change", send);
+    blocks.close();
     if (shogiKey && onPersonal) personalBus.off(shogiKey, onPersonal);
     if (heartbeat) clearInterval(heartbeat);
     offLapsed(email, onLapsed);
@@ -93,7 +102,10 @@ export async function GET(req: NextRequest) {
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      send = (event) => {
+      send = (raw) => {
+        const seen = raw.type === "ping" ? raw : liveForViewer(raw, blocks.ids());
+        if (!seen) return;
+        let event = seen;
         // Who is in the voice room goes to signed-in members only (this stream is
         // also open to signed-out visitors). Same DTO as the apps: user_id / name / avatar.
         // The club room likewise: signed-in members who have it (rollout flag).

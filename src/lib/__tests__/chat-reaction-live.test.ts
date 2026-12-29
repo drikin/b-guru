@@ -49,7 +49,7 @@ describe("chat_reaction → アプリのストリーム", () => {
     });
     await toggleReaction("chat", 7, "me@example.com", "👍");
     await new Promise((r) => setTimeout(r, 0));
-    expect(emitted).toEqual([{ type: "chat_reaction", messageId: 7, reactions: [{ emoji: "👍", count: 1, reactors: ["ドリキン"], userIds: ["u_me"] }] }]);
+    expect(emitted).toEqual([{ type: "chat_reaction", messageId: 7, reactions: [{ emoji: "👍", count: 1, reactors: ["ドリキン"], userIds: ["u_me"], reactorIds: [] }] }]);
     emitted.length = 0;
     await toggleReaction("post", 7, "me@example.com", "👍");
     await new Promise((r) => setTimeout(r, 0));

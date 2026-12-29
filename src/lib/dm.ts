@@ -7,7 +7,11 @@
  *   - 送信は 1 人あたり 1 時間 60 件まで（Web とアプリで共通のカウンタ）、本文はチャットと同じ上限。
  *   - 届いたら相手に通知（push-notify.ts の pushDm）、両者の配信（personal-live.ts）に流す。
  *   - DM_ENABLED（feature-flag.ts と同じ書き方）で出す人を決める。相手も対象でないと送れない。
- * ブロック・通報・受け取らない設定は持たない（オーナー決定 2026-10-24）。 */
+ * ブロックと通報（オーナー 2026-12-28。10-24 の「持たない」を変えた）: どちらかがブロックしていれば送信・編集・
+ * リアクションは両方向とも止まり、ブロックした側では会話ごと隠れる（外せば 30 日以内のものは戻る）。lib/blocks.ts・reports.ts。 */
+
+/** 送れないとき（会員でなくなった・ブロック中）の文。どちらかは分けて伝えない。 */
+export const DM_CANNOT_SEND = "この人にはいま DM を送れません";
 import { pool } from "./db";
 import { gravatarUrl, SYSTEM_EMAIL } from "./posts";
 import { resolveDisplayNames } from "./display-name";
@@ -17,6 +21,7 @@ import { featureEnabledFor } from "./feature-flag";
 import { emitPersonal } from "./personal-live";
 import { pushDm, syncRead } from "./push-notify";
 import { allUploadedBy, parseDmImages, purgeDmMedia, DM_MAX_IMAGES } from "./dm-media";
+import { blockersByAuthor, hasBlocked, notBlockedSql, pairBlocked } from "./blocks";
 import { getReactions, toggleReaction, type ReactionSummary } from "./reactions";
 
 export const DM_FLAG = "DM_ENABLED";
@@ -201,7 +206,8 @@ export async function getDmUnreadTotal(email: string): Promise<number> {
        LEFT JOIN dm_read_state s ON s.email = $1 AND s.peer_email = m.sender_email
       WHERE m.recipient_email = $1
         AND m.created_at >= now() - ($2::text)::interval
-        AND m.id > COALESCE(s.last_read_id, 0)`,
+        AND m.id > COALESCE(s.last_read_id, 0)
+        AND ${notBlockedSql("$1", "m.sender_email")}`,
     [me, DM_TTL]
   );
   return r.rows[0]?.c ?? 0;
@@ -218,7 +224,7 @@ export async function listDmConversations(actor: DmActor): Promise<{ conversatio
         WHERE (sender_email = $1 OR recipient_email = $1)
           AND created_at >= now() - ($2::text)::interval
      ), last AS (
-       SELECT DISTINCT ON (peer) * FROM mine ORDER BY peer, id DESC
+       SELECT DISTINCT ON (peer) * FROM mine WHERE ${notBlockedSql("$1", "mine.peer")} ORDER BY peer, id DESC
      ), unread AS (
        SELECT m.peer, count(*)::int AS c
          FROM mine m
@@ -255,9 +261,14 @@ export async function listDmMessages(
   actor: DmActor,
   peerId: unknown,
   opts: { before?: number; limit?: number } = {}
-): Promise<{ peer: DmPeer; messages: DmMessageDto[]; unread_count: number; last_read_id: number; can_send: boolean }> {
+): Promise<{ peer: DmPeer; messages: DmMessageDto[]; unread_count: number; last_read_id: number; can_send: boolean; blocked?: true }> {
   const peer = await resolvePeer(actor, peerId, true);
   const me = normEmail(actor.email);
+  if (await hasBlocked(me, peer.email)) {
+    // ⃠ 自分がブロック中: 会話は出さない（外すと戻る）。
+    const names = await resolveDisplayNames([peer.email]);
+    return { peer: peerDto(peer.email, peer.userId, names), messages: [], unread_count: 0, last_read_id: 0, can_send: false, blocked: true };
+  }
   const limit = Math.min(Math.max(opts.limit ?? DM_PAGE_LIMIT, 1), DM_PAGE_LIMIT);
   const [res, read, names, canSend] = await Promise.all([
     pool.query(
@@ -272,7 +283,7 @@ export async function listDmMessages(
     ),
     pool.query(`SELECT last_read_id FROM dm_read_state WHERE email = $1 AND peer_email = $2`, [me, peer.email]),
     resolveDisplayNames([peer.email]),
-    peer.email === SYSTEM_EMAIL ? false : peerCanReceive(peer.email), // ビーグルへは送れない
+    peer.email === SYSTEM_EMAIL ? false : canReach(me, peer.email), // ビーグルへは送れない
   ]);
   const ids = new Map<string, string>([
     [me, actor.userId],
@@ -284,6 +295,12 @@ export async function listDmMessages(
   const messages = rows.map((r) => toDmDto(r, me, ids, null, reacts.get(r.id) ?? []));
   const unread = messages.filter((m) => !m.is_author && m.id > lastRead).length;
   return { peer: peerDto(peer.email, peer.userId, names), messages, unread_count: unread, last_read_id: lastRead, can_send: canSend };
+}
+
+/** 1 対 1 で送れる相手か（会員としてログイン中で、どちらもブロックしていない）。 */
+async function canReach(me: string, peer: string): Promise<boolean> {
+  const [ok, blocked] = await Promise.all([peerCanReceive(peer), pairBlocked(me, peer)]);
+  return ok && !blocked;
 }
 
 async function peerCanReceive(email: string): Promise<boolean> {
@@ -304,6 +321,7 @@ export async function getDmMessage(actor: DmActor, id: number): Promise<{ messag
   const row = r.rows[0] as DmRow | undefined;
   if (!row) return null;
   const peerEmail = normEmail(row.sender_email) === me ? normEmail(row.recipient_email) : normEmail(row.sender_email);
+  if (await hasBlocked(me, peerEmail)) return null;
   const [ids, names] = await Promise.all([emailToUserIds([me, peerEmail]), resolveDisplayNames([peerEmail])]);
   ids.set(me, actor.userId);
   const peerId = ids.get(peerEmail);
@@ -387,7 +405,7 @@ async function insertDm(actor: DmActor, peerId: unknown, body: string, clientId:
   const me = normEmail(actor.email);
   if (!dmEnabledFor(me)) throw new DmError(403, "forbidden", "DM はまだ使えません");
   const peer = await resolvePeer(actor, peerId);
-  if (!(await peerCanReceive(peer.email))) throw new DmError(403, "forbidden", "この人にはまだ DM を送れません");
+  if (!(await canReach(me, peer.email))) throw new DmError(403, "forbidden", DM_CANNOT_SEND);
   const rate = await checkDmRate(me);
   if (!rate.allowed) throw new DmError(429, "rate_limited", "DM を送りすぎです。しばらく待ってください", rate.retryAfter);
 
@@ -468,6 +486,8 @@ async function loadOwnPairMessage(actor: DmActor, rawId: unknown): Promise<DmRow
   );
   const row = r.rows[0] as DmRow | undefined;
   if (!row) throw new DmError(404, "not_found", "DM が見つかりません");
+  // ⃠ 編集もリアクションも相手に届くので、ブロック中は止める（古い DM を書き換えて新しい文を送れないように）。
+  if (await pairBlocked(row.sender_email, row.recipient_email)) throw new DmError(403, "forbidden", DM_CANNOT_SEND);
   return row;
 }
 
@@ -570,6 +590,9 @@ export async function reactionsForViewers(
     pool.query(`SELECT emoji, lower(user_email) AS e FROM reactions WHERE target_type = $1 AND target_id = $2`, [target, id]),
   ]);
   const list = base.get(id) ?? [];
+  // ⃠ リアクションした人をブロックしているメンバーには、その名前を出さない（その人の分だけ引き直す）。
+  const blockers = await blockersByAuthor((mineRows.rows as { e: string }[]).map((r) => r.e));
+  const special = new Set([...blockers.values()].flatMap((s) => [...s]));
   const by = new Map<string, Set<string>>();
   for (const r of mineRows.rows as { emoji: string; e: string }[]) {
     if (!by.has(r.e)) by.set(r.e, new Set());
@@ -577,6 +600,10 @@ export async function reactionsForViewers(
   }
   const out = new Map<string, ReactionSummary[]>();
   for (const v of viewers) {
+    if (special.has(normEmail(v))) {
+      out.set(v, (await getReactions(target, [id], normEmail(v))).get(id) ?? []);
+      continue;
+    }
     const mine = by.get(normEmail(v));
     out.set(v, list.map((x) => ({ ...x, mine: !!mine?.has(x.emoji) })));
   }

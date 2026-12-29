@@ -33,6 +33,7 @@ import { commentaryEnabledFor } from "@/lib/shogi-commentary-store";
 import { minigameEnabledFor } from "@/lib/minigame";
 import { watchEnabledFor } from "@/lib/watch";
 import { offkaiEnabledFor } from "@/lib/offkai";
+import { liveForViewer, watchBlocks } from "@/lib/blocks";
 import { dmEnabledFor, ensureDmSweeper, getDmUnreadTotal } from "@/lib/dm";
 import { gdmEnabledFor } from "@/lib/gdm";
 
@@ -91,6 +92,15 @@ export async function GET(req: NextRequest) {
     viewer = { userId: agent.userId, mentionNames: new Set() };
   }
 
+  // ⃠ ブロック中の人の発言は流さない。読めないまま流し始めない（つなぎ直しに任せる）。
+  let blocks: Awaited<ReturnType<typeof watchBlocks>>;
+  try {
+    blocks = await watchBlocks(agent.email);
+  } catch {
+    release();
+    return new Response(null, { status: 503, headers: { "Retry-After": "5" } });
+  }
+
   let closed = false;
   let leaveRoom: () => void = () => {};
   let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -123,7 +133,8 @@ export async function GET(req: NextRequest) {
     if (ev.type === "minigame" && !minigameOn) return; // 🎮 散財ダッシュ: behind MINIGAME_ENABLED
     if (ev.type === "watch" && !watchOn) return; // 📺 共同鑑賞: behind WATCH_ENABLED
     if (ev.type === "offkai" && !offkaiOn) return; // 🍻 オフ会: behind OFFKAI_ENABLED
-    const out = liveToStreamEvent(ev, viewer);
+    const mine = liveForViewer(ev, blocks.ids());
+    const out = mine && liveToStreamEvent(mine, viewer);
     if (out) send(out);
   };
   const onPersonal = (ev: PersonalEvent) => {
@@ -152,6 +163,7 @@ export async function GET(req: NextRequest) {
     closed = true;
     liveBus.off("change", onLive);
     personalBus.off(key, onPersonal);
+    blocks.close();
     leaveRoom();
     for (const t of timers) clearInterval(t);
     release();

@@ -41,6 +41,8 @@ export interface Profile {
   firstPostAt: string | null;
   /** Other viewers only: the viewer has muted this member (人のミュート, 2026-11-25). */
   muted?: boolean;
+  /** Other viewers only: the viewer has blocked this member (⃠ ブロック, 2026-12-28). */
+  blocked?: boolean;
 }
 
 export const MAX_BIO = 2000;

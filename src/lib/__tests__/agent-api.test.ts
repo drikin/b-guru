@@ -13,6 +13,7 @@ vi.mock("@/lib/db", () => ({ pool: { query: (...a: unknown[]) => query(...a) } }
 vi.mock("../db", () => ({ pool: { query: (...a: unknown[]) => query(...a) } }));
 
 const sessionEmail = vi.fn();
+vi.mock("@/lib/suspend", () => ({ isSuspended: async () => false, SUSPENDED_MESSAGE: "" }));
 vi.mock("@/lib/session", () => ({ getSessionEmail: () => sessionEmail() }));
 
 const findMemberByEmail = vi.fn();

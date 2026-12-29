@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { avatarPathForMd5 } from "./custom-avatar";
 import { pool } from "./db";
 import { mutedUserToken, noMutedWordSql } from "./muted-words";
+import { notBlockedSql } from "./blocks";
 import { fetchUrlPreview, UrlPreview } from "./urlpreview";
 import { emitLive } from "./live";
 import { invalidateOnPostChange, sharedCache } from "./shared-cache";
@@ -576,7 +577,8 @@ export async function getPostThread(
   mutedWords: string[] = []
 ): Promise<{ post: FeedPost | null; replies: FeedPost[] }> {
   const [postRes, replyRes] = await Promise.all([
-    pool.query(`${POST_SELECT} WHERE p.id = $2 GROUP BY p.id LIMIT 1`, [viewerEmail, id]),
+    // ⃠ ブロックした人の投稿は、番号で開いても出さない（ミュートは出す）。
+    pool.query(`${POST_SELECT} WHERE p.id = $2 AND ${notBlockedSql("$1", "p.author_email")} GROUP BY p.id LIMIT 1`, [viewerEmail, id]),
     pool.query(
       `${POST_SELECT} WHERE p.parent_id = $2${viewerMutedSql(mutedWords, viewerEmail, 3)} GROUP BY p.id ORDER BY p.created_at ASC`,
       mutedWords.length > 0 ? [viewerEmail, id, mutedWords] : [viewerEmail, id]
@@ -846,7 +848,8 @@ export async function setPostClub(
 /** Delete a user's own post. Episode auto-posts are not deletable by anyone. */
 export async function deletePost(
   postId: number,
-  userEmail: string
+  userEmail: string,
+  opts: { asAdmin?: boolean } = {}
 ): Promise<{ ok: boolean; error?: string }> {
   const authorEmail = await getPostAuthor(postId);
   if (authorEmail === null) return { ok: false, error: "not_found" };
@@ -855,7 +858,8 @@ export async function deletePost(
   if (src.rows[0]?.source_ghost_id) {
     return { ok: false, error: "エピソード投稿は削除できません" };
   }
-  if (authorEmail !== userEmail) {
+  // asAdmin: 通報を見た管理者が消すとき（lib/reports.ts だけが使う）。
+  if (!opts.asAdmin && authorEmail !== userEmail) {
     return { ok: false, error: "自分の投稿のみ削除できます" };
   }
 

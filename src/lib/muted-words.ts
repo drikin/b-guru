@@ -13,12 +13,16 @@ import { pool } from "./db";
 export const MUTED_USER_PREFIX = "\u0001";
 export const MAX_MUTED_USERS = 500;
 
+/** ⃠ ブロックした人（lib/blocks.ts）: 人のミュートと同じ配列に「\u0002 + メール」で乗る。ミュートと違い、
+ *  その人のプロフィールを開いても投稿は出ない（listPosts が外すのは \u0001 だけ）。 */
+export const BLOCKED_USER_PREFIX = "\u0002";
+
 export function mutedUserToken(email: string): string {
   return MUTED_USER_PREFIX + email.trim().toLowerCase();
 }
 
 export function isMutedUserToken(t: string): boolean {
-  return t.startsWith(MUTED_USER_PREFIX);
+  return t.startsWith(MUTED_USER_PREFIX) || t.startsWith(BLOCKED_USER_PREFIX);
 }
 
 export const MAX_MUTED_WORDS = 50;
@@ -41,9 +45,10 @@ export async function getMutedWords(email: string): Promise<string[]> {
   if (!email) return [];
   const r = await pool.query(
     `SELECT word FROM (SELECT word, created_at FROM muted_words WHERE email = $1
-       UNION ALL SELECT $2 || muted_email, created_at FROM muted_users WHERE email = $1) x
+       UNION ALL SELECT $2 || muted_email, created_at FROM muted_users WHERE email = $1
+       UNION ALL SELECT $3 || blocked_email, created_at FROM user_blocks WHERE email = lower($1)) x
      ORDER BY created_at, word`,
-    [email, MUTED_USER_PREFIX]
+    [email, MUTED_USER_PREFIX, BLOCKED_USER_PREFIX]
   );
   return r.rows.map((x) => x.word as string);
 }
@@ -153,7 +158,7 @@ export function noMutedWordSql(textExpr: string, wordsParam: string, authorExpr?
   // 人のミュート（\u0001 + メール）は投稿者で比べる。呼び出し元はどれも <別名>.text を渡す。
   const author = authorExpr ?? textExpr.replace(/\.text$/, ".author_email");
   if (author === textExpr) throw new Error(`noMutedWordSql: author column unknown for ${textExpr}`);
-  return `NOT EXISTS (SELECT 1 FROM (SELECT ${normalizedTextSql(textExpr)} AS t, lower(${author}) AS a OFFSET 0) mt, unnest(${wordsParam}::text[]) mw WHERE CASE WHEN left(mw, 1) = chr(1) THEN mt.a = substr(mw, 2) ELSE strpos(mt.t, mw) > 0 END)`;
+  return `NOT EXISTS (SELECT 1 FROM (SELECT ${normalizedTextSql(textExpr)} AS t, lower(${author}) AS a OFFSET 0) mt, unnest(${wordsParam}::text[]) mw WHERE CASE WHEN left(mw, 1) IN (chr(1), chr(2)) THEN mt.a = substr(mw, 2) ELSE strpos(mt.t, mw) > 0 END)`;
 }
 
 /** JS 側の同じ判定（テストと、すでに読んだ本文に使う）。 */
@@ -191,7 +196,10 @@ export async function mutedRecipients(postId: number, emails: string[]): Promise
         AND strpos(${normalizedTextSql("p.text")}, mw.word) > 0
      UNION
      SELECT mu.email FROM muted_users mu JOIN posts p ON p.id = $1
-      WHERE mu.email = ANY($2::text[]) AND mu.muted_email = lower(p.author_email)`,
+      WHERE mu.email = ANY($2::text[]) AND mu.muted_email = lower(p.author_email)
+     UNION
+     SELECT ub.email FROM user_blocks ub JOIN posts p ON p.id = $1
+      WHERE ub.email = ANY($2::text[]) AND ub.blocked_email = lower(p.author_email)`,
     [postId, emails]
   );
   return new Set(r.rows.map((x) => x.email as string));
@@ -199,12 +207,15 @@ export async function mutedRecipients(postId: number, emails: string[]): Promise
 
 type Out = { status: number; body: Record<string, unknown>; headers: Record<string, string> };
 
-/** アプリの窓口 GET → { apiVersion, words, max, maxLength, users: [{ user_id, name, avatar }] } */
+/** アプリの窓口 GET → { apiVersion, words, max, maxLength, users: [{ user_id, name, avatar }], blocked: [同じ形] } */
 export async function getMutedWordsApi(email: string): Promise<Out> {
-  const users = (await listMutedUsers(email)).map((u) => ({ user_id: u.userId, name: u.name, avatar: u.avatar }));
+  const dto = (u: { userId: string; name: string; avatar: string | null }) => ({ user_id: u.userId, name: u.name, avatar: u.avatar });
+  const { listBlockedUsers } = await import("./blocks");
+  const users = (await listMutedUsers(email)).map(dto);
+  const blocked = (await listBlockedUsers(email)).map(dto);
   return {
     status: 200,
-    body: { apiVersion: 1, words: await getWordsOnly(email), max: MAX_MUTED_WORDS, maxLength: MAX_MUTED_WORD_LENGTH, users },
+    body: { apiVersion: 1, words: await getWordsOnly(email), max: MAX_MUTED_WORDS, maxLength: MAX_MUTED_WORD_LENGTH, users, blocked },
     headers: {},
   };
 }

@@ -80,7 +80,8 @@ export type LiveEvent =
       listeners?: number;
     };
 
-export type ChatReactionLive = { emoji: string; count: number; reactors: string[]; userIds: string[] };
+/** `reactorIds`: reactors と同じ並びの user_id（ブロックした人の名前を見る人ごとに落とす。lib/blocks.ts）。 */
+export type ChatReactionLive = { emoji: string; count: number; reactors: string[]; userIds: string[]; reactorIds?: (string | null)[] };
 
 /**
  * ⚠️ Every event on this bus is broadcast VERBATIM to every connected SSE

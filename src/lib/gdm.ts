@@ -7,6 +7,7 @@
  *   - 追加はメンバーなら誰でも、外すのは作った人だけ、抜けるのは誰でも（オーナー決定 2026-11-06）。
  *   - 発言は全部 push、グループごとに自分で通知を切れる（muted）。
  *   - GROUP_DM_ENABLED（かつ DM_ENABLED）の対象の人だけ。 */
+import { BLOCKED_LINE, blockersByAuthor, hasBlocked, notBlockedSql } from "./blocks";
 import path from "path";
 import crypto from "crypto";
 import { mkdir, readFile, rm, writeFile } from "fs/promises";
@@ -105,6 +106,8 @@ export type GMessageDto = {
   reactions: ReactionSummary[];
   /** 🐶 ビーグルの答え（kind は古いアプリのため "text" のまま、送り主は「ビーグル」）。 */
   is_beagle?: boolean;
+  /** ⃠ ブロック中の人の発言（kind は "system"、本文は決まった 1 行）。 */
+  hidden?: boolean;
   client_id?: string;
 };
 export type GroupSummaryDto = {
@@ -139,12 +142,12 @@ type MsgRow = {
 };
 
 /** 名前・ID の引き当て（DTO を作るのに要るもの）。 */
-type Lookup = { ids: Map<string, string>; names: Map<string, string | null> };
+type Lookup = { ids: Map<string, string>; names: Map<string, string | null>; blockers?: Map<string, Set<string>> };
 
 async function lookup(emails: string[]): Promise<Lookup> {
   const uniq = [...new Set(emails.map(normEmail).filter(Boolean))];
-  const [ids, names] = await Promise.all([emailToUserIds(uniq), resolveDisplayNames(uniq)]);
-  return { ids, names };
+  const [ids, names, blockers] = await Promise.all([emailToUserIds(uniq), resolveDisplayNames(uniq), blockersByAuthor(uniq)]);
+  return { ids, names, blockers };
 }
 
 // ---- 純粋な部分（テストする） ----
@@ -249,6 +252,26 @@ export function toGMessageDto(
       is_beagle: true,
     };
   }
+  // ⃠ 見る人がブロックしている人の発言: 本文・写真・名前を落とし、知らせの行（kind "system"）として 1 行だけ出す。
+  // 前からあるアプリもこの形なら小さな 1 行で出す（本文をサーバで落とすので、古いアプリにも出ない）。
+  if (from && !mine && lk.blockers?.get(from)?.has(normEmail(viewerEmail))) {
+    return {
+      id: r.id,
+      group_id: r.group_id,
+      kind: "system",
+      from_id: null,
+      from_name: null,
+      from_avatar: null,
+      body: BLOCKED_LINE,
+      images: [],
+      created_at: new Date(r.created_at).toISOString(),
+      is_author: false,
+      edited: false,
+      edited_at: null,
+      reactions: [],
+      hidden: true,
+    };
+  }
   const dto: GMessageDto = {
     id: r.id,
     group_id: r.group_id,
@@ -348,7 +371,8 @@ async function resolveNewMembers(actor: DmActor, raw: unknown, existing: Set<str
     if (!email || email === SYSTEM_EMAIL) throw new DmError(404, "not_found", "相手が見つかりません");
     if (email === me || id === actor.userId) continue; // 自分は入れない（作る人は自動で入る）
     if (existing.has(email)) continue;
-    if (!gdmEnabledFor(email) || !(await isActiveMember(email))) {
+    // ⃠ 相手が自分をブロックしていたら入れられない（DM の代わりにグループへ入れて話しかけられないように）。
+    if (!gdmEnabledFor(email) || !(await isActiveMember(email)) || (await hasBlocked(email, me))) {
       throw new DmError(403, "forbidden", "グループ DM に入れられない人がいます");
     }
     out.push(email);
@@ -369,6 +393,7 @@ export async function gdmUnreadTotals(emails: string[]): Promise<Map<string, num
       WHERE gm.email = ANY($1::text[])
         AND m.kind IN ('text', 'beagle')
         AND m.sender_email IS DISTINCT FROM gm.email
+        AND ${notBlockedSql("gm.email", "m.sender_email")}
         AND m.id > GREATEST(gm.last_read_id, gm.joined_from_id)
         AND m.created_at >= now() - ($2::text)::interval
       GROUP BY gm.email`,
@@ -390,6 +415,7 @@ async function unreadIn(gid: number, email: string): Promise<number> {
        JOIN gdm_groups g ON g.id = gm.group_id AND g.archived_at IS NULL
       WHERE gm.group_id = $1 AND gm.email = $2 AND m.kind IN ('text', 'beagle')
         AND m.sender_email IS DISTINCT FROM gm.email
+        AND ${notBlockedSql("gm.email", "m.sender_email")}
         AND m.id > GREATEST(gm.last_read_id, gm.joined_from_id)
         AND m.created_at >= now() - ($3::text)::interval`,
     [gid, normEmail(email), DM_TTL]
@@ -453,7 +479,7 @@ async function insertMessage(
   }
   if (kind !== "system") {
     const sender = senderEmail ? normEmail(senderEmail) : "";
-    const cand = members.filter((m) => normEmail(m.email) !== sender && !m.muted && gdmEnabledFor(m.email)).map((m) => normEmail(m.email));
+    const cand = members.filter((m) => normEmail(m.email) !== sender && !lk.blockers?.get(sender)?.has(normEmail(m.email)) && !m.muted && gdmEnabledFor(m.email)).map((m) => normEmail(m.email));
     // 会員でなくなった人（鍵もセッションも無い）には送らない（本文を読めず決まり文句だけが届き続けるため）
     void activeMembers(cand)
       .then((to) => pushGdm(to, row.id, gid))
@@ -542,6 +568,7 @@ export async function listGroups(actor: DmActor): Promise<{
          JOIN gdm_groups g ON g.id = gm.group_id AND g.archived_at IS NULL
         WHERE gm.email = $1 AND gm.group_id = ANY($2::int[]) AND m.kind IN ('text', 'beagle')
           AND m.sender_email IS DISTINCT FROM gm.email
+          AND ${notBlockedSql("gm.email", "m.sender_email")}
           AND m.id > GREATEST(gm.last_read_id, gm.joined_from_id)
           AND m.created_at >= now() - ($3::text)::interval
         GROUP BY gm.group_id`,

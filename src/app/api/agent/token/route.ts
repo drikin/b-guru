@@ -84,6 +84,9 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const { isSuspended, SUSPENDED_MESSAGE } = await import("@/lib/suspend");
+    if (await isSuspended(email)) throw new AgentAuthError(403, { error: SUSPENDED_MESSAGE, code: "forbidden" });
+
     // ネイティブアプリの再ログイン: 同じデバイス名の古いトークンを先に失効させ、
     //   入れ直し・ログインし直しで枠（MAX_TOKENS_PER_EMAIL）が埋まっていかないようにする。
     if (body?.replace_same_device === true) {

@@ -15,6 +15,7 @@ import crypto from "crypto";
 import { cookies } from "next/headers";
 import { pool } from "./db";
 import { findMemberByEmail, isPaidMember } from "./ghost";
+import { isSuspended, SUSPENDED_MESSAGE } from "./suspend";
 import { sendEmail } from "./mailgun";
 import { checkReviewCode, isReviewEmail, REVIEW_TRIES_PER_HOUR } from "./review-login";
 
@@ -254,6 +255,7 @@ export async function verifyLoginCode(email: string, code: string, ip: string | 
     [row.id, MAX_CODE_ATTEMPTS]
   );
   if (!used.rows[0]) throw await fail();
+  if (await isSuspended(used.rows[0].email)) throw new LoginError(403, SUSPENDED_MESSAGE);
   return { email: used.rows[0].email, requestId: Number(used.rows[0].id) };
 }
 
@@ -263,6 +265,7 @@ async function verifyReviewLogin(email: string, code: string, ip: string | null,
   // 成功も数えるが、審査の人が 1 時間に 20 回も入り直すことはない。
   if (!(await hitLimit(`review-try:${email}`, { limit: REVIEW_TRIES_PER_HOUR, window: "1 hour" }))) throw new LoginError(429, TOO_MANY);
   if (!(await checkReviewCode(email, code))) throw await fail("コードが違います");
+  if (await isSuspended(email)) throw new LoginError(403, SUSPENDED_MESSAGE);
   const ins = await pool.query(
     `INSERT INTO login_requests (email, code_hash, link_hash, ip, expires_at, used_at) VALUES ($1, '', $2, $3, now(), now()) RETURNING id`,
     [email, sha256(newLinkToken()), ip]
@@ -283,6 +286,7 @@ export async function verifyLoginLink(token: string, ip: string | null): Promise
     await recordFailure(ip);
     throw new LoginError(400, "このリンクは使用済みか、有効期限が切れています。もう一度ログインメールを送ってください");
   }
+  if (await isSuspended(res.rows[0].email)) throw new LoginError(403, SUSPENDED_MESSAGE);
   return { email: res.rows[0].email, requestId: Number(res.rows[0].id) };
 }
 
