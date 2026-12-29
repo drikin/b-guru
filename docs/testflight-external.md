@@ -35,7 +35,8 @@
 5. 審査が終わったら /settings/review で「止める」。次の審査のときに発行し直し、App Store Connect の欄も入れ直す。
 
 ## 気になる点
-- 投稿・チャット・DM の通報とブロックがまだない（あるのは NG ワード、人のミュート、ボイスルームの通報）。ガイドライン 1.2 で指摘される可能性がある。
+- 通報とブロックは 2026-12-28 に入れた（Web、iOS 0.3.31 から）。**審査中の 0.3.30 には入っていない。** 指摘されたら 0.3.31 以降を出し直す。
+- 次の提出のとき、審査メモの最後の段落を下の下書きに差し替える。
 - アプリのログイン画面に入会ページへのリンクは出ない（2026-12-28 に手元で確認）。入会・価格の案内も置いていない（3.1.1 / 3.1.3）。
 
 ## 下書き
@@ -55,4 +56,4 @@
 > B-guru is a companion app for existing paid members of BSM, the membership of the Japanese podcast backspace.fm. Members sign in with the email address of their membership; the app does not create accounts, and it shows no prices, purchase buttons or links to subscribe.
 > Sign-in normally uses a one-time code sent by email. For review, please use the account and fixed code in the sign-in fields.
 > The microphone is used only in the voice room and for dictation, the camera only for photos the member takes to post. The optional on-device AI model (about 2.5 GB) is downloaded only when the member asks for it.
-> Members can hide words and mute other members. The voice room has a report button. Contact: the address in the contact information.
+> Members can report any post, chat message, direct message or profile, block other members, mute them and hide words. Reports go to the administrators, who can remove content and suspend accounts. Contact: the address in the contact information.
