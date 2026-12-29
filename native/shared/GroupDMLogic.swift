@@ -231,6 +231,17 @@ enum GDMLogic {
         return next.sorted { a, b in (a.id < 0 ? Int.max : a.id) < (b.id < 0 ? Int.max : b.id) }
     }
 
+    /// ⃠ What the server says in place of a blocked member's message.
+    static let blockedLine = "ブロック中の人の発言です"
+
+    /// ⃠ Just blocked: that member's messages become the small line, as the server sends them from now on.
+    static func hiding(_ list: [GDMMessage], author: String) -> [GDMMessage] {
+        list.map { m in
+            guard m.fromId == author, !m.isAuthor else { return m }
+            return GDMMessage(id: m.id, groupId: m.groupId, kind: "system", body: blockedLine, createdAt: m.createdAt, isAuthor: false)
+        }
+    }
+
     /// ✏️ An edited message (PATCH's answer or the stream's `edit`): the same id's text, photos and 「編集済み」;
     /// its chips and local flags stay (as the chat does).
     static func applyingEdit(_ list: [GDMMessage], _ m: GDMMessage) -> [GDMMessage] {
