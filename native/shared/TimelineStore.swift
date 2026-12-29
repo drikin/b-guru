@@ -94,6 +94,8 @@ final class TimelineStore {
 
     /// What LocalCache holds of the first page (written only when it changed).
     @ObservationIgnored private var savedFirstPage: [Post] = []
+    /// ⃠ Counts blocks / unblocks: an answer asked for before one is thrown away.
+    @ObservationIgnored private var blockSeq = 0
 
     /// A post's link in the chat opens its thread here, not in the browser. Made once: a new
     /// action on every body run was a new environment value for everything below it.
@@ -155,10 +157,12 @@ final class TimelineStore {
         lastRefresh = Date()
         if clubs.isEmpty { await loadClubs() }
         let club = clubFilter
+        let blocks = blockSeq
         do {
             let r = try await api.posts(club: club)
             // The club was changed while this page was on its way: that change fetches its own.
-            guard club == clubFilter else { return }
+            // Someone was blocked / unblocked meanwhile: this answer is from before it, and that change reads again too.
+            guard club == clubFilter, blocks == blockSeq else { return }
             // Keep "read on this device" marks the server has not echoed yet.
             let fresh = r.posts.map { p in
                 var p = p
@@ -302,11 +306,14 @@ final class TimelineStore {
                 posts[i].latestReplies = posts[i].latestReplies?.editing(id: id, text: text)
             }
         case let .blocked(author, on):
+            blockSeq += 1
             guard on else { return }
             firstPageCount = posts.prefix(firstPageCount).filter { $0.authorId != author }.count
             posts.removeAll { $0.authorId == author }
             // Also the page kept for the next launch (with a club picked, the refresh does not write it).
             savedFirstPage.removeAll { $0.authorId == author }
+            // The replies shown under a post carry no author id: not kept until the next read brings them.
+            for i in savedFirstPage.indices { savedFirstPage[i].latestReplies = nil }
             LocalCache.write(savedFirstPage, "timeline", token: api.token)
         case let .deleted(id, parentId):
             posts.removeAll { $0.id == id }
@@ -326,7 +333,8 @@ final class TimelineStore {
         defer { loadingMore = false }
         HangWatch.note("timeline load more (\(posts.count) posts)")
         let club = clubFilter
-        if let r = try? await api.posts(cursor: cursor, club: club), club == clubFilter {
+        let blocks = blockSeq
+        if let r = try? await api.posts(cursor: cursor, club: club), club == clubFilter, blocks == blockSeq {
             let known = Set(posts.map(\.id))
             posts += r.posts.filter { !known.contains($0.id) }
             nextCursor = r.nextCursor

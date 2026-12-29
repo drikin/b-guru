@@ -159,7 +159,8 @@ private struct SafetyHost: ViewModifier {
         content
             .environment(\.safety, desk)
             .panelDialog($desk.request, detents: [.fraction(0.75), .large]) { r in
-                SafetyDialog(request: r, center: desk.center) { desk.request = nil }
+                // Only this one: a sheet opened meanwhile stays.
+                SafetyDialog(request: r, center: desk.center) { if desk.request == r { desk.request = nil } }
             }
     }
 }
@@ -242,7 +243,8 @@ private struct ReportDialog: View {
             }
         } else {
             DialogFrame(title: "通報する", confirm: "通報を送る", destructive: true, busy: busy, canConfirm: reason != nil,
-                        error: error, onCancel: onClose, onConfirm: send) { form }
+                        error: error, onCancel: { if !busy { onClose() } }, onConfirm: send) { form }
+                .interactiveDismissDisabled(busy)
         }
     }
 
@@ -323,7 +325,7 @@ private struct BlockDialog: View {
 
     var body: some View {
         DialogFrame(title: "\(name) をブロックしますか？", confirm: "ブロックする", destructive: true, busy: busy, error: error,
-                    onCancel: onClose, onConfirm: block) {
+                    onCancel: { if !busy { onClose() } }, onConfirm: block) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Self.points, id: \.self) { p in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -337,6 +339,7 @@ private struct BlockDialog: View {
             }
             .font(.app(.callout))
         }
+        .interactiveDismissDisabled(busy) // 失敗したときに、閉じた窓の中で消えないように
     }
 
     private func block() {

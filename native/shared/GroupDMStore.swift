@@ -258,7 +258,8 @@ final class GroupDMStore {
 
     func reload() async {
         guard enabled, !demo else { return }
-        if let r = try? await api.gdmList(path: path) {
+        let blocks = blockSeq
+        if let r = try? await api.gdmList(path: path), blocks == blockSeq { // blocked meanwhile: that change reads again
             var next = GDMLogic.sections(r)
             if !publicAvailable { next.publicGroups = [] }
             if !archiveAvailable { next.archived = [] }
@@ -306,7 +307,9 @@ final class GroupDMStore {
         loading = true
         defer { loading = false }
         do {
-            let r = try await api.gdmThread(path: path, groupId: id)
+            let blocks = blockSeq
+            var r = try await api.gdmThread(path: path, groupId: id)
+            if blocks != blockSeq { r = try await api.gdmThread(path: path, groupId: id) } // blocked / unblocked meanwhile
             guard openId == id else { return }
             thread = GDMLogic.pruned(r.messages)
             groupCanSend = r.canSend ?? true
@@ -326,8 +329,11 @@ final class GroupDMStore {
         await load(id)
     }
 
+    /// ⃠ Counts blocks / unblocks: an answer asked for before one is thrown away.
+    @ObservationIgnored private var blockSeq = 0
     /// ⃠ Blocked / unblocked (DMStore.blockChanged).
     func blockChanged(_ userId: String, _ on: Bool) {
+        blockSeq += 1
         if on { thread = GDMLogic.hiding(thread, author: userId) }
         #if DEBUG
         if demo { return }

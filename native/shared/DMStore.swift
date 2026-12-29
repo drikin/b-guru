@@ -184,7 +184,8 @@ final class DMStore {
 
     func reload() async {
         guard enabled, !demo else { return }
-        if let r = try? await api.dmList(path: path) {
+        let blocks = blockSeq
+        if let r = try? await api.dmList(path: path), blocks == blockSeq { // blocked meanwhile: that change reads again
             conversations = r.conversations.filter { DMLogic.date($0.lastMessage.createdAt).map { Date().timeIntervalSince($0) < DMLogic.ttl } ?? true }
             unreadCount = r.unreadCount
         }
@@ -193,16 +194,20 @@ final class DMStore {
     /// ⃠ Blocked / unblocked (SafetyCenter): that conversation goes at once, the groups' messages become one line,
     /// and everything on screen is read again.
     func blockChanged(_ userId: String, _ on: Bool) {
+        blockSeq += 1
         if on {
+            if openPeer?.userId == userId { thread = []; peerBlocked = true }
             unreadCount = max(0, unreadCount - (conversations.first { $0.peer.userId == userId }?.unreadCount ?? 0))
             conversations.removeAll { $0.peer.userId == userId }
         }
         groups.blockChanged(userId, on)
         Task {
-            await reload()
             if let p = openPeer, p.userId == userId { await load(p) }
+            await reload()
         }
     }
+    /// ⃠ Counts the changes above: an answer asked for before one is thrown away.
+    @ObservationIgnored private var blockSeq = 0
 
     private func load(_ peer: DMPeer) async {
         error = nil
@@ -220,7 +225,9 @@ final class DMStore {
         peerBlocked = false
         defer { loading = false }
         do {
-            let r = try await api.dmThread(path: path, peerId: peer.userId)
+            let blocks = blockSeq
+            var r = try await api.dmThread(path: path, peerId: peer.userId)
+            if blocks != blockSeq { r = try await api.dmThread(path: path, peerId: peer.userId) } // blocked / unblocked meanwhile
             guard openPeer?.userId == peer.userId else { return }
             thread = DMLogic.pruned(r.messages)
             peerCanReceive = r.canSend ?? true

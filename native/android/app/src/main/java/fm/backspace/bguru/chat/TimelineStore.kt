@@ -836,7 +836,8 @@ class TimelineStore(
             pinned = ReportBlockRules.posts(pinned, u.userId)
             demoAllPosts = demoAllPosts?.let { ReportBlockRules.posts(it, u.userId) }
             listeners.toList().forEach { l -> l(-1L) { p -> p.takeIf { it.authorId != u.userId } } }
-            savedFirstPage?.let { saveFirstPage(ReportBlockRules.posts(it, u.userId)) } // 次の起動で出ないように
+            // 次の起動で出ないように。投稿の下の返信には投稿者の番号が無いので、次に読み直すまで控えに入れない。
+            savedFirstPage?.let { saveFirstPage(ReportBlockRules.posts(it, u.userId).map { p -> p.copy(latestReplies = null) }) }
         }
         blockChange = BlockChange(u.userId, blocked)
         // 途中の読み込みは変える前のもの: 捨てて、読み直す。

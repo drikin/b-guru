@@ -148,7 +148,7 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
     // ↩️ The message the next one replies to (the bar above the box; ✕ or sending clears it).
     var replyTarget by remember { mutableStateOf<ChatReplyRef?>(null) }
     // ⃠ ブロックした人への返信を書きかけなら、引用の帯を消す。
-    LaunchedEffect(store.blockTick) { if (store.blockTick > 0) replyTarget = null }
+    LaunchedEffect(store.blockTick) { replyTarget?.let { t -> if (store.rows.none { it.message.id == t.id }) replyTarget = null } }
     val focus = remember { FocusRequester() }
     var refreshing by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf<ChatMessage?>(null) }
