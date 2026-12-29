@@ -101,6 +101,7 @@ d("ブロックと通報（DB）", () => {
     await actor(ADMIN, "管理一");
     await actor(ADMIN2, "管理二");
     for (const e of [ME, BAD, EVE]) await sql(`INSERT INTO sessions (token, email, expires_at) VALUES ($1, $2, now() + interval '1 day')`, [`t-${e}`, e]);
+    await sql(`DELETE FROM push_subscriptions`); // 同じ DB を使うほかのテストの残り（走る順番に左右されないように）
     for (const e of [ME, EVE]) await sql(`INSERT INTO push_subscriptions (email, endpoint, p256dh, auth) VALUES ($1, $1, 'k', 'a')`, [e]);
   });
   beforeEach(async () => {

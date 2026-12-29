@@ -154,6 +154,8 @@ export async function GET(req: NextRequest) {
       // 👥 グループ DM: this member's view (docs/group-dm-spec.md). Old apps ignore the unknown event name.
       send({ event: "gdm", data: ev.data });
     } else if (ev.type === "sync") {
+      // DM の相手とどこまで読んだかも、外部の AI エージェントの鍵には流さない
+      if (!agent.appIssued && (ev.sync.scope === "dm" || ev.sync.scope === "gdm")) return;
       // Read somewhere else: clear this app's own notifications for it (docs/device-sync-spec.md).
       send({ event: "sync", data: ev.sync });
     }

@@ -114,6 +114,22 @@ describe("動画", () => {
     });
   }
 
+  it("小さな部品を並べた細工で、メモリと時間を使い切らない", async () => {
+    const t = Date.now();
+    const mem = process.memoryUsage().rss;
+    const gif = Buffer.concat([Buffer.from("GIF89a"), Buffer.alloc(7), Buffer.alloc(30_000_000, Buffer.from([0x21, 0xf9, 0]))]);
+    expect(stripImageMetadata(gif)).toBeNull();
+    const many = Buffer.alloc(40_000_000, box("free"));
+    expect((await run(Buffer.concat([FTYP, box("moov", many)]))).r).toBe("unsupported");
+    const n = 5_000_000;
+    const stbl = box("stbl", box("stsz", u32(0, 1, n)), box("stsc", u32(0, 1, 1, 1, 1)), box("stco", u32(0, n), Buffer.alloc(n * 4)));
+    expect((await run(Buffer.concat([FTYP, box("moov", box("trak", box("mdia", hdlr("meta"), box("minf", stbl)))), box("mdat", GPS)]))).r).toBe("unsupported");
+    const mdats = Buffer.alloc(8 * 5000, box("mdat"));
+    expect((await run(Buffer.concat([FTYP, mdats, box("moov", trak("meta", [1], 1, [0]))]))).r).toBe("unsupported");
+    expect(Date.now() - t).toBeLessThan(5000);
+    expect(process.memoryUsage().rss - mem).toBeLessThan(500 * 1024 * 1024);
+  });
+
   it("つくりが読めないものは unsupported（呼ぶ側が断る）・WebM は対象外", async () => {
     expect((await run(Buffer.from("not a movie at all........"))).r).toBe("unsupported");
     expect((await run(FTYP)).r).toBe("unsupported");
@@ -123,6 +139,9 @@ describe("動画", () => {
     const e = await run(evil);
     expect(e.r).toBe("unsupported");
     expect(e.out.equals(evil)).toBe(true);
+    // 分割された MP4 で、残さないトラックがある（中身の場所は moof が持つので消しきれない）
+    expect((await run(Buffer.concat([FTYP, box("moov", trak("vide", [], 1, []), trak("meta", [], 1, [])), box("moof", "x"), box("mdat", GPS)]))).r).toBe("unsupported");
+    expect((await run(Buffer.concat([FTYP, box("moov", trak("vide", [], 1, [])), box("moof", "x"), box("mdat", VIDEO)]))).r).toBe("ok");
     expect((await run(Buffer.concat([u32(0x1a45dfa3), Buffer.alloc(40)]))).r).toBe("other");
   });
 });

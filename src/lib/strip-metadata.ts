@@ -21,6 +21,9 @@ export function stripImageMetadata(b: Buffer): Buffer | null {
   return null;
 }
 
+/** 1 枚の画像の部品の数の上限。小さな部品を並べた細工で、メモリと時間を使い切らせない（security-reviewer 2026-12-28）。 */
+const MAX_PARTS = 100_000;
+
 /** 残す部分をつなぐ。全部残るなら元の Buffer（1 バイトも変えない）。 */
 function joinKept(b: Buffer, parts: Buffer[]): Buffer {
   return parts.reduce((n, p) => n + p.length, 0) === b.length ? b : Buffer.concat(parts);
@@ -38,6 +41,7 @@ function stripGif(b: Buffer): Buffer | null {
     return Math.min(p + 1, b.length);
   };
   while (at < b.length) {
+    if (parts.length > MAX_PARTS) return null;
     const start = at;
     if (b[at] === 0x3b) {
       parts.push(b.subarray(at, at + 1)); // 終わりの印。後ろに付け足されたものは捨てる
@@ -65,6 +69,7 @@ function stripWebp(b: Buffer): Buffer | null {
   const end = Math.min(b.length, 8 + b.readUInt32LE(4));
   let at = 12;
   while (at + 8 <= end) {
+    if (parts.length > MAX_PARTS) return null;
     const size = b.readUInt32LE(at + 4);
     const next = at + 8 + size + (size & 1);
     if (at + 8 + size > b.length) return null;
@@ -86,6 +91,7 @@ function stripJpeg(b: Buffer): Buffer | null {
   const parts = [b.subarray(0, 2)];
   let at = 2;
   while (at + 4 <= b.length) {
+    if (parts.length > MAX_PARTS) return null;
     if (b[at] !== 0xff) return null;
     const m = b[at + 1];
     if (m === 0xff) {
@@ -113,6 +119,7 @@ function stripPng(b: Buffer): Buffer | null {
   const parts = [b.subarray(0, 8)];
   let at = 8;
   while (at + 12 <= b.length) {
+    if (parts.length > MAX_PARTS) return null;
     const end = at + 12 + b.readUInt32BE(at);
     if (end > b.length) return null;
     const id = ascii(b, at + 4, 4);
@@ -134,7 +141,10 @@ const MOOV_KEEP = new Set(["mvhd", "trak", "mvex", "iods"]);
 const TRACK_KEEP = new Set(["vide", "soun", "tmcd", "auxv", "clcp"]);
 const PRIVATE = new Set(["udta", "meta", "uuid"]);
 const MAX_MOOV = 64 * 1024 * 1024;
+/** 消す場所・箱の数の上限（ふつうの動画は、箱が数十、消す場所が数千まで）。 */
 const MAX_WRITES = 200_000;
+const MAX_BOXES = 10_000;
+const MAX_MDAT = 100;
 
 /** buf の from〜to に並ぶ箱。つくりがおかしければ null。 */
 function boxes(b: Buffer, from: number, to: number): Box[] | null {
@@ -148,7 +158,7 @@ function boxes(b: Buffer, from: number, to: number): Box[] | null {
       size = Number(b.readBigUInt64BE(at + 8));
       body = at + 16;
     } else if (size === 0) size = to - at;
-    if (size < body - at || at + size > to) return null;
+    if (size < body - at || at + size > to || out.length >= MAX_BOXES) return null;
     out.push({ type: ascii(b, at + 4, 4), start: at, body, end: at + size });
     at += size;
   }
@@ -182,6 +192,7 @@ function sampleRanges(b: Buffer, stbl: Box): [number, number][] | null {
   const nMap = b.readUInt32BE(stsc.body + 4);
   const nChunks = b.readUInt32BE(offs.body + 4);
   const wide = offs === co64 ? 8 : 4;
+  if (nChunks > MAX_WRITES) return null;
   if ((!fixed && !fits(stsz, 12, samples, 4)) || !fits(stsc, 8, nMap, 12) || !fits(offs, 8, nChunks, wide)) return null;
   const out: [number, number][] = [];
   let s = 0;
@@ -198,11 +209,12 @@ function sampleRanges(b: Buffer, stbl: Box): [number, number][] | null {
   return out;
 }
 
-/** moov を書きかえ、あわせて消す中身の場所を返す。扱えなければ null。 */
-export function cleanMoov(b: Buffer, moov: Box): [number, number][] | null {
+/** moov を書きかえ、あわせて消す中身の場所と、消したトラックの数を返す。扱えなければ null。 */
+function cleanMoov(b: Buffer, moov: Box): { ranges: [number, number][]; dropped: number } | null {
   const kids = boxes(b, moov.body, moov.end);
   if (!kids || kids.some((k) => k.type === "cmov")) return null; // 圧縮された moov（ごく古い QuickTime）
   const ranges: [number, number][] = [];
+  let dropped = 0;
   for (const k of kids) {
     if (k.type !== "trak") {
       if (!MOOV_KEEP.has(k.type)) blank(b, k);
@@ -221,9 +233,11 @@ export function cleanMoov(b: Buffer, moov: Box): [number, number][] | null {
     const r = stbl ? sampleRanges(b, stbl) : [];
     if (!r) return null;
     for (const x of r) ranges.push(x);
+    if (ranges.length > MAX_WRITES) return null;
     blank(b, k);
+    dropped++;
   }
-  return ranges;
+  return { ranges, dropped };
 }
 
 async function zero(f: FileHandle, at: number, len: number): Promise<void> {
@@ -253,7 +267,7 @@ export async function stripVideoMetadata(file: string): Promise<"ok" | "other" |
       const type = ascii(head, 4, 4);
       if (size < body - at || (at + size > total && type === "moov")) return "unsupported";
       top.push({ type, start: at, body, end: Math.min(at + size, total) });
-      if (top.length > 10_000) return "unsupported";
+      if (top.length > MAX_BOXES) return "unsupported";
       at += size;
     }
     const moovs = top.filter((x) => x.type === "moov");
@@ -261,10 +275,14 @@ export async function stripVideoMetadata(file: string): Promise<"ok" | "other" |
     const m = moovs[0];
     const buf = Buffer.alloc(m.end - m.start);
     await f.read(buf, 0, buf.length, m.start);
-    const ranges = cleanMoov(buf, { type: "moov", start: 0, body: m.body - m.start, end: buf.length });
-    if (!ranges || ranges.length > MAX_WRITES) return "unsupported";
+    const cleaned = cleanMoov(buf, { type: "moov", start: 0, body: m.body - m.start, end: buf.length });
+    const ranges = cleaned?.ranges;
+    if (!ranges) return "unsupported";
+    // 分割された MP4（moof）: 残さないトラックの中身の場所は moof が持つ。たどって消せないので、あれば断る。
+    if (cleaned.dropped && top.some((x) => x.type === "moof")) return "unsupported";
     // 消す場所は、中身の箱（mdat）の中だけ。
     const data = top.filter((x) => x.type === "mdat");
+    if (ranges.length && data.length > MAX_MDAT) return "unsupported";
     let sum = 0;
     for (const [at, len] of ranges) {
       sum += len;

@@ -145,12 +145,25 @@ d("個人情報の守り（DB）", () => {
       const [sa, se] = [await listen(app), await listen(ext)];
       await wait();
       await m.dm.sendDm({ email: YOU, userId: youId } as never, meId, "ながれるないしょ");
+      await m.dm.markDmRead({ email: ME, userId: meId } as never, youId, 2_000_000_000);
       await wait();
       sa.stop(); se.stop();
+      expect(sa.text()).toContain('"scope":"dm"');
       expect(sa.text()).toContain("ながれるないしょ");
       expect(se.text()).toContain("event: ready");
       expect(se.text()).not.toMatch(/ないしょ|event: g?dm/);
       expect(se.text()).not.toContain('"dm"');
+    });
+
+    it("通知の端末は、外部の鍵では登録できず、前に登録されていても送らない", async () => {
+      const { POST } = await import("@/app/api/agent/devices/push/route");
+      const dev = await import("../push-devices");
+      const body = (c: string) => ({ token: c.repeat(64), environment: "production" });
+      expect((await POST(req(ext, "POST", body("a")))).status).toBe(403);
+      expect((await POST(req(app, "POST", body("b")))).status).toBe(200);
+      await sql(`INSERT INTO push_devices (email, agent_token_id, apns_token) SELECT $1, id, $2 FROM agent_tokens WHERE email = $1 AND NOT app_issued`, [ME, "c".repeat(64)]);
+      expect((await dev.activePushDevices([ME])).map((x) => x.apnsToken)).toEqual(["b".repeat(64)]);
+      await sql(`DELETE FROM push_devices WHERE email = $1`, [ME]);
     });
 
     it("DM の写真: 外部の鍵には 404、アプリの鍵とブラウザは見られる。投稿の写真は外部の鍵でも見られる", async () => {

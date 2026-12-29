@@ -34,6 +34,8 @@ async function readBody(req: NextRequest): Promise<Record<string, unknown> | nul
 
 export async function POST(req: NextRequest) {
   const out = await withAgent(req, "POST /api/agent/devices/push", "read", async (ctx) => {
+    // 通知には DM の相手などが載る。外部の AI エージェントの鍵では登録できない（オーナー 2026-12-28）
+    if (!ctx.appIssued) return { status: 403, body: { error: "アプリからだけ使えます", code: "forbidden" }, headers: {} };
     const b = await readBody(req);
     const token = typeof b?.token === "string" ? b.token.trim() : "";
     const environment = normalizeEnvironment(b?.environment);

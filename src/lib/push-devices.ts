@@ -101,7 +101,7 @@ export async function pushDeviceOwners(): Promise<string[]> {
   const res = await pool.query(
     `SELECT DISTINCT d.email FROM push_devices d
        JOIN agent_tokens t ON t.id = d.agent_token_id
-      WHERE t.revoked_at IS NULL AND t.expires_at > now()
+      WHERE t.revoked_at IS NULL AND t.expires_at > now() AND t.app_issued -- 通知は人のアプリだけ（DM の相手などが載る）
         AND NOT EXISTS (SELECT 1 FROM lapsed_members l WHERE l.email = lower(d.email) AND l.at > t.created_at)`
   );
   return res.rows.map((r: { email: string }) => r.email);
@@ -127,7 +127,7 @@ export async function activePushDevices(emails: string[] | null): Promise<PushDe
     `SELECT d.email, d.apns_token, d.environment, d.notify_mode, d.quiet_hours, d.notify_timeline, d.notify_shogi, d.notify_sync
        FROM push_devices d
        JOIN agent_tokens t ON t.id = d.agent_token_id
-      WHERE t.revoked_at IS NULL AND t.expires_at > now()
+      WHERE t.revoked_at IS NULL AND t.expires_at > now() AND t.app_issued -- 通知は人のアプリだけ（DM の相手などが載る）
         -- 解約した人（lib/membership-sweep.ts）。鍵の失効は使ったときなので、開かない人には届き続けていた。
         -- 印より後に出した鍵（入り直して有料と確かめた）には送る
         AND NOT EXISTS (SELECT 1 FROM lapsed_members l WHERE l.email = lower(d.email) AND l.at > t.created_at)

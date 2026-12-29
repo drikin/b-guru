@@ -122,7 +122,7 @@ describe("POST/DELETE /api/agent/devices/push", () => {
       const s = String(sql);
       if (s.includes("SELECT id, token_hash"))
         return {
-          rows: [{ id: 21, email: "me@example.com", scopes: ["read"], device_name: "iPhone", expires_at: new Date(Date.now() + 864e5), last_membership_check: new Date() }],
+          rows: [{ id: 21, email: "me@example.com", scopes: ["read"], device_name: "iPhone", expires_at: new Date(Date.now() + 864e5), last_membership_check: new Date(), app_issued: true }],
         };
       if (s.includes("rate_limits")) return { rows: [{ count: 1, window_start: new Date() }] };
       return { rows: [], rowCount: 1 };
