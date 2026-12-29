@@ -282,5 +282,19 @@ d("個人情報の守り（DB）", () => {
       await wait();
       expect([await has(a.at), await has(b.at)]).toEqual([false, true]);
     });
+
+    it("古い編集画面から、消えた写真は戻らない。消した投稿の写真での投稿は断る", async () => {
+      const { editOwnPost } = await import("../post-actions");
+      const { publishPost } = await import("../publish");
+      const [a, b] = [await file(), await file()];
+      const id = await post({ images: [a.url, b.url] });
+      await m.posts.updatePost(id, ME, { text: "x", images: [b.url] });
+      await wait();
+      expect((await editOwnPost(ME, id, { text: "本文だけ直した", images: [a.url, b.url] })).status).toBe(200);
+      expect((await sql(`SELECT url FROM post_images WHERE post_id = $1`, [id])).rows.map((r) => r.url)).toEqual([b.url]);
+      await m.posts.deletePost(id, ME);
+      await wait();
+      expect((await publishPost(ME, { text: "もう一度", images: [b.url] } as never)).status).toBe(400);
+    });
   });
 });

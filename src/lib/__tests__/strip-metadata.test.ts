@@ -43,6 +43,7 @@ describe("画像", () => {
     expect(out.equals(gif)).toBe(true);
     expect(out.includes("NETSCAPE2.0")).toBe(true);
     expect(stripImageMetadata(gif)).toBe(gif);
+    expect(stripImageMetadata(Buffer.concat([gif.subarray(0, -1), Buffer.from([0, 0x3b])]))!.equals(gif)).toBe(true); // 余分な 0
   });
 
   it("sharp が読めない JPEG でも EXIF は残さない。知らない形式は断る", async () => {
@@ -51,6 +52,10 @@ describe("画像", () => {
     expect(cut.includes(SECRET)).toBe(true);
     const { data } = await preparePostImage(cut);
     expect(data.includes(SECRET)).toBe(false);
+    // 向きの印がある切れた写真は、向きを画素に反映する（横倒しにしない）
+    const side = await frames(200, 100, 1).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+    const up = await sharp((await preparePostImage(side.subarray(0, side.length - 400))).data).metadata();
+    expect([up.width, up.height, up.orientation]).toEqual([100, 200, undefined]);
     for (const b of [Buffer.from("ftypheic ........"), Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'/>"), Buffer.alloc(0)]) {
       await expect(preparePostImage(b)).rejects.toThrow("位置情報");
     }
@@ -128,6 +133,14 @@ describe("動画", () => {
     expect((await run(Buffer.concat([FTYP, mdats, box("moov", trak("meta", [1], 1, [0]))]))).r).toBe("unsupported");
     expect(Date.now() - t).toBeLessThan(5000);
     expect(process.memoryUsage().rss - mem).toBeLessThan(500 * 1024 * 1024);
+  });
+
+  it("後ろに付いた、つくりの違う続きは、中身だけ消して通す", async () => {
+    const src = Buffer.concat([movie(), Buffer.from([0, 0, 0, 2]), Buffer.from(SECRET.repeat(3))]);
+    const { r, out } = await run(src);
+    expect([r, out.length]).toEqual(["ok", src.length]);
+    expect(out.includes(SECRET)).toBe(false);
+    expect(out.includes(VIDEO)).toBe(true);
   });
 
   it("つくりが読めないものは unsupported（呼ぶ側が断る）・WebM は対象外", async () => {

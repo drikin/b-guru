@@ -57,7 +57,8 @@ function stripGif(b: Buffer): Buffer | null {
       const keep = label === 0xf9 || label === 0x01 || (label === 0xff && b[at + 2] === 11 && GIF_APPS.has(ascii(b, at + 3, 11)));
       at = blocksEnd(at + 2);
       if (keep) parts.push(b.subarray(start, at));
-    } else return null;
+    } else if (b[at] === 0) at++; // 余分な 0（ブラウザも読み飛ばす）
+    else return null;
   }
   return joinKept(b, parts);
 }
@@ -144,6 +145,8 @@ const MAX_MOOV = 64 * 1024 * 1024;
 /** 消す場所・箱の数の上限（ふつうの動画は、箱が数十、消す場所が数千まで）。 */
 const MAX_WRITES = 200_000;
 const MAX_BOXES = 10_000;
+/** 分割された長い動画は、いちばん外の箱が 1 万を超えることがある。 */
+const MAX_TOP = 100_000;
 const MAX_MDAT = 100;
 
 /** buf の from〜to に並ぶ箱。つくりがおかしければ null。 */
@@ -265,9 +268,14 @@ export async function stripVideoMetadata(file: string): Promise<"ok" | "other" |
         body = at + 16;
       } else if (size === 0) size = total - at;
       const type = ascii(head, 4, 4);
-      if (size < body - at || (at + size > total && type === "moov")) return "unsupported";
+      if (size < body - at || (at + size > total && type === "moov")) {
+        // 必要な箱がそろったあとの、つくりの違う続き（再生には使われない）: 中身だけ消す
+        if (!["moov", "mdat"].every((t) => top.some((x) => x.type === t))) return "unsupported";
+        top.push({ type: "junk", start: at, body: at, end: total });
+        break;
+      }
       top.push({ type, start: at, body, end: Math.min(at + size, total) });
-      if (top.length > MAX_BOXES) return "unsupported";
+      if (top.length > MAX_TOP) return "unsupported";
       at += size;
     }
     const moovs = top.filter((x) => x.type === "moov");
@@ -292,7 +300,7 @@ export async function stripVideoMetadata(file: string): Promise<"ok" | "other" |
     await f.write(buf, 0, buf.length, m.start);
     for (const x of top) {
       if (TOP_KEEP.has(x.type)) continue;
-      await f.write(Buffer.from("free", "latin1"), 0, 4, x.start + 4);
+      if (x.type !== "junk") await f.write(Buffer.from("free", "latin1"), 0, 4, x.start + 4);
       await zero(f, x.body, x.end - x.body);
     }
     return "ok";

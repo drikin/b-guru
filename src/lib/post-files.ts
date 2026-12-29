@@ -4,12 +4,22 @@
  *   - まだどこかで使っているファイル（ほかの投稿・プロフィール・ドリ日記・本文に貼った URL など）は消さない。
  *     人の写真の URL を自分の投稿に付けて消しても、その人の写真は消えない。
  *   - 失敗しても投稿の削除は成功のまま（記録だけ）。 */
-import { rm } from "fs/promises";
+import { access, rm } from "fs/promises";
 import path from "path";
 import { pool } from "./db";
 import { removeMediaVariants } from "./media-variants";
 
 const OWN_FILE_RE = /^\/api\/media\/(\d{10,16}-[0-9a-f]{12}\.[a-z0-9]{2,5})$/;
+
+/** 投稿用に上げたファイルのうち、もう無いもの（別の画面で外した・消した）。知らない形の URL は数えない。 */
+export async function missingFiles(urls: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const u of new Set(urls)) {
+    const n = OWN_FILE_RE.exec(u)?.[1];
+    if (n && !(await access(path.join(process.cwd(), "public", "uploads", n)).then(() => true, () => false))) out.add(u);
+  }
+  return out;
+}
 
 /** 投稿と、その返信に付いているファイルの URL。 */
 export async function postFileUrls(postId: number): Promise<string[]> {

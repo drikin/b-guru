@@ -253,7 +253,7 @@ async function handleUploadInner(
     });
     if (stripped === "unsupported") {
       await rm(saved, { force: true });
-      return NextResponse.json({ error: "この動画は送れません（位置情報などを消せない形式です）" }, { status: 400 });
+      return NextResponse.json({ error: "この動画は送れません（位置情報などを消せない形式です）。MP4 で書き出し直してください" }, { status: 400 });
     }
 
     return NextResponse.json(
@@ -305,7 +305,7 @@ async function handleUploadInner(
           const after = await imageInfo(prepared.data).catch(() => null);
           if (!after || after.hasPrivateMeta) {
             await Promise.all(written.map((n) => rm(path.join(uploadDir, n), { force: true })));
-            return NextResponse.json({ error: "この写真は送れません（位置情報などを消せない形式です）" }, { status: 400 });
+            return NextResponse.json({ error: new UnstrippableImage().message }, { status: 400 });
           }
         }
         if (prepared.ext) safeExt = prepared.ext;
@@ -365,7 +365,8 @@ export async function preparePostImage(buf: Buffer, maxSide = POST_IMAGE_MAX_SID
     const info = await imageInfo(buf);
     if (isProcessable(info)) {
       if (canPassThrough(info, maxSide)) return { data: buf };
-      const out = await resizeImage(buf, maxSide);
+      // 途中で切れた写真は、読めた所まで（向きも画素に反映される）
+      const out = await resizeImage(buf, maxSide).catch(() => resizeImage(buf, maxSide, { lenient: true }));
       return { data: out.data, ext: extForFormat(out.format) || undefined };
     }
   } catch (err) {
@@ -379,6 +380,6 @@ export async function preparePostImage(buf: Buffer, maxSide = POST_IMAGE_MAX_SID
 /** 位置情報などを消せない（知らない形式の）画像。 */
 export class UnstrippableImage extends Error {
   constructor() {
-    super("この写真は送れません（位置情報などを消せない形式です）");
+    super("この写真は送れません（位置情報などを消せない形式です）。JPEG か PNG で保存し直してください");
   }
 }
