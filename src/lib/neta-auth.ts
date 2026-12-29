@@ -284,6 +284,8 @@ export async function paidLoginFromNeta(email: string, ip: string | null, ua: st
   }
   if (!paid) return false;
   const token = await createSession(email);
+  const { cutIfSuspended } = await import("./suspend");
+  if (await cutIfSuspended(email)) return false;
   await setSessionCookie(token);
   try {
     const { ensureUserId } = await import("./user");

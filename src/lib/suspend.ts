@@ -1,6 +1,7 @@
 /* 利用停止（オーナー 2026-12-28）: 通報を見た管理者が、その人を B-guru に入れなくする。BSM の会員登録や会費には触らない。
  * 入る所（ログインの確認・ネタ帳からの B-guru ログイン・アプリの鍵の発行）で断り、いま入っている端末は切る。
- * 同時に入った端末が残らないように、1 時間ごとの後始末でも見る。管理者は止められない。ネタ帳だけの利用は止まらない。 */
+ * 同時に入った端末が残らないように、1 時間ごとの後始末でも見る。管理者は止められない。
+ * 止まるのは B-guru だけ: ネタ帳だけのログイン・西田カメラ（別のアプリ、lib/camera.ts）・外のアプリの会員確認は止まらない。 */
 import { isAdmin } from "./admin";
 import { pool } from "./db";
 
@@ -47,6 +48,15 @@ async function cutLogins(email: string): Promise<void> {
   } catch {
     /* 入っていない */
   }
+  const { dropFromOffkai } = await import("./offkai");
+  await dropFromOffkai(email).catch((e) => console.error("[suspend] offkai:", (e as Error)?.message));
+}
+
+/** ログインや鍵を作った直後に: 確かめてから作るまでの間に止められていたら、作ったものごと切る。止まっていれば true。 */
+export async function cutIfSuspended(email: string): Promise<boolean> {
+  if (!(await isSuspended(email))) return false;
+  await cutLogins(norm(email));
+  return true;
 }
 
 /** 止めたのにまだ入っている端末を切る（1 時間ごと）。 */

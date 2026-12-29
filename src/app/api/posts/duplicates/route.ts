@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
   try {
     const duplicates =
       phase === "ai"
-        ? await findNewsDuplicates(text)
+        ? await findNewsDuplicates(text, email)
         : await findDuplicates({
             text,
             authorEmail: email,

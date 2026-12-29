@@ -49,7 +49,7 @@ export type LiveEvent =
    *  posts stream drops it for visitors and the agent stream sends `user_ids` only. */
   | { type: "presence"; userIds: string[]; members?: PresenceMember[] }
   | { type: "chat"; message: ChatLiveMessage; action: "create" | "delete" | "edit" }
-  | { type: "poll"; action: "vote" | "edit"; postId: number; poll: PostPoll }
+  | { type: "poll"; action: "vote" | "edit"; postId: number; poll: PostPoll; authorId?: string }
   | { type: "club"; postId: number; club: string | null }
   /** A chat message's reactions changed. `userIds` are opaque users.user_id (never
    *  emails) so each receiver can mark its own chips; `reactors` are display names. */

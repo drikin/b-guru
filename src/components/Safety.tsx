@@ -3,8 +3,9 @@
  * ページに 1 つだけ置いた SafetyHost が出す（投稿カードごとにメニューや窓を作らない。カードは何十枚も並ぶ）。
  * 決まりは lib/reports.ts・lib/blocks.ts。 */
 import { useEffect, useState } from "react";
-import { ActionIcon, Button, Group, Menu, Modal, Stack, Text, Textarea, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Button, Group, Menu, Modal, Stack, Text, UnstyledButton } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
+import { FitTextarea } from "@/components/FitTextarea";
 import { REPORT_DETAIL_MAX, REPORT_REASONS, type ReportReason } from "@/lib/report-reasons";
 
 export type Person = { userId: string; name: string };
@@ -163,7 +164,7 @@ function ReportModal({ target, onClose, onBlock }: { target: ReportTarget; onClo
             </UnstyledButton>
           ))}
         </div>
-        <Textarea
+        <FitTextarea
           autosize
           minRows={1}
           maxRows={5}

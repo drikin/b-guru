@@ -17,6 +17,7 @@
  *   - 投稿をブロックしない。あくまで気づきを提供し、判断は投稿者に委ねる。
  */
 
+import { notBlockedSql } from "./blocks";
 import { pool } from "./db";
 import { extractYoutubeId, fetchUrlPreview } from "./urlpreview";
 import { sakuraChat } from "./sakura";
@@ -165,10 +166,11 @@ export async function findDuplicates(input: {
          LEFT JOIN user_profiles up ON up.email = p.author_email
          LEFT JOIN users u ON u.email = p.author_email
         WHERE p.parent_id IS NULL
+          AND ${notBlockedSql("$3", "p.author_email")}
           AND p.url_preview->>'videoId' = $1
         ORDER BY p.created_at DESC
         LIMIT $2`,
-      [videoId, MAX_CANDIDATES]
+      [videoId, MAX_CANDIDATES, input.authorEmail]
     );
     for (const r of res.rows) {
       found.set(Number(r.id), {
@@ -198,11 +200,12 @@ export async function findDuplicates(input: {
          LEFT JOIN user_profiles up ON up.email = p.author_email
          LEFT JOIN users u ON u.email = p.author_email
         WHERE p.parent_id IS NULL
+          AND ${notBlockedSql("$1", "p.author_email")}
           AND p.url_preview->>'url' IS NOT NULL
           AND p.created_at > now() - interval '${SIMILAR_WINDOW_DAYS} days'
         ORDER BY p.created_at DESC
         LIMIT 500`,
-      []
+      [input.authorEmail]
     );
     for (const r of res.rows) {
       if (!r.url) continue;
@@ -233,11 +236,12 @@ export async function findDuplicates(input: {
          LEFT JOIN user_profiles up ON up.email = p.author_email
          LEFT JOIN users u ON u.email = p.author_email
         WHERE p.parent_id IS NULL
+          AND ${notBlockedSql("$3", "p.author_email")}
           AND lower(btrim(regexp_replace(p.text, 'https?://\\S+', ' ', 'g'))) = lower(btrim($1))
           AND p.created_at > now() - interval '${SIMILAR_WINDOW_DAYS} days'
         ORDER BY p.created_at DESC
         LIMIT $2`,
-      [normText, MAX_CANDIDATES]
+      [normText, MAX_CANDIDATES, input.authorEmail]
     );
     for (const r of res.rows) {
       const id = Number(r.id);
@@ -267,10 +271,11 @@ export async function findDuplicates(input: {
          LEFT JOIN user_profiles up ON up.email = p.author_email
          LEFT JOIN users u ON u.email = p.author_email
         WHERE p.parent_id IS NULL
+          AND ${notBlockedSql("$1", "p.author_email")}
           AND p.created_at > now() - interval '${SIMILAR_WINDOW_DAYS} days'
         ORDER BY p.created_at DESC
         LIMIT 300`,
-      []
+      [input.authorEmail]
     );
     const scored: DuplicateCandidate[] = [];
     for (const r of res.rows) {
@@ -425,7 +430,7 @@ export async function judgeSameNews(
  * ★ この層は遅い（外部サイト取得 + LLM）。`findDuplicates` からは呼ばず、
  *   API の `phase=ai` から別途呼ぶ。速い層の警告を先に出すため。
  */
-export async function findNewsDuplicates(text: string): Promise<DuplicateCandidate[]> {
+export async function findNewsDuplicates(text: string, viewerEmail: string): Promise<DuplicateCandidate[]> {
   const rawUrl = firstUrl(text);
   if (!rawUrl) return [];
   const ownPreview = await fetchOwnPreview(rawUrl);
@@ -442,11 +447,12 @@ export async function findNewsDuplicates(text: string): Promise<DuplicateCandida
     title: typed ? `${typed} ${ownPreview.title}` : ownPreview.title,
     description: ownPreview.description,
   };
-  return findNewsDuplicatesWithPreview(own);
+  return findNewsDuplicatesWithPreview(own, viewerEmail);
 }
 
 async function findNewsDuplicatesWithPreview(
-  ownPreview: { title: string; description: string }
+  ownPreview: { title: string; description: string },
+  viewerEmail: string
 ): Promise<DuplicateCandidate[]> {
   const res = await pool.query(
     `SELECT p.id, p.author_email, p.text, p.created_at,
@@ -458,11 +464,12 @@ async function findNewsDuplicatesWithPreview(
        LEFT JOIN user_profiles up ON up.email = p.author_email
        LEFT JOIN users u ON u.email = p.author_email
       WHERE p.parent_id IS NULL
+          AND ${notBlockedSql("$1", "p.author_email")}
         AND p.url_preview->>'title' IS NOT NULL
         AND p.created_at > now() - interval '3 days'
       ORDER BY p.created_at DESC
       LIMIT 60`,
-    []
+    [viewerEmail]
   );
 
   // 文字列の近さで候補を絞る。低めの閾値で「別サイトの言い換え見出し」も

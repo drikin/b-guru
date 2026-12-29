@@ -240,6 +240,7 @@ export async function publishPost(
         // path (/sw.js) in a cached service worker and open the SW source.
         url: `${(process.env.APP_URL || "").replace(/\/+$/, "")}#/post/${parentId ?? post.id}`,
         excludeEmail: email,
+        postId: post.id,
       }).catch(() => {});
       // The apps: a new post (not a comment) to members who turned timeline notifications on.
       // Those named with @ in it got their own notification: not twice.

@@ -8,6 +8,7 @@
  * fire-and-forget — the publish route never awaits the delivery.
  */
 import { pool } from "./db";
+import { mutedRecipients } from "./muted-words";
 import * as webPush from "web-push";
 
 let vapidInitialized = false;
@@ -95,9 +96,16 @@ export async function sendWebPush(input: {
   body: string;
   url: string;
   excludeEmail?: string;
+  /** この投稿が隠れる人（ブロック・ミュート・NG ワード）には送らない。 */
+  postId?: number;
 }): Promise<void> {
   if (!ensureVapid()) return; // VAPID not configured → Push not active
-  const subs = await listPushSubscriptions(input.excludeEmail);
+  let subs = await listPushSubscriptions(input.excludeEmail);
+  if (input.postId != null && subs.length > 0) {
+    const of = (s: PushSubscriptionRow) => s.email.trim().toLowerCase();
+    const hidden = await mutedRecipients(input.postId, [...new Set(subs.map(of))]);
+    subs = subs.filter((s) => !hidden.has(of(s)));
+  }
   if (subs.length === 0) return;
 
   const payload = JSON.stringify({ title: input.title, body: input.body, url: input.url });

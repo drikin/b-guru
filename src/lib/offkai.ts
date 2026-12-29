@@ -219,6 +219,18 @@ async function reconcileOnce(): Promise<void> {
   }
 }
 
+/** 利用を止めた人（lib/suspend.ts）を、話す役から外して、いまのオフ会の部屋から出す。 */
+export async function dropFromOffkai(email: string): Promise<void> {
+  const ev = await currentRow();
+  if (!ev) return;
+  if (ev.speaker_email && norm(ev.speaker_email) === norm(email)) {
+    await touch(ev.id, `speaker_email = NULL, speaker_since = NULL, speaker_left_at = NULL`);
+  }
+  const cfg = livekitConfig();
+  const id = (await emailToUserIds([norm(email)])).get(norm(email));
+  if (cfg && id) await roomService(cfg, "RemoveParticipant", { room: roomName(ev.id), identity: id }, roomName(ev.id)).catch(() => {}); // 入っていない
+}
+
 /** 1 列だけ書き換えて版を上げ、全員に知らせる。 */
 async function touch(id: number, set: string): Promise<void> {
   const r = await pool.query(`UPDATE offkai_events SET ${set}, version = version + 1 WHERE id = $1 AND ended_at IS NULL RETURNING id`, [id]);

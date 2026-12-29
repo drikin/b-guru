@@ -398,7 +398,7 @@ describe("findDuplicates — AI news layer", () => {
   });
 
   it("does not call the AI when the post has no URL", async () => {
-    const out = await findNewsDuplicates("今日はいい天気ですね");
+    const out = await findNewsDuplicates("今日はいい天気ですね", "me@example.com");
     expect(out).toEqual([]);
     expect(sakuraChat).not.toHaveBeenCalled();
   });
@@ -430,7 +430,8 @@ describe("findDuplicates — AI news layer", () => {
 
     // ★ AI 層は findDuplicates からは走らない（遅いので phase=ai で別途呼ぶ）。
     const out = await findNewsDuplicates(
-      "台風26号が発生 https://other-news.example/typhoon26"
+      "台風26号が発生 https://other-news.example/typhoon26",
+      "me@example.com"
     );
     expect(out).toHaveLength(1);
     expect(out[0].kind).toBe("news");
@@ -465,7 +466,8 @@ describe("findDuplicates — AI news layer", () => {
     });
 
     const out = await findNewsDuplicates(
-      "AppleがLensVLM-9Bを公開 https://macotakara.jp/lensvlm"
+      "AppleがLensVLM-9Bを公開 https://macotakara.jp/lensvlm",
+      "me@example.com"
     );
     // related は「同じテーマだが別の話」。警告すると誤警告になる。
     expect(out).toHaveLength(0);
@@ -473,7 +475,7 @@ describe("findDuplicates — AI news layer", () => {
 
   it("skips the AI layer when the URL preview has no title", async () => {
     fetchUrlPreview.mockResolvedValueOnce({ title: "", description: "" });
-    const out = await findNewsDuplicates("https://example.com/x");
+    const out = await findNewsDuplicates("https://example.com/x", "me@example.com");
     expect(out).toEqual([]);
     expect(sakuraChat).not.toHaveBeenCalled();
   });

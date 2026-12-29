@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionEmail } from "@/lib/session";
 import { pool } from "@/lib/db";
+import { notBlockedSql } from "@/lib/blocks";
 import { getPostPoll, gravatarUrl } from "@/lib/posts";
 
 export const dynamic = "force-dynamic";
@@ -23,8 +24,10 @@ export async function GET(_req: NextRequest) {
      FROM post_polls pp
      JOIN posts p ON p.id = pp.post_id
      WHERE pp.ends_at > now() - interval '1 day'
+       AND ${notBlockedSql("$1", "p.author_email")}
      ORDER BY pp.ends_at ASC
-     LIMIT 5`
+     LIMIT 5`,
+    [email]
   );
 
   const items: { postId: number; authorName: string | null; authorAvatar: string | null; poll: any }[] = [];

@@ -84,7 +84,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const { isSuspended, SUSPENDED_MESSAGE } = await import("@/lib/suspend");
+    const { cutIfSuspended, isSuspended, SUSPENDED_MESSAGE } = await import("@/lib/suspend");
     if (await isSuspended(email)) throw new AgentAuthError(403, { error: SUSPENDED_MESSAGE, code: "forbidden" });
 
     // ネイティブアプリの再ログイン: 同じデバイス名の古いトークンを先に失効させ、
@@ -107,6 +107,7 @@ export async function POST(req: NextRequest) {
     // アプリのログインで発行する鍵には「アプリが発行した」印を付ける（自分の投稿の編集・削除に要る）。
     //   設定画面（外部の AI エージェント用）は replace_same_device を送らないので付かない。
     const issued = await issueAgentToken({ email, deviceName, scopes, appIssued: nativeLogin });
+    if (await cutIfSuspended(email)) throw new AgentAuthError(403, { error: SUSPENDED_MESSAGE, code: "forbidden" });
     const userId = await ensureUserId(email);
     // 発行も監査対象（token_id は未発行なので null + endpoint で記録）。
     try {

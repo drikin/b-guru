@@ -12,6 +12,7 @@ import {
   LoginError,
   type VerifiedLogin,
 } from "@/lib/login";
+import { cutIfSuspended, SUSPENDED_MESSAGE } from "@/lib/suspend";
 import { sameOrigin } from "../_lib";
 
 export const dynamic = "force-dynamic";
@@ -48,6 +49,7 @@ export async function POST(req: NextRequest) {
 
   const { email } = login;
   const token = await createSession(email);
+  if (await cutIfSuspended(email)) return NextResponse.json({ error: SUSPENDED_MESSAGE }, { status: 403 });
   await setSessionCookie(token);
   void notifyNewLogin(login, req.headers.get("user-agent"));
 

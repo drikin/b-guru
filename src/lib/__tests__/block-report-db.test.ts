@@ -36,7 +36,14 @@ vi.mock("../ghost", async (orig) => ({
   findMemberByEmail: async (email: string) => ({ id: email, email, name: "x", status: "paid" }),
 }));
 vi.mock("../clubs", async (orig) => ({ ...(await orig<typeof import("../clubs")>()), classifyPost: async () => null }));
-vi.mock("../push", () => ({ sendWebPush: async () => {} }));
+// ブラウザの通知は本物の sendWebPush を通し、送る所だけ差し替える（宛先の絞り込みの漏れに気づけるように）
+const webPushed: { to: string; body: string }[] = [];
+vi.mock("web-push", () => ({
+  setVapidDetails: () => {},
+  sendNotification: async (s: { endpoint: string }, body: string) => void webPushed.push({ to: s.endpoint, body }),
+}));
+let viewer = "";
+vi.mock("../session", async (orig) => ({ ...(await orig<typeof import("../session")>()), getSessionEmail: async () => viewer }));
 
 const URL_ = process.env.DM_TEST_DATABASE_URL;
 if (URL_) process.env.DATABASE_URL = URL_;
@@ -70,6 +77,7 @@ d("ブロックと通報（DB）", () => {
     process.env.DM_MEDIA_DIR = path.join(tmp, "dm");
     await mkdir(process.env.DM_MEDIA_DIR);
     for (const f of ["DM_ENABLED", "GROUP_DM_ENABLED", "BEAGLE_SERVER_ENABLED", "SHOGI_ENABLED"]) process.env[f] = "1";
+    process.env.WEB_PUSH_PUBLIC_KEY = process.env.WEB_PUSH_PRIVATE_KEY = "x";
     const [db, blocks, chat, dm, gdm, posts, pub, muted, notif, react, user, cu, live, rep, sus, push, personal, login, session] = await Promise.all([
       import("../db"), import("../blocks"), import("../chat"), import("../dm"), import("../gdm"), import("../posts"), import("../publish"), import("../muted-words"),
       import("../notifications"), import("../reactions"), import("../user"), import("../chat-catchup"), import("../live"), import("../reports"), import("../suspend"),
@@ -93,6 +101,7 @@ d("ブロックと通報（DB）", () => {
     await actor(ADMIN, "管理一");
     await actor(ADMIN2, "管理二");
     for (const e of [ME, BAD, EVE]) await sql(`INSERT INTO sessions (token, email, expires_at) VALUES ($1, $2, now() + interval '1 day')`, [`t-${e}`, e]);
+    for (const e of [ME, EVE]) await sql(`INSERT INTO push_subscriptions (email, endpoint, p256dh, auth) VALUES ($1, $1, 'k', 'a')`, [e]);
   });
   beforeEach(async () => {
     await wait(); // 前のテストの、応答のあとの知らせ
@@ -132,6 +141,13 @@ d("ブロックと通報（DB）", () => {
     const gm = await m.gdm.sendGroupMessage(bad, g.id, `${SECRET} グループ`);
     const gmEve = await m.gdm.sendGroupMessage(eve, g.id, "いぶのグループ発言");
     await m.gdm.reactGroupMessage(bad, gmEve.id, "👍");
+    const pollPost = await publish(BAD, `${SECRET} 投票 ${stamp}`);
+    await sql(`INSERT INTO post_polls (post_id, question, ends_at) VALUES ($1, $2, now() + interval '1 hour')`, [pollPost, `${SECRET}?`]);
+    await sql(`INSERT INTO post_poll_options (post_id, label, sort_order) VALUES ($1, 'a', 0), ($1, 'b', 1)`, [pollPost]);
+    const url = `https://example.com/news/${stamp}`;
+    await sql(`INSERT INTO posts (author_email, author_name, text, url_preview) VALUES ($1, 'x', $2, $3)`, [BAD, `${SECRET} ${url}`, JSON.stringify({ url, title: "t" })]);
+    const article = (await sql(`INSERT INTO drinews_articles (title, status) VALUES ('a', 'published') RETURNING id`)).rows[0].id;
+    await sql(`INSERT INTO drinews_comments (article_id, author_email, author_name, comment) VALUES ($1, $2, 'x', $3)`, [article, BAD, SECRET]);
     await wait();
     expect(await m.blocks.setUserBlocked(ME, BAD, true)).toEqual({ ok: true });
 
@@ -145,6 +161,13 @@ d("ブロックと通報（DB）", () => {
       chatOne: (a) => m.chat.getChatMessage(chatBad.id, a.email),
       chatReplied: (a) => m.chat.getChatMessage(chatEve.id, a.email),
       chatReactions: async (a) => [...(await m.react.getReactions("chat", [chatEve.id], a.email)).values()],
+      polls: async (a) => {
+        viewer = a.email;
+        return (await (await import("../../app/api/poll/feed/route")).GET({} as any)).json();
+      },
+      duplicatesUrl: async (a) => (await import("../duplicates")).findDuplicates({ text: url, authorEmail: a.email }),
+      duplicatesText: async (a) => (await import("../duplicates")).findDuplicates({ text: `${SECRET} 投稿 ${stamp}`, authorEmail: a.email }),
+      drinews: async (a) => (await import("../drinews")).listComments(article, a.email),
       notifications: async (a) => (a === me ? m.notif.listNotifications(a.email) : [SECRET]),
       dmList: async (a) => (a === me ? m.dm.listDmConversations(a) : [SECRET]),
       dmThread: async (a) => (a === me ? { ...(await m.dm.listDmMessages(a, bad.userId)), peer: null } : [SECRET]),
@@ -187,7 +210,7 @@ d("ブロックと通報（DB）", () => {
     await m.blocks.setUserBlocked(ME, BAD, true);
     const got: any[] = [];
     m.personal.personalBus.on(m.personal.personalKey(ME), (e) => got.push(e));
-    pushed.length = 0;
+    pushed.length = webPushed.length = 0;
     await publish(BAD, `${SECRET} @わたし ${stamp}`, root);
     await publish(BAD, `${SECRET} 単独 @わたし ${stamp}`);
     await m.chat.sendChatMessage(BAD, `${SECRET} @わたし`);
@@ -196,6 +219,7 @@ d("ブロックと通報（DB）", () => {
     m.personal.personalBus.removeAllListeners(m.personal.personalKey(ME));
     expect(pushed.filter((p) => p.to === ME)).toEqual([]);
     expect(pushed.filter((p) => p.to === EVE).length).toBeGreaterThan(0);
+    expect(webPushed.map((p) => p.to)).toEqual([EVE, EVE]); // ブラウザの通知（投稿と返信）
     expect(JSON.stringify(got)).not.toContain(SECRET);
     expect((await sql(`SELECT count(*)::int c FROM notifications WHERE user_email = $1`, [ME])).rows[0].c).toBe(0);
   });
@@ -212,6 +236,8 @@ d("ブロックと通報（DB）", () => {
     const reply = m.blocks.liveForViewer(ev({ authorId: eve.userId, body: "x", replyTo: { id: 9, authorName: SECRET, excerpt: SECRET, authorId: bad.userId } }), w.ids());
     expect(JSON.stringify(reply)).not.toContain(SECRET);
     expect(m.blocks.liveForViewer({ type: "post", action: "create", postId: 1, authorId: bad.userId } as any, w.ids())).toBeNull();
+
+    expect(m.blocks.liveForViewer({ type: "poll", action: "vote", postId: 1, poll: {}, authorId: bad.userId } as any, w.ids())).toBeNull();
 
     // 本物の配信（返信の引用・リアクション）も、見る人ごとに落とせる形で流れている
     const seen: any[] = [];
@@ -336,6 +362,11 @@ d("ブロックと通報（DB）", () => {
     await sql(`INSERT INTO sessions (token, email, expires_at) VALUES ($1, $2, now() + interval '1 day')`, [`late-${stamp}`, BAD]);
     expect(await m.sus.cutSuspendedLogins()).toBe(1);
     expect((await sql(`SELECT 1 FROM sessions WHERE email = $1`, [BAD])).rowCount).toBe(0);
+    // 確かめてから作るまでの間に止められたログインも、その場で切れる
+    await m.session.createSession(BAD);
+    expect(await m.sus.cutIfSuspended(BAD)).toBe(true);
+    expect(await m.sus.cutIfSuspended(EVE)).toBe(false);
+    expect((await sql(`SELECT 1 FROM sessions WHERE email = $1`, [BAD])).rowCount).toBe(0);
     await m.rep.actOnReport(ADMIN, id, "unsuspend");
     expect(await status(link())).toBe(200);
     await sql(`INSERT INTO sessions (token, email, expires_at) VALUES ($1, $2, now() + interval '1 day') ON CONFLICT DO NOTHING`, [`t-${BAD}`, BAD]);
@@ -350,6 +381,12 @@ d("ブロックと通報（DB）", () => {
     const x = (await m.rep.listReports(ADMIN)).reports[0];
     expect(x.images.length).toBe(1);
     const f = x.images[0].split("/").pop()!;
+    // 写真の URL を知っていても、ブロックした側からはもう開けない
+    const media = await import("../dm-media");
+    expect(await media.canViewDmMedia(ME, name)).toBe(true);
+    await m.blocks.setUserBlocked(ME, BAD, true);
+    expect(await media.canViewDmMedia(ME, name)).toBe(false);
+    expect(await media.canViewDmMedia(BAD, name)).toBe(true);
     expect(await m.rep.readReportImage(ADMIN, f)).toBeInstanceOf(Buffer);
     expect(await m.rep.readReportImage(EVE, f)).toBeNull();
     expect(await m.rep.readReportImage(ADMIN, `../${f}`)).toBeNull();

@@ -2,6 +2,7 @@
  * drikin's daily newsletter: only drikin@gmail.com can create/edit/publish.
  * Members can view published articles + comment.
  */
+import { notBlockedSql } from "./blocks";
 import { pool } from "./db";
 import { mdToHtml } from "./md";
 import { gravatarUrl } from "./posts";
@@ -267,8 +268,8 @@ export async function listComments(
   viewerEmail: string | null = null
 ): Promise<DrinewsComment[]> {
   const res = await pool.query(
-    `SELECT * FROM drinews_comments WHERE article_id = $1 ORDER BY created_at ASC`,
-    [articleId]
+    `SELECT * FROM drinews_comments WHERE article_id = $1 AND ${notBlockedSql("$2", "drinews_comments.author_email")} ORDER BY created_at ASC`,
+    [articleId, viewerEmail ?? ""]
   );
   const viewerIsDrikin = viewerEmail != null && isDrikin(viewerEmail);
   const ids = await emailToUserIds(res.rows.map((r) => r.author_email));

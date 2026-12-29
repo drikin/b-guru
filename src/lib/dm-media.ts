@@ -11,6 +11,7 @@
  *     置いたままだと next start が起動時に /uploads/<名前> で認証なしに配ってしまうため（セキュリティレビュー 2026-11-08）。 */
 import path from "path";
 import { copyFile, mkdir, readdir, rename, rm, stat } from "fs/promises";
+import { notBlockedSql } from "./blocks";
 import { pool } from "./db";
 import { dmEnabledFor } from "./dm";
 import { featureEnabledFor } from "./feature-flag";
@@ -84,14 +85,14 @@ export async function canViewDmMedia(email: string, filename: string, ttl = "30 
   const url = `/api/media/${filename}`;
   const r = await pool.query(
     `SELECT EXISTS (SELECT 1 FROM dm_uploads WHERE name = $1 AND uploader_email = $2)
-         OR EXISTS (SELECT 1 FROM dm_messages WHERE images @> ARRAY[$3]::text[] AND (sender_email = $2 OR recipient_email = $2)
+         OR EXISTS (SELECT 1 FROM dm_messages WHERE images @> ARRAY[$3]::text[] AND (sender_email = $2 OR (recipient_email = $2 AND ${notBlockedSql("$2", "dm_messages.sender_email")}))
                      AND created_at >= now() - ($4::text)::interval)
          OR EXISTS (SELECT 1 FROM gdm_messages m JOIN gdm_members gm ON gm.group_id = m.group_id AND gm.email = $2
-                     WHERE m.images @> ARRAY[$3]::text[] AND m.id > gm.joined_from_id
+                     WHERE m.images @> ARRAY[$3]::text[] AND m.id > gm.joined_from_id AND ${notBlockedSql("$2", "m.sender_email")}
                        AND m.created_at >= now() - ($4::text)::interval)
          -- 🌐 パブリック DM の写真は、グループ DM を使える人なら参加していなくても見られる（発言と同じ）
          OR ($5 AND EXISTS (SELECT 1 FROM gdm_messages m JOIN gdm_groups g ON g.id = m.group_id AND g.is_public
-                     WHERE m.images @> ARRAY[$3]::text[] AND m.created_at >= now() - ($4::text)::interval)) AS ok`,
+                     WHERE m.images @> ARRAY[$3]::text[] AND ${notBlockedSql("$2", "m.sender_email")} AND m.created_at >= now() - ($4::text)::interval)) AS ok`,
     [filename, me, url, ttl, dmEnabledFor(me) && featureEnabledFor("GROUP_DM_ENABLED", me)]
   );
   return !!r.rows[0]?.ok;

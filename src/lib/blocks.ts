@@ -155,7 +155,7 @@ export function liveForViewer(ev: LiveEvent, blocked: Set<string>): LiveEvent | 
     }
     return ev;
   }
-  if (ev.type === "post" && ev.action !== "delete" && ev.authorId && blocked.has(ev.authorId)) return null;
+  if ((ev.type === "poll" || (ev.type === "post" && ev.action !== "delete")) && ev.authorId && blocked.has(ev.authorId)) return null;
   if (ev.type === "chat_reaction" && ev.reactions.some((r) => r.userIds.some((id) => blocked.has(id)))) {
     // 数は変えず、名前だけ出さない（GET の reactions と同じ）。
     return {

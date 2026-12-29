@@ -167,7 +167,9 @@ export async function votePoll(email: string, postId: number, optionId: number):
     return { status: 404, body: { error: "アンケートが見つかりません" } };
   }
   try {
-    emitLive({ type: "poll", action: "vote", postId, poll });
+    // authorId: 投票を作った人（ブロックしている人の画面には流さない）。
+    const a = await pool.query(`SELECT u.user_id FROM posts p JOIN users u ON lower(u.email) = lower(p.author_email) WHERE p.id = $1`, [postId]);
+    emitLive({ type: "poll", action: "vote", postId, poll, authorId: a.rows[0]?.user_id });
   } catch {
     /* ignore */
   }
@@ -277,7 +279,7 @@ export async function editPoll(
 
   const poll = await getPostPoll(postId, email);
   try {
-    emitLive({ type: "poll", action: "edit", postId, poll: poll! });
+    emitLive({ type: "poll", action: "edit", postId, poll: poll!, authorId: await ensureUserId(email) }); // 直せるのは作った人だけ
   } catch {
     /* ignore */
   }
