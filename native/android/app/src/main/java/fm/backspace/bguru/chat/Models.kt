@@ -263,6 +263,10 @@ data class Capabilities(val scopes: List<String> = emptyList(), val features: Fe
         val mutedWords: String? = null,
         /** 人のミュート（POST で入れる・DELETE で外す。`:id` を置き換える。一覧は muted-words の GET の users）。無い（古いサーバ・アプリの鍵でない）ならボタンを出さない（2026-11-25）。 */
         val mutedUsers: String? = null,
+        /** ⃠ ブロック（POST・DELETE、`:id` を置き換える。一覧は muted-words の blocked）と ⚑ 通報（POST）。無い（古いサーバ）なら出さない（2026-12-28）。 */
+        val blocks: String? = null,
+        val reports: String? = null,
+        val reportReasons: List<ReportReason> = emptyList(),
         /** 🔕 投稿ごと (POST / DELETE "/api/agent/posts/{id}/mute"). */
         val threadMute: String? = null,
         val mentions: String? = null,
@@ -273,6 +277,7 @@ data class Capabilities(val scopes: List<String> = emptyList(), val features: Fe
         /** 部活単位・全部の既読（POST { club } / {}）。無い（古いサーバ）なら「既読にする」を出さない（2026-11-09）。 */
         val clubRead: String? = null,
     )
+    @Serializable data class ReportReason(val key: String, val label: String)
     @Serializable data class ChatFeatures(
         val read: Boolean? = null,
         val send: Boolean? = null,
@@ -343,6 +348,10 @@ data class Capabilities(val scopes: List<String> = emptyList(), val features: Fe
     val mutedWordsPath get() = p?.mutedWords?.takeIf { it.startsWith("/api/") }
     /** 人のミュートの窓口（`:id` 入り、自分のサーバのパスだけ）。 */
     val mutedUsersPath get() = p?.mutedUsers?.takeIf { it.startsWith("/api/") && it.contains(":id") }
+    val blocksPath get() = p?.blocks?.takeIf { it.startsWith("/api/") && it.contains(":id") }
+    /** 理由が無ければ送れないので、両方そろったときだけ。 */
+    val reportsPath get() = p?.reports?.takeIf { it.startsWith("/api/") && reportReasons.isNotEmpty() }
+    val reportReasons get() = p?.reportReasons.orEmpty()
     val clubOrderPath get() = p?.clubOrder?.takeIf { it.startsWith("/api/") }
     val clubUnreadPath get() = p?.clubUnread?.takeIf { it.startsWith("/api/") }
     val clubReadPath get() = p?.clubRead?.takeIf { it.startsWith("/api/") }
@@ -658,6 +667,8 @@ data class PostPoll(
     val firstPostAt: String? = null,
     /** Only on someone else's profile: I have muted them (null = an older server without 人のミュート). */
     val muted: Boolean? = null,
+    /** 同じく: ⃠ ブロックしている（null = 古いサーバ）。 */
+    val blocked: Boolean? = null,
 )
 @Serializable data class ProfileLink(val label: String = "", val href: String = "")
 @Serializable data class MemberProfileResponse(val profile: MemberProfile)
@@ -678,10 +689,13 @@ data class PostPoll(
     val words: List<String> = emptyList(), val max: Int = 50, val maxLength: Int = 40,
     /** ミュートした人（2026-11-25。古いサーバは無い → 空）。 */
     val users: List<MutedUser> = emptyList(),
+    /** ⃠ ブロックした人（2026-12-28。古いサーバは無い → 空）。 */
+    val blocked: List<MutedUser> = emptyList(),
 )
-/** 「NG ワード・ミュート」の一覧の 1 人（メールは来ない）。 */
+/** 「NG ワード・ミュート・ブロック」の一覧の 1 人（メールは来ない）。 */
 @Serializable data class MutedUser(val userId: String, val name: String = "", val avatar: String? = null)
 @Serializable data class MutedUserResponse(val muted: Boolean = false)
+@Serializable data class BlockedUserResponse(val blocked: Boolean = false)
 @Serializable data class ClubsResponse(val clubs: List<ClubInfo> = emptyList())
 /** POST /api/agent/reactions answers without `mine`; the app fills it in. */
 @Serializable data class PostReactionToggle(val added: Boolean = false, val reactions: List<Count> = emptyList()) {

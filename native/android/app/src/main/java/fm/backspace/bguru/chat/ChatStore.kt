@@ -294,7 +294,9 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
             Capabilities.PostFeatures(read = true, publish = true, upload = true, reactions = true, maxImages = 5,
                 edit = true, delete = true, editTextOnly = false, whisper = true, video = true, audio = true, maxMediaMb = 100,
                 poll = true, pollVote = true, pollEdit = true, pin = true, pinnedList = true, bookmarks = true, favorites = true,
-                customEmojiList = "/api/agent/emojis", clubSelect = true, clubChange = true, clubVisibility = "/api/agent/clubs/visibility", mutedWords = "/api/agent/muted-words", mutedUsers = "/api/agent/users/:id/mute", threadMute = "/api/agent/posts/{id}/mute", mentions = "/api/agent/members",
+                customEmojiList = "/api/agent/emojis", clubSelect = true, clubChange = true, clubVisibility = "/api/agent/clubs/visibility", mutedWords = "/api/agent/muted-words", mutedUsers = "/api/agent/users/:id/mute",
+                blocks = "/api/agent/users/:id/block", reports = "/api/agent/reports", reportReasons = listOf("harassment" to "嫌がらせ・誹謗中傷", "spam" to "迷惑な宣伝・詐欺",
+                    "inappropriate" to "不適切な写真や内容", "other" to "その他").map { (k, l) -> Capabilities.ReportReason(k, l) }, threadMute = "/api/agent/posts/{id}/mute", mentions = "/api/agent/members",
                 clubOrder = "/api/agent/clubs/order", clubUnread = "/api/agent/clubs/unread", clubRead = "/api/agent/clubs/read"),
             room = Capabilities.RoomFeatures(enabled = withRoom),
             jukebox = Capabilities.JukeboxFeatures(enabled = true),
@@ -546,9 +548,10 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
         try {
             cacheLoad?.join()
             val before = rows.maxOfOrNull { it.message.id } ?: 0L
-            if (!resyncDelta(before)) {
+            val tick = blockTick
+            if (!resyncDelta(before, tick)) {
                 val r = api.chat()
-                apply(r.messages, r.latestId, r.lastReadId, r.unreadCount, before)
+                apply(r.messages, r.latestId, r.lastReadId, r.unreadCount, before, tick)
             }
             if (isVisible) {
                 findUnreadMarker()
@@ -569,9 +572,24 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
         scope.launch { reload() }
     }
 
+    /** ⃠ ブロックした・外した（TimelineStore.setBlocked のあと）: その人の発言をすぐ外して読み直す。DM も。
+     *  番号が進むと、変える前に出した読み込みの答えは使わない（[apply]）。 */
+    var blockTick by mutableIntStateOf(0); private set
+    fun blockChanged(u: MutedUser, blocked: Boolean) {
+        blockTick++
+        if (blocked) {
+            val next = ReportBlockRules.chat(rows, u.userId, u.name)
+            // ディスクの控えは一覧が落ち着いてから書き直すので、それまでの間に終了しても残らないように消す。
+            if (next != rows) cacheFile?.let { f -> scope.launch(Dispatchers.IO) { f.delete() } }
+            rows = next
+        }
+        dm.blockChanged(u.userId, blocked)
+        if (!demo) refresh()
+    }
+
     /** The delta resync (server 2026-11-25): only the messages after the newest we have, the [id, sig] of the
      *  ones we have, and a re-read of those whose sig changed. False: do the full reload instead. */
-    private suspend fun resyncDelta(before: Long): Boolean {
+    private suspend fun resyncDelta(before: Long, tick: Int): Boolean {
         val stored = ChatDelta.forCache(rows.filter { it.state == SendState.SENT }.map { it.message })
         if (stored.isEmpty()) return false
         val after = stored.last().id
@@ -582,12 +600,13 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
         val plan = ChatDelta.plan(stored, ChatDelta.parseWindow(d.window), d.messages, after)
         val reread = if (plan.reread.isEmpty()) emptyList() else
             try { api.chatByIds(plan.reread) } catch (e: ApiError.Unauthorized) { throw e } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { return false }
-        apply(ChatDelta.merge(plan, reread), d.latestId, d.lastReadId, d.unreadCount, before)
+        apply(ChatDelta.merge(plan, reread), d.latestId, d.lastReadId, d.unreadCount, before, tick)
         return true
     }
 
     /** The server's rows for the list (full page or the delta's result), with what the reload always did. */
-    private fun apply(messages: List<ChatMessage>, serverLatest: Long, lastRead: Long?, unread: Int, before: Long) {
+    private fun apply(messages: List<ChatMessage>, serverLatest: Long, lastRead: Long?, unread: Int, before: Long, tick: Int) {
+        if (tick != blockTick) return // ブロックを変える前の答え（続く読み直しが新しいのを持ってくる）
         latestId = maxOf(latestId, serverLatest)
         lastRead?.let { c -> readCursor = maxOf(readCursor ?: 0L, c) }
         unreadCount = if (isVisible) 0 else unread

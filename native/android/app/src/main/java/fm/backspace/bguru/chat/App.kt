@@ -75,7 +75,7 @@ class Session(private val app: Context) {
         val base = jukeboxBase ?: "http://10.0.2.2:8098"
         jukebox?.stop()
         store = ChatStore(ApiClient("demo"), app).also { it.loadDemo(scale = images != null, images = images, withRoom = withRoom, withShogi = withShogi, shogiScenario = shogiScenario, withMinigame = withMinigame) }
-        timeline = TimelineStore(ApiClient("demo")).also { it.loadDemo(images, jukeboxAudio = JukeboxStore.demoAudioUrl(base), media = base); keepClubSort(it, "club_list_demo") }
+        timeline = TimelineStore(ApiClient("demo")).also { it.loadDemo(images, jukeboxAudio = JukeboxStore.demoAudioUrl(base), media = base); keepClubSort(it, "club_list_demo"); it.onBlockChanged = store!!::blockChanged }
         jukebox = JukeboxStore(app, ApiClient("demo"), demoBase = base)
         // Debug: print this emulator's FCM token so a test push can be sent to it.
         if (Push.configured) com.google.firebase.messaging.FirebaseMessaging.getInstance().token
@@ -127,6 +127,7 @@ class Session(private val app: Context) {
         keepClubSort(t, "club_list")
         timeline = t
         s.onPostCreated = { t.postCreated() }
+        t.onBlockChanged = s::blockChanged
         jukebox = JukeboxStore(app, api)
         ImageCache.token = token
         store = s // the stream connects when the chat comes on screen (ChatScreen)

@@ -100,10 +100,10 @@ fun ThreadScreen(
     }
     LaunchedEffect(id) { load() }
     // Operations done anywhere (menu, dialogs, the toast's undo) show here too.
-    var deleted by remember(id) { mutableStateOf(false) }
+    var gone by remember(id) { mutableStateOf<String?>(null) }
     androidx.compose.runtime.DisposableEffect(id) {
         val stop = timeline.listen { pid, f ->
-            root = root?.let { r -> if (pid == -1L || r.id == pid) f(r).also { if (it == null) deleted = true } else r }
+            root = root?.let { r -> if (pid == -1L || r.id == pid) f(r).also { if (it == null) gone = if (pid == -1L) "ブロックした人の投稿です" else "この投稿は削除されました" } else r }
             replies = replies.mapNotNull { r -> if (pid == -1L || r.id == pid) f(r) else r }
         }
         onDispose { stop() }
@@ -170,7 +170,7 @@ fun ThreadScreen(
             ) {
                 val r = root
                 if (r == null) {
-                    item { Text(when { deleted -> "この投稿は削除されました"; failed -> "読み込めませんでした"; else -> "読み込み中…" }, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 40.dp)) }
+                    item { Text(when { gone != null -> gone!!; failed -> "読み込めませんでした"; else -> "読み込み中…" }, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 40.dp)) }
                 } else {
                     item(key = "root") {
                         ReadWhenSeen(listState, "root", active = r.unread == true) { read(r, isRoot = true) }

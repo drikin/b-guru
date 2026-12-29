@@ -200,7 +200,7 @@ fun TimelineScreen(
                                     DropdownMenuItem(text = { Text("👁 部活の表示…") }, onClick = { listsMenu = false; timeline.dialog = PostDialog.ClubVisibility })
                                 }
                                 if (canMuted) {
-                                    DropdownMenuItem(text = { Text("🚫 NG ワード・ミュート…") }, onClick = { listsMenu = false; timeline.dialog = PostDialog.MutedWords })
+                                    DropdownMenuItem(text = { Text("🚫 NG ワード・ミュート・ブロック…") }, onClick = { listsMenu = false; timeline.dialog = PostDialog.MutedWords })
                                 }
                             }
                         }
@@ -473,7 +473,7 @@ fun PostRow(
             PostActions.menu(post, caps, chatCanSend = caps?.canSend == true, hasNetaUrls = urls.isNotEmpty()).forEach { item ->
                 if (ops == null && item in OPS_ITEMS) return@forEach
                 if (item == PostActions.Item.COPY) HorizontalDivider()
-                val red = item == PostActions.Item.DELETE
+                val red = item == PostActions.Item.DELETE || item == PostActions.Item.REPORT
                 val note = PostActions.isNote(item)
                 DropdownMenuItem(
                     text = {
@@ -499,6 +499,7 @@ fun PostRow(
                             PostActions.Item.DELETE -> ops?.dialog = PostDialog.Delete(post)
                             PostActions.Item.COPY -> scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("post", post.text))) }
                             PostActions.Item.WEB -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ChatQuote.permalink(post))))
+                            PostActions.Item.REPORT -> ReportBlockRules.of(post)?.let { ops?.openReport(it) }
                         }
                     },
                 )
@@ -509,7 +510,7 @@ fun PostRow(
 }
 
 /** The menu items that need the timeline store (always there when signed in or in the demo). */
-private val OPS_ITEMS = setOf(PostActions.Item.BOOKMARK, PostActions.Item.FAVORITE, PostActions.Item.REACT, PostActions.Item.PIN, PostActions.Item.CLUB, PostActions.Item.EDIT, PostActions.Item.DELETE)
+private val OPS_ITEMS = setOf(PostActions.Item.BOOKMARK, PostActions.Item.FAVORITE, PostActions.Item.REACT, PostActions.Item.PIN, PostActions.Item.CLUB, PostActions.Item.EDIT, PostActions.Item.DELETE, PostActions.Item.REPORT)
 
 /** Full screen, swipe between images, pinch to zoom, swipe down to close (like the iPhone app;
  *  drikin 2026-10-30). */

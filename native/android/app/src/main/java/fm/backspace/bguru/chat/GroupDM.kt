@@ -17,7 +17,7 @@ import java.util.UUID
 
 /*
  * 👥 グループ DM (docs/group-dm-spec.md): 3 人以上で話せる DM。1 対 1 の ✉️ DM（DMStore）の横に置き、
- * 一覧は DM の一覧に混ぜる。決まりは 1 対 1 と同じ（30 日で消える・文字だけ・ブロック／通報なし）。
+ * 一覧は DM の一覧に混ぜる。決まりは 1 対 1 と同じ（30 日で消える）。ブロックした人の発言は 1 行だけ（ReportBlock.kt）。
  */
 
 // MARK: wire (src/lib/gdm.ts)
@@ -570,10 +570,23 @@ class GDMStore(private val api: ApiClient) {
     /** Read the open group again (pull to refresh; a 🌐 public DM I am not in gets no stream events). */
     fun refreshThread(): Job? = openId?.let(::loadThread)
 
+    /** ⃠ ブロックした・外した: その人の発言をすぐ 1 行にし、読み直す。 */
+    fun blockChanged(userId: String, blocked: Boolean) {
+        if (blocked) {
+            rows = rows.map { it.copy(message = ReportBlockRules.group(it.message, userId)) }
+            groups = ReportBlockRules.summaries(groups, userId)
+            publicGroups = ReportBlockRules.summaries(publicGroups, userId)
+            archivedGroups = ReportBlockRules.summaries(archivedGroups, userId)
+        }
+        if (demo) demoBlocked = if (blocked) demoBlocked + userId else demoBlocked - userId
+        refreshList()
+        refreshThread()
+    }
+
     private fun loadThread(id: Long): Job? {
         threadJob?.cancel()
         if (demo) {
-            rows = GDMLogic.fresh(demoThreads[id].orEmpty().map { GRow(it) }, Instant.now(), ttlHours)
+            rows = GDMLogic.fresh(demoThreads[id].orEmpty().map { m -> GRow(demoBlocked.fold(m, ReportBlockRules::group)) }, Instant.now(), ttlHours)
             threadLoaded = true
             return null
         }
@@ -957,6 +970,7 @@ class GDMStore(private val api: ApiClient) {
     // MARK: demo
 
     private val demoThreads = HashMap<Long, List<GMessage>>()
+    private var demoBlocked = emptySet<String>()
 
     /** Debug only: one group among the demo chat's people (two unread), offline. */
     fun loadDemo(images: String? = null) {
