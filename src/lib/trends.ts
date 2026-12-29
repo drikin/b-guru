@@ -3,6 +3,7 @@
  * 6時間ごとに自動再生成（ensureTrendSweeper）。単一 Node プロセス前提。
  */
 import { pool } from "./db";
+import { cleanDisplayName } from "./display-name";
 import { sakuraChat } from "./sakura";
 
 const RECENT_WINDOW = "24 hours";
@@ -33,7 +34,7 @@ async function collectRecentText(): Promise<{ text: string; count: number }> {
         AND text IS NOT NULL AND length(trim(text)) > 0`
   );
   const rows = res.rows as { author: string; text: string }[];
-  return { text: rows.map((r) => `${r.author}: ${r.text}`).join("\n"), count: rows.length };
+  return { text: rows.map((r) => `${cleanDisplayName(r.author) ?? "会員"}: ${r.text}`).join("\n"), count: rows.length };
 }
 
 /** 直近24時間の投稿/コメントに、そのキーワードで一致する件数（検索ヒット数）。 */

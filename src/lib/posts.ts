@@ -1,4 +1,5 @@
 /* Feed posts library: DB CRUD + image + URL preview helpers */
+import { postFileUrls, removeUnusedFiles } from "./post-files";
 import crypto from "crypto";
 import { avatarPathForMd5 } from "./custom-avatar";
 import { pool } from "./db";
@@ -783,6 +784,8 @@ export async function updatePost(
     urlPreview = await fetchUrlPreview(rawUrl);
   }
 
+  const changesFiles = input.images !== undefined || input.videoUrl !== undefined || input.audioUrl !== undefined;
+  const before = changesFiles ? await postFileUrls(postId) : [];
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -814,6 +817,7 @@ export async function updatePost(
       ]);
     }
     await client.query("COMMIT");
+    void removeUnusedFiles(before); // 外した写真など。残した分は「まだ使っている」ので消えない
     return { ok: true };
   } catch (e: any) {
     await client.query("ROLLBACK");
@@ -863,8 +867,10 @@ export async function deletePost(
     return { ok: false, error: "自分の投稿のみ削除できます" };
   }
 
+  const files = await postFileUrls(postId);
   // post_images / post_likes are ON DELETE CASCADE
   await pool.query(`DELETE FROM posts WHERE id = $1`, [postId]);
+  void removeUnusedFiles(files); // 上げた写真・動画・音声も（返信の分も）。答えは待たせない
   // notifications has no FK: drop the ones pointing at this post (also the ones about its replies:
   // since 2026-12-28 everyone who replied has them) so clicking them can't chase a deleted id.
   await pool.query(

@@ -91,12 +91,13 @@ export type ResizeResult = { data: Buffer; format: "jpeg" | "png" | "webp"; widt
 export async function resizeImage(
   input: Buffer | string,
   maxSide: number,
-  opts: { toWebp?: boolean } = {}
+  /** lenient: 途中で切れた写真も、読めた所まで使う。 */
+  opts: { toWebp?: boolean; lenient?: boolean } = {}
 ): Promise<ResizeResult> {
   return withImageSlot(async () => {
     const info = await imageInfo(input);
     if (!isProcessable(info)) throw new Error(`not processable: ${info.format} pages=${info.pages}`);
-    let p = sharp(input, { autoOrient: true, failOn: "error", limitInputPixels: LIMIT_INPUT_PIXELS })
+    let p = sharp(input, { autoOrient: true, failOn: opts.lenient ? "none" : "error", limitInputPixels: LIMIT_INPUT_PIXELS })
       .resize({ width: maxSide, height: maxSide, fit: "inside", withoutEnlargement: true })
       // 既定でメタデータは全部落ちる。色が変わらないよう ICC だけは残す（Display P3 の写真など）。
       .keepIccProfile();

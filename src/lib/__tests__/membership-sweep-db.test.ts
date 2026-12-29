@@ -142,7 +142,7 @@ d("解約した会員のログインを終える", () => {
     await db.pool.query(`INSERT INTO push_subscriptions (email, endpoint, p256dh, auth) VALUES ('gone@x.test', 'web', 'k', 'k')`);
     for (const e of ["gone@x.test", "a@x.test"]) {
       const t = await db.pool.query(
-        `INSERT INTO agent_tokens (token_hash, email, device_name, scopes, expires_at) VALUES ($1, $2, 'x', '{read}', now() + interval '9 days') RETURNING id`,
+        `INSERT INTO agent_tokens (token_hash, email, device_name, scopes, expires_at, app_issued) VALUES ($1, $2, 'x', '{read}', now() + interval '9 days', true) RETURNING id`,
         [`h-${e}-${Math.random()}`, e]
       );
       await db.pool.query(`INSERT INTO push_devices (email, agent_token_id, apns_token, environment) VALUES ($1, $2, $3, 'production')`, [e, t.rows[0].id, `t-${e}`]);
@@ -153,7 +153,7 @@ d("解約した会員のログインを終える", () => {
     expect(await to()).toEqual([["a@x.test"], ["a@x.test"]]);
     // アプリで入り直した（鍵は有料と確かめてから出る）: 次の掃除を待たずに届く
     const t2 = await db.pool.query(
-      `INSERT INTO agent_tokens (token_hash, email, device_name, scopes, created_at, expires_at) VALUES ($1, 'gone@x.test', 'x', '{read}', now() + interval '1 second', now() + interval '9 days') RETURNING id`,
+      `INSERT INTO agent_tokens (token_hash, email, device_name, scopes, created_at, expires_at, app_issued) VALUES ($1, 'gone@x.test', 'x', '{read}', now() + interval '1 second', now() + interval '9 days', true) RETURNING id`,
       [`h2-${Math.random()}`]
     );
     await db.pool.query(`INSERT INTO push_devices (email, agent_token_id, apns_token, environment) VALUES ('gone@x.test', $1, 't2', 'production')`, [t2.rows[0].id]);

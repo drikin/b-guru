@@ -13,6 +13,7 @@ import { resolveDisplayNames } from "./display-name";
 import { validatePollInput, POLL_EDIT_WINDOW_MS, POLL_MAX_OPTIONS, POLL_MIN_OPTIONS } from "./poll";
 import { addFavorite, favoriteAuthorEmailFromUserId, removeFavorite } from "./favorites";
 import { LOCAL_IMAGE_RE } from "./publish";
+import { missingFiles } from "./post-files";
 
 export type ActionResult = { status: number; body: Record<string, unknown> };
 
@@ -39,7 +40,7 @@ export async function editOwnPost(
   opts: { localImagesOnly?: boolean } = {}
 ): Promise<ActionResult> {
   const text = typeof body.text === "string" ? body.text.trim() : "";
-  const images = Array.isArray(body.images) ? (body.images as unknown[]).slice(0, 5) : undefined;
+  let images = Array.isArray(body.images) ? (body.images as unknown[]).slice(0, 5) : undefined;
   if (images && images.some((u) => typeof u !== "string")) {
     return { status: 400, body: { error: "不正な画像URLです" } };
   }
@@ -61,6 +62,13 @@ export async function editOwnPost(
     } else {
       return { status: 400, body: { error: "不正な音声URLです" } };
     }
+  }
+
+  // 別の端末で先に外した写真・音声は、ファイルがもう無い。古い編集画面から戻されても付けない（壊れた写真を出さない）。
+  const gone = await missingFiles([...((images as string[] | undefined) ?? []), ...(audioUrl ? [audioUrl] : [])]);
+  if (gone.size) {
+    images = images?.filter((u) => !gone.has(u as string));
+    if (audioUrl && gone.has(audioUrl)) audioUrl = null;
   }
 
   if (!text && (!images || images.length === 0) && !audioUrl) {

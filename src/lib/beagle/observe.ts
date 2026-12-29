@@ -1,8 +1,15 @@
 /* ビーグルエージェント: タイムライン観測（空気を読むための信号） */
 import { pool } from "../db";
 import { SYSTEM_EMAIL } from "./store";
+import { cleanDisplayName } from "../display-name";
+import { emailToUserIds } from "../user";
 import { PROFILE_INTRO_GRACE } from "./types";
 import type { BeagleTimelineSignal } from "./types";
+
+/** AI に渡す名前。名前の欄にメールアドレスが入っている人がいても、アドレスのままでは渡さない。 */
+function aiName(name: string | null): string {
+  return cleanDisplayName(name) ?? "名前なしの会員";
+}
 
 /** 賑わい・孤立ポスト・ホットスレッド・ビーグルへの言及を取得。
  *  responded: ビーグルが既に返信/反応した投稿ID（重複返信防止）。 */
@@ -77,10 +84,10 @@ export async function buildTimelineSignal(responded: Set<number>): Promise<Beagl
     // 既に反応済みの投稿/スレッドは除外（重複返信防止）
     orphanPosts: (orphan.rows as { id: number; author: string; text: string }[])
       .filter((r) => !responded.has(r.id))
-      .map((r) => ({ id: r.id, author: r.author, text: r.text })),
+      .map((r) => ({ id: r.id, author: aiName(r.author), text: r.text })),
     hotThreads: (hot.rows as { id: number; author: string; text: string; cc: number }[])
       .filter((r) => !responded.has(r.id))
-      .map((r) => ({ id: r.id, author: r.author, text: r.text, commentCount: r.cc })),
+      .map((r) => ({ id: r.id, author: aiName(r.author), text: r.text, commentCount: r.cc })),
     mentions: (
       men.rows as { id: number; parent_id: number | null; author: string; text: string }[]
     )
@@ -88,7 +95,7 @@ export async function buildTimelineSignal(responded: Set<number>): Promise<Beagl
       .map((r) => ({
         id: r.id,
         parentId: r.parent_id,
-        author: r.author,
+        author: aiName(r.author),
         text: r.text,
         explicit: isExplicitMention(r.text),
       })),
@@ -103,7 +110,7 @@ export function isExplicitMention(text: string): boolean {
 /** プロフィールを更新したが、ビーグルがまだ紹介していない人（紹介対象）を取得。
  * 「最後の紹介時刻」より新しい更新 (updated_at) があれば再紹介対象。 */
 export async function getAwaitingProfileUpdates(limit = 5): Promise<
-  { email: string; name: string; bio: string; headerImage: string | null; updatedAt: string }[]
+  { userId: string; name: string; bio: string; headerImage: string | null; updatedAt: string }[]
 > {
   const res = await pool.query(
     `SELECT u.email,
@@ -113,7 +120,7 @@ export async function getAwaitingProfileUpdates(limit = 5): Promise<
                 WHERE p.author_email = u.email
                   AND p.author_name IS NOT NULL AND p.author_name <> ''
                 ORDER BY p.created_at DESC LIMIT 1),
-              split_part(u.email, '@', 1)
+              ''
             ) AS name,
             u.bio, u.header_image, u.updated_at
        FROM user_profiles u
@@ -132,15 +139,21 @@ export async function getAwaitingProfileUpdates(limit = 5): Promise<
       LIMIT $1`,
     [limit]
   );
-  return (res.rows as {
+  const rows = res.rows as {
     email: string;
     name: string;
     bio: string | null;
     header_image: string | null;
     updated_at: Date;
-  }[]).map((r) => ({
-    email: r.email,
-    name: r.name,
+  }[];
+  // メールは AI にも記録（beagle_log）にも出さない。相手は users.user_id で指す（act.ts がメールに戻す）。
+  const ids = await emailToUserIds(rows.map((r) => r.email));
+  return rows.flatMap((r) => {
+    const userId = ids.get(r.email) ?? ids.get(r.email.trim().toLowerCase());
+    return userId ? [{ r, userId }] : [];
+  }).map(({ r, userId }) => ({
+    userId,
+    name: aiName(r.name),
     bio: r.bio || "",
     headerImage: r.header_image,
     updatedAt: new Date(r.updated_at).toISOString(),
@@ -157,7 +170,7 @@ export async function getRecentTimeline(limit = 8): Promise<string[]> {
     [limit]
   );
   return (res.rows as { author: string; text: string; created_at: Date }[]).map(
-    (r) => `${r.author}: ${r.text.slice(0, 140)}`
+    (r) => `${aiName(r.author)}: ${r.text.slice(0, 140)}`
   );
 }
 

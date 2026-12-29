@@ -6,7 +6,8 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import path from "path";
 import crypto from "crypto";
-import { POST_IMAGE_MAX_SIDE, canPassThrough, extForFormat, imageInfo, resizeImage } from "./image-resize";
+import { POST_IMAGE_MAX_SIDE, canPassThrough, extForFormat, imageInfo, isProcessable, resizeImage } from "./image-resize";
+import { stripImageMetadata, stripVideoMetadata } from "./strip-metadata";
 
 
 const MAX_IMAGES = 5;
@@ -244,6 +245,17 @@ async function handleUploadInner(
     );
     if (reject) return reject;
 
+    // 位置情報などを消してから公開する。消せないものは残さず断る。
+    const saved = path.join(uploadDir, lastSavedName);
+    const stripped = await stripVideoMetadata(saved).catch((e) => {
+      console.error("[upload] video metadata:", (e as Error)?.message);
+      return "unsupported" as const;
+    });
+    if (stripped === "unsupported") {
+      await rm(saved, { force: true });
+      return NextResponse.json({ error: "この動画は送れません（位置情報などを消せない形式です）。MP4 で書き出し直してください" }, { status: 400 });
+    }
+
     return NextResponse.json(
       { videoUrl: `/api/media/${lastSavedName}` },
       { status: 201 }
@@ -282,18 +294,18 @@ async function handleUploadInner(
     const base = `${chat ? CHAT_UPLOAD.prefix : dm ? DM_UPLOAD_PREFIX : offkai ? OFFKAI_UPLOAD_PREFIX : ""}${Date.now()}-${crypto.randomBytes(6).toString("hex")}`;
     let filename = `${base}${safeExt}`;
     try {
-      // Post images (not chat: those are already ≤1280 px and EXIF-free from the
-      // browser) are stored at most POST_IMAGE_MAX_SIDE on the long side, rotated
-      // upright and with EXIF/GPS removed. Anything sharp cannot handle (GIF,
-      // animations, odd files) is stored as sent, like before.
-      if (!chat && file.size <= maxImageBytes) {
+      // Every image is stored at most POST_IMAGE_MAX_SIDE on the long side, rotated
+      // upright and with EXIF/GPS removed (chat photos usually arrive ≤1280 px and clean,
+      // and then stay byte for byte). GIFs and animations keep their frames and lose only
+      // the metadata; bytes that are no image we know are refused (lib/strip-metadata.ts).
+      if (file.size <= maxImageBytes) {
         const prepared = await preparePostImage(Buffer.from(await file.arrayBuffer()));
         // 🍻 オフ会の写真はずっと残る: 位置情報などを落とせなかった（読めない・形式が違う）ものは断る。
         if (offkai) {
           const after = await imageInfo(prepared.data).catch(() => null);
           if (!after || after.hasPrivateMeta) {
             await Promise.all(written.map((n) => rm(path.join(uploadDir, n), { force: true })));
-            return NextResponse.json({ error: "この写真は送れません（位置情報などを消せない形式です）" }, { status: 400 });
+            return NextResponse.json({ error: new UnstrippableImage().message }, { status: 400 });
           }
         }
         if (prepared.ext) safeExt = prepared.ext;
@@ -316,6 +328,10 @@ async function handleUploadInner(
         return reject;
       }
     } catch (err) {
+      if (err instanceof UnstrippableImage) {
+        await Promise.all(written.map((n) => rm(path.join(uploadDir, n), { force: true })));
+        return NextResponse.json({ error: err.message }, { status: 400 });
+      }
       // Non-LIMIT write failure (ENOSPC etc.): roll back everything written
       // for this request so no orphan files remain, then rethrow (→ 500).
       await Promise.all(
@@ -342,15 +358,28 @@ async function handleUploadInner(
 /** Normalise one post image for storage: ≤ POST_IMAGE_MAX_SIDE, upright, no EXIF/XMP/IPTC.
  *  Returns the bytes to store and, when re-encoded, the extension of the real format
  *  (a .jpg that is really a PNG is stored as .png so /api/media sends the right type).
- *  Falls back to the bytes as sent when sharp cannot read them. */
-export async function preparePostImage(buf: Buffer): Promise<{ data: Buffer; ext?: string }> {
+ *  GIFs, animations and photos sharp cannot read keep their pixels and lose the metadata only.
+ *  Throws UnstrippableImage when the bytes are no image format we know. */
+export async function preparePostImage(buf: Buffer, maxSide = POST_IMAGE_MAX_SIDE): Promise<{ data: Buffer; ext?: string }> {
   try {
     const info = await imageInfo(buf);
-    if (canPassThrough(info, POST_IMAGE_MAX_SIDE)) return { data: buf };
-    const out = await resizeImage(buf, POST_IMAGE_MAX_SIDE);
-    return { data: out.data, ext: extForFormat(out.format) || undefined };
+    if (isProcessable(info)) {
+      if (canPassThrough(info, maxSide)) return { data: buf };
+      // 途中で切れた写真は、読めた所まで（向きも画素に反映される）
+      const out = await resizeImage(buf, maxSide).catch(() => resizeImage(buf, maxSide, { lenient: true }));
+      return { data: out.data, ext: extForFormat(out.format) || undefined };
+    }
   } catch (err) {
-    console.warn("[upload] image not processed, stored as sent:", err instanceof Error ? err.message : err);
-    return { data: buf };
+    console.warn("[upload] image not processed, metadata stripped only:", err instanceof Error ? err.message : err);
+  }
+  const data = stripImageMetadata(buf);
+  if (!data) throw new UnstrippableImage();
+  return { data };
+}
+
+/** 位置情報などを消せない（知らない形式の）画像。 */
+export class UnstrippableImage extends Error {
+  constructor() {
+    super("この写真は送れません（位置情報などを消せない形式です）。JPEG か PNG で保存し直してください");
   }
 }

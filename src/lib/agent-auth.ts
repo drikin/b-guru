@@ -363,6 +363,12 @@ export function requireAppIssued(ctx: AgentContext): void {
   }
 }
 
+/** ✉️👥 DM とグループ DM はアプリの鍵だけ（オーナー 2026-12-28）。外部の AI エージェントの鍵で読めると、
+ *  相手の知らないうちに DM が外のサービスへ渡る。withAgent が endpoint で見るので、道を足しても漏れない。 */
+export function isDmEndpoint(endpoint: string): boolean {
+  return /\/api\/agent\/g?dm(\/|$)/.test(endpoint);
+}
+
 /** スコープ確認。無ければ forbidden。 */
 export function requireScope(ctx: AgentContext, scope: AgentScope): void {
   if (!ctx.scopes.includes(scope)) {
@@ -553,6 +559,9 @@ export async function withAgent(
           ? scope.find((s) => c.scopes.includes(s)) ?? scope[0]
           : scope;
     if (need) requireScope(ctx, need);
+    if (isDmEndpoint(endpoint) && !ctx.appIssued) {
+      throw err(403, "forbidden", "DM はアプリ（B-guru のアプリでログインした鍵）からだけ使えます", "外部の AI エージェントの鍵では使えません");
+    }
     if (need && !opts.ownRateLimit) {
       const bucket = opts.rateBucket ?? (opts.lightPost && need === "post" ? "post_light" : need);
       const rate = await checkRateLimit(ctx.tokenId, bucket);

@@ -8,7 +8,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from "fs/promises";
 import { tmpdir } from "os";
 import path from "path";
 
-vi.mock("@/lib/download-auth", () => ({ mediaAuthEmail: async () => "member@example.com" }));
+vi.mock("@/lib/download-auth", () => ({ mediaViewer: async () => ({ email: "member@example.com", app: true }) }));
 
 import { GET } from "@/app/api/media/[filename]/route";
 import { _resetMediaVariantsForTest } from "@/lib/media-variants";

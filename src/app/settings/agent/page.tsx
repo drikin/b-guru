@@ -31,7 +31,7 @@ interface DeviceRow {
 }
 
 const SCOPES: { key: string; label: string; hint: string }[] = [
-  { key: "read", label: "read", hint: "投稿・通知・部活・チャット履歴の取得" },
+  { key: "read", label: "read", hint: "投稿・通知・部活・チャット履歴の取得（DM は読めません）" },
   { key: "read_state", label: "read_state", hint: "既読・未読状態の読み書き（将来用）" },
   { key: "write", label: "write", hint: "投稿・リアクション（将来用・既定 OFF 推奨）" },
   { key: "chat", label: "chat", hint: "チャットの読み書き（将来用）" },

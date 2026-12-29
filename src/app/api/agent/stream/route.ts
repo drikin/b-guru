@@ -123,8 +123,9 @@ export async function GET(req: NextRequest) {
   const minigameOn = minigameEnabledFor(agent.email);
   const watchOn = watchEnabledFor(agent.email);
   const offkaiOn = offkaiEnabledFor(agent.email);
-  const dmOn = dmEnabledFor(agent.email);
-  const gdmOn = gdmEnabledFor(agent.email);
+  // DM はアプリの鍵だけ（外部の AI エージェントの鍵には流さない）
+  const dmOn = agent.appIssued && dmEnabledFor(agent.email);
+  const gdmOn = agent.appIssued && gdmEnabledFor(agent.email);
   if (dmOn) ensureDmSweeper();
   const onLive = (ev: LiveEvent) => {
     if (ev.type === "room" && !roomOn) return; // the club room: only for members who have it
@@ -153,6 +154,8 @@ export async function GET(req: NextRequest) {
       // 👥 グループ DM: this member's view (docs/group-dm-spec.md). Old apps ignore the unknown event name.
       send({ event: "gdm", data: ev.data });
     } else if (ev.type === "sync") {
+      // DM の相手とどこまで読んだかも、外部の AI エージェントの鍵には流さない
+      if (!agent.appIssued && (ev.sync.scope === "dm" || ev.sync.scope === "gdm")) return;
       // Read somewhere else: clear this app's own notifications for it (docs/device-sync-spec.md).
       send({ event: "sync", data: ev.sync });
     }

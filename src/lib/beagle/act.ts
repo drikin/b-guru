@@ -4,7 +4,7 @@ import { createNotification } from "../notifications";
 import { pool } from "../db";
 import { SYSTEM_EMAIL, SYSTEM_NAME, resolveRoot } from "./store";
 import { PROFILE_INTRO_GRACE } from "./types";
-import { ensureUserId } from "../user";
+import { userIdToEmail } from "../user";
 import type { BeagleAction, BeagleDecision } from "./types";
 
 const MAX_TEXT = 1500;
@@ -147,7 +147,8 @@ export async function applyActions(
       }
     } else if (a.type === "introduce") {
       // 紹介対象が今も未紹介（更新が最新・かつグレース期間経過済み）のときだけ導入
-      const awaiting = await pool.query(
+      const target = typeof a.userId === "string" ? await userIdToEmail(a.userId) : null;
+      const awaiting = !target ? { rows: [] } : await pool.query(
         `SELECT 1 FROM user_profiles u
           WHERE u.email = $1
             AND u.updated_at > now() - interval '30 days'
@@ -157,31 +158,24 @@ export async function applyActions(
                        AND (SELECT MAX(b.introduced_at)
                              FROM beagle_profile_intros b WHERE b.email = u.email)
                            < now() - interval '${PROFILE_INTRO_GRACE}' ) )`,
-        [a.email]
+        [target]
       );
-      if (awaiting.rows.length === 0) {
-        skipped.push({ type: "introduce", reason: `not awaiting ${a.email}` });
+      if (!target || awaiting.rows.length === 0) {
+        skipped.push({ type: "introduce", reason: `not awaiting ${a.userId}` });
         continue;
       }
       if (dry) continue;
-      // 紹介本文は公開 URL をユーザーIDベースにする（メール非公開）。
-      // LLM が #/user/<email> で書いてきたものを、決定論的に userId へ置換。
-      const esc = a.email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const finalText = text.replace(
-        new RegExp(`#/user/${esc}`, "gi"),
-        `#/user/${await ensureUserId(a.email)}`
-      );
       const p = await createPost({
         authorEmail: SYSTEM_EMAIL,
         authorName: SYSTEM_NAME,
-        text: finalText,
+        text,
       });
       postedIds.push(p.id);
       // 紹介済みとして記録（次回から同一更新への再紹介を防ぐ）
       await pool.query(
         `INSERT INTO beagle_profile_intros (email) VALUES ($1)
          ON CONFLICT (email) DO UPDATE SET introduced_at = now()`,
-        [a.email]
+        [target]
       );
     } else {
       // ニュース重複ハードガード: 同じニュースURLを既にビーグルがルート投稿済みなら再投稿しない

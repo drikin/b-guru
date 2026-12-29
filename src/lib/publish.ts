@@ -1,6 +1,7 @@
 /* 投稿の作成（Web の /api/publish とアプリの /api/agent/publish の共通の正本）。
  * 返信通知・@メンション通知・Live 配信・部活の自動分類・Web Push・30 秒の重複防止まで、
  * どちらから投稿しても同じ振る舞いになるようにここへ集めた（drikin 2026-10-16）。 */
+import { missingFiles } from "./post-files";
 import { cleanDisplayName, resolveDisplayNames } from "@/lib/display-name";
 import { createPost } from "@/lib/posts";
 import { createNotification } from "@/lib/notifications";
@@ -140,6 +141,11 @@ export async function publishPost(
   // both an <audio> and a <video> player).
   if (videoUrl && audioUrl) {
     return { status: 400, body: { error: "動画と音声は同時に添付できません" } };
+  }
+
+  // 消した投稿の写真などは、ファイルがもう無い（lib/post-files.ts）。壊れた写真のまま投稿しない。
+  if ((await missingFiles([...images, ...(videoUrl ? [videoUrl] : []), ...(audioUrl ? [audioUrl] : [])])).size) {
+    return { status: 400, body: { error: "添付のファイルが見つかりません。もう一度付けてください" } };
   }
 
   const authorName = await resolveAuthorName(email);

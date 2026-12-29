@@ -21,7 +21,7 @@ import { pool } from "./db";
 import { SYSTEM_EMAIL } from "./posts";
 import { emitLive } from "./live";
 import { emailToUserId } from "./user";
-import { resolveDisplayNames } from "./display-name";
+import { cleanDisplayName, resolveDisplayNames } from "./display-name";
 import { featureEnabledFor } from "./feature-flag";
 import { mapChatRow } from "./chat";
 import { sakuraChat, BEAGLE_MODEL } from "./sakura";
@@ -323,7 +323,7 @@ async function timelineLines(): Promise<string[]> {
      ORDER BY p.created_at DESC LIMIT 20`
   );
   return posts.rows.map(
-    (r) => `・${r.author_name ?? "?"}: ${String(r.text).replace(/\s+/g, " ").slice(0, 240)}${r.link_title ? `（リンク: ${r.link_title}）` : ""}`
+    (r) => `・${cleanDisplayName(r.author_name) ?? "?"}: ${String(r.text).replace(/\s+/g, " ").slice(0, 240)}${r.link_title ? `（リンク: ${r.link_title}）` : ""}`
   );
 }
 

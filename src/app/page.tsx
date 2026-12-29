@@ -147,6 +147,23 @@ type OnlineMember = { userId: string; name: string | null; avatar?: string | nul
 /** Coalescing window for sidebar re-fetches triggered by SSE events. */
 const SIDEBAR_REFRESH_COALESCE_MS = 3000;
 
+/** このブラウザの通知をオンにした人（user_id）。別の人がログインしたら引き継がない。 */
+const PUSH_OWNER_KEY = "bsm_push_owner";
+
+async function savePushSub(sub: PushSubscription): Promise<void> {
+  const raw = sub.toJSON();
+  const save = await fetch("/api/push/subscribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      endpoint: sub.endpoint,
+      keys: { p256dh: raw.keys?.p256dh, auth: raw.keys?.auth },
+      userAgent: navigator.userAgent,
+    }),
+  });
+  if (!save.ok) throw new Error("subscribe 保存失敗");
+}
+
 /** Decode a base64url VAPID public key into a Uint8Array for pushManager.subscribe. */
 function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
   const padding = "=".repeat((4 - (base64.length % 4)) % 4);
@@ -5724,6 +5741,26 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // 全端末ログアウトなどでサーバの登録が消えていても、同じ人が入り直したら通知を元に戻す（画面は「オン」のまま
+  // 届かない、を防ぐ）。このブラウザの登録が別の人のものなら、引き継がずに解除する（共用の PC）。
+  const pushUserId = auth?.userId;
+  useEffect(() => {
+    if (!pushSupported || !pushUserId) return;
+    void (async () => {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = await reg?.pushManager.getSubscription();
+      if (!sub) return;
+      const owner = localStorage.getItem(PUSH_OWNER_KEY);
+      if (owner && owner !== pushUserId) {
+        await sub.unsubscribe();
+        setPushEnabled(false);
+        return;
+      }
+      await savePushSub(sub);
+      localStorage.setItem(PUSH_OWNER_KEY, pushUserId);
+    })().catch((e) => console.error("push resync:", e));
+  }, [pushSupported, pushUserId]);
+
   // Toggle 自動新着通知 (Web Push) on/off. Requests permission when enabling.
   const onTogglePush = useCallback(
     async (enabled: boolean) => {
@@ -5747,17 +5784,8 @@ export default function Home() {
               applicationServerKey: urlBase64ToUint8Array(data.publicKey),
             });
           }
-          const raw = sub.toJSON();
-          const save = await fetch("/api/push/subscribe", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              endpoint: sub.endpoint,
-              keys: { p256dh: raw.keys?.p256dh, auth: raw.keys?.auth },
-              userAgent: navigator.userAgent,
-            }),
-          });
-          if (!save.ok) throw new Error("subscribe 保存失敗");
+          await savePushSub(sub);
+          if (pushUserId) localStorage.setItem(PUSH_OWNER_KEY, pushUserId);
           setPushEnabled(true);
         } else {
           const reg = await navigator.serviceWorker.ready;
@@ -5781,7 +5809,7 @@ export default function Home() {
         setPushBusy(false);
       }
     },
-    [pushSupported]
+    [pushSupported, pushUserId]
   );
 
   // Fetch the currently active pins (within 24h, oldest-pinned first) for the
@@ -8432,7 +8460,21 @@ export default function Home() {
   }, [auth, loginStep, checkAuth]);
 
   const logout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
+    // このブラウザへの通知も止める（共用の PC で、次の人に前の人あての知らせを見せない）。
+    // 通知の仕組みが黙っても、ログアウトは待たせない。
+    const sub = await Promise.race([
+      (async () => (await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription()) ?? null)().catch(() => null),
+      new Promise<null>((r) => setTimeout(() => r(null), 1500)),
+    ]);
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(sub ? { pushEndpoint: sub.endpoint } : {}),
+    });
+    // 解除が済んでから次の人へ（済む前に通知をオンにすると、その登録まで消える）。ここも待ちすぎない。
+    if (sub) await Promise.race([sub.unsubscribe().catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+    try { localStorage.removeItem(PUSH_OWNER_KEY); } catch { /* ignore */ }
+    setPushEnabled(false);
     setAuthFailed(false);
     setAuth(null);
     // メニューの並びはその人の設定なので、共用の端末で次にログインした人へ持ち越さない（既読と同じ考え方）

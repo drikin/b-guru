@@ -66,9 +66,11 @@ describe("アップロードとファイルの削除", () => {
     await rm(tmp, { recursive: true, force: true });
   });
 
-  const upload = (n: number, bytes = 10) => {
+  // 中身も画像であること（知らない中身は 400: lib/strip-metadata.ts）
+  const GIF = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+  const upload = (n: number) => {
     const form = new FormData();
-    for (let i = 0; i < n; i++) form.append("images", new File([new Uint8Array(bytes)], `p${i}.jpg`, { type: "image/jpeg" }));
+    for (let i = 0; i < n; i++) form.append("images", new File([new Uint8Array(GIF)], `p${i}.gif`, { type: "image/gif" }));
     // Content-Length like a real client (the route refuses requests without one).
     const req = new Request("http://x/api/chat/upload", { method: "POST", body: form, headers: { "content-length": "1000" } });
     return { req, form };

@@ -185,9 +185,10 @@ d("ドリ日記の守り（API と DB）", () => {
     it("画像を上げる", async () => {
       const before = uploads();
       try {
-        const call = (type = "image/png", bytes = 3) => {
+        const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+        const call = (type = "image/png", bytes = 0) => {
           const f = new FormData();
-          f.set("image", new File([new Uint8Array(bytes)], "a.png", { type }));
+          f.set("image", new File([new Uint8Array(PNG), new Uint8Array(bytes)], "a.png", { type }));
           return m.upload.POST(new NextRequest("http://test/api/drinews/upload", { method: "POST", body: f }));
         };
         await onlyOwner(() => call(), async () => uploads(), 201);

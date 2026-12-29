@@ -98,10 +98,8 @@ describe("preparePostImage (new uploads)", () => {
     expect(data.equals(gif)).toBe(true);
   });
 
-  it("stores unreadable bytes as sent instead of failing the upload", async () => {
-    const junk = Buffer.from("not an image at all");
-    const { data } = await preparePostImage(junk);
-    expect(data.equals(junk)).toBe(true);
+  it("refuses bytes that are no image (their metadata cannot be removed)", async () => {
+    await expect(preparePostImage(Buffer.from("not an image at all"))).rejects.toThrow("位置情報");
   });
 
   it("names a PNG sent as .jpg by its real format", async () => {

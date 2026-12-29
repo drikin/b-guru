@@ -13,7 +13,7 @@ const canView = vi.fn();
 const session = vi.fn();
 const episodes = vi.fn();
 let dmDir = "";
-vi.mock("@/lib/download-auth", () => ({ mediaAuthEmail: () => auth() }));
+vi.mock("@/lib/download-auth", () => ({ mediaViewer: async () => { const e = await auth(); return e ? { email: e, app: true } : null; } }));
 vi.mock("@/lib/dm-media", () => ({ canViewDmMedia: (...a: unknown[]) => canView(...a), dmMediaDir: () => dmDir }));
 vi.mock("@/lib/session", () => ({ getSessionEmail: () => session() }));
 vi.mock("@/lib/bsm", () => ({ fetchBsmEpisodes: () => episodes() }));
