@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { getSessionEmail } from "@/lib/session";
-import { avatarPathForMd5 } from "@/lib/custom-avatar";
 import { getProfile } from "@/lib/profile";
 import { findMemberByEmail } from "@/lib/ghost";
 import { gravatarUrl } from "@/lib/posts";
@@ -14,17 +13,6 @@ import { slideSession } from "@/lib/login";
 const NO_CACHE = { "Cache-Control": "no-store, no-cache, must-revalidate" };
 
 export const dynamic = "force-dynamic";
-
-/** Ghost returns `avatar_image` as a full https://www.gravatar.com/avatar/<md5>
- * URL. Passing that through made the client fetch it cross-origin (measured
- * 900-2,500ms, and it leaks the member's email hash to Automattic). Rewrite it
- * to our same-origin proxy. Non-gravatar values (custom uploads) pass through. */
-function toProxiedAvatar(avatar: string | null | undefined): string | null {
-  if (!avatar) return null;
-  const m = avatar.match(/gravatar\.com\/avatar\/([a-f0-9]{32})/i);
-  if (m) return avatarPathForMd5(m[1].toLowerCase());
-  return avatar;
-}
 
 export async function GET() {
   const email = await getSessionEmail();
@@ -44,14 +32,12 @@ export async function GET() {
     if (profile) name = profile.name;
   } catch {}
 
-  // Avatar comes from the Ghost member profile (same as before).
-  let avatar: string | null = null;
+  // 自分のアイコンも、ほかの人に見えているものと同じ決まりで（前は Ghost の avatar_image から作っていて、
+  // Ghost の番号の形が変わったときに、自分の画面でだけ頭文字になった。2026-12-28）。
+  const avatar = gravatarUrl(email);
   try {
     const member = await findMemberByEmail(email);
-    if (member) {
-      if (!name) name = member.name || null;
-      avatar = toProxiedAvatar(member.avatar_image) || gravatarUrl(email);
-    }
+    if (member && !name) name = member.name || null;
   } catch {}
 
   // The caller's own opaque user id. This is the ONLY identity field a client

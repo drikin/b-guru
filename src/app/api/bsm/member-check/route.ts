@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import { avatarPathForMd5 } from "@/lib/custom-avatar";
+import { toProxiedAvatar } from "@/lib/members";
 import { findMemberByEmail, isPaidMember } from "@/lib/ghost";
 import { isReviewEmail } from "@/lib/review-login";
 import { gravatarUrl } from "@/lib/posts";
@@ -104,12 +104,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ isPaidMember: false }, { headers: NO_CACHE });
     }
     const name = member.name && member.name.trim() ? member.name.trim() : null;
-    // Ghost's avatar_image is a full gravatar.com URL; rewrite it to our
-    // same-origin proxy so the client does not fetch it cross-origin.
-    const rawAvatar =
-      member.avatar_image && member.avatar_image.trim() ? member.avatar_image.trim() : null;
-    const gm = rawAvatar?.match(/gravatar\.com\/avatar\/([a-f0-9]{32})/i);
-    const avatar = gm ? avatarPathForMd5(gm[1].toLowerCase()) : rawAvatar || gravatarUrl(email);
+    // Ghost's avatar_image is a full gravatar.com URL; toProxiedAvatar rewrites it to our same-origin proxy.
+    const avatar = toProxiedAvatar(member.avatar_image?.trim()) || gravatarUrl(email);
     return NextResponse.json({ isPaidMember: true, name, avatar }, { headers: NO_CACHE });
   } catch (e: any) {
     console.error("bsm/member-check:", e?.message);
