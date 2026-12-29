@@ -85,6 +85,8 @@ struct MessageMenuItems: View {
     var onDM: (() -> Void)? = nil
     /// iOS: 「テキストを選択」 (nil = not offered).
     var onSelect: (() -> Void)? = nil
+    /// ⚑ 「通報…」 (others' stored messages; nil = not offered).
+    var onReport: (() -> Void)? = nil
 
     var body: some View {
         if let onReply, !mine, stored {
@@ -104,5 +106,6 @@ struct MessageMenuItems: View {
         #if os(iOS)
         if let onSelect { Button("テキストを選択", systemImage: "selection.pin.in.out", action: onSelect) }
         #endif
+        ReportMenuItem(action: onReport)
     }
 }

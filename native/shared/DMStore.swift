@@ -86,6 +86,8 @@ final class DMStore {
     /// The open conversation's messages (oldest first).
     private(set) var thread: [DMMessage] = []
     private(set) var peerCanReceive = true
+    /// ⃠ I blocked the open conversation's person (it shows nothing but 「外す」).
+    private(set) var peerBlocked = false
     private(set) var loading = false
     var error: String?
     /// The app is in front (iPhone: active scene; Mac: panel on screen) — read marks only then.
@@ -188,22 +190,41 @@ final class DMStore {
         }
     }
 
+    /// ⃠ Blocked / unblocked (SafetyCenter): that conversation goes at once, the groups' messages become one line,
+    /// and everything on screen is read again.
+    func blockChanged(_ userId: String, _ on: Bool) {
+        if on {
+            unreadCount = max(0, unreadCount - (conversations.first { $0.peer.userId == userId }?.unreadCount ?? 0))
+            conversations.removeAll { $0.peer.userId == userId }
+        }
+        groups.blockChanged(userId, on)
+        Task {
+            await reload()
+            if let p = openPeer, p.userId == userId { await load(p) }
+        }
+    }
+
     private func load(_ peer: DMPeer) async {
         error = nil
         if demo {
-            thread = DMLogic.pruned(demoThreads[peer.userId] ?? [])
-            peerCanReceive = true
+            #if DEBUG
+            peerBlocked = DemoPostServer.shared.blocked.contains(peer.userId)
+            #endif
+            thread = peerBlocked ? [] : DMLogic.pruned(demoThreads[peer.userId] ?? [])
+            peerCanReceive = !peerBlocked
             markSeen()
             return
         }
         loading = true
         thread = []
+        peerBlocked = false
         defer { loading = false }
         do {
             let r = try await api.dmThread(path: path, peerId: peer.userId)
             guard openPeer?.userId == peer.userId else { return }
             thread = DMLogic.pruned(r.messages)
             peerCanReceive = r.canSend ?? true
+            peerBlocked = r.blocked ?? false
             if peer.name == nil || peer.avatar == nil { route = .thread(r.peer) }
             markSeen()
         } catch let APIError.http(_, _, message) {

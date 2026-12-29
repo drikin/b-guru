@@ -334,8 +334,11 @@ private struct GDMBubble: View {
     var onEdit: () -> Void = {}
     /// ↩️ `@名前 ` into the composer (others' messages).
     var onReply: (() -> Void)? = nil
+    @Environment(\.safety) private var safety
     let onRetry: () -> Void
     let onDiscard: () -> Void
+
+    private var onReport: (() -> Void)? { safety?.reportAction(ReportTarget(m)) }
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
@@ -362,7 +365,7 @@ private struct GDMBubble: View {
                                  stored: m.isStored, mentionsMe: mentionsMe, editing: editing,
                                  reactions: m.reactions, canReact: canReact && m.canBeReacted, canEdit: canEdit,
                                  authorName: m.isAuthor ? "自分" : m.senderName,
-                                 onOpenImage: onOpenImage, onReact: onReact, onEdit: onEdit, onReply: onReply)
+                                 onOpenImage: onOpenImage, onReact: onReact, onEdit: onEdit, onReply: onReply, onReport: onReport)
                 if m.failed {
                     HStack(spacing: 6) {
                         Text("送信できませんでした").font(.app(.caption)).foregroundStyle(.red)
@@ -379,6 +382,7 @@ private struct GDMBubble: View {
         .accessibilityAction(named: "❤️ を付ける") { if canReact && m.canBeReacted { onReact("❤️") } }
         .accessibilityAction(named: "編集") { if canEdit && m.canBeEdited { onEdit() } }
         .accessibilityAction(named: "返信") { onReply?() }
+        .accessibilityActions { if let onReport { Button("通報", action: onReport) } }
         .accessibilityLabel("\(m.isAuthor ? "自分" : m.senderName)、\(m.body)\(m.images.isEmpty ? "" : "、写真 \(m.images.count) 枚")\(mentionsMe ? "、あなたへのメンション" : "")\(m.edited ? "、編集済み" : "")\(m.failed ? "、送信失敗" : "")")
     }
 }

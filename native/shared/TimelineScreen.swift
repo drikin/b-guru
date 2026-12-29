@@ -16,6 +16,9 @@ struct TimelineScreen: View {
     @State private var composing = false
     @State private var needsReconnect = false
     @State private var viewing: ImageViewerItem?
+    #if DEBUG
+    @Environment(\.safety) private var safety // debugOpenAction
+    #endif
 
     private var actions: PostActionsModel { timeline.actions }
 
@@ -117,7 +120,7 @@ struct TimelineScreen: View {
                     Button("部活の表示…", systemImage: "eye") { actions.clubVisibility = ClubVisibilityRequest() }
                 }
                 if actions.mutedWordsPath != nil {
-                    Button("NG ワード・ミュート…", systemImage: "nosign") { actions.mutedWords = MutedWordsRequest() }
+                    Button("NG ワード・ミュート・ブロック…", systemImage: "nosign") { actions.mutedWords = MutedWordsRequest() }
                 }
             } label: {
                 Image(systemName: "list.bullet")
@@ -128,7 +131,7 @@ struct TimelineScreen: View {
     }
 
     #if DEBUG
-    /// Dev only: `-demoAction edit|delete|pollEdit|pollVoters|picker|pins|bookmarks|compose|composePoll|toast|image`
+    /// Dev only: `-demoAction edit|delete|pollEdit|pollVoters|picker|pins|bookmarks|compose|composePoll|toast|image|profile|report|block`
     /// (BGURU_DEMO_ACTION on iPhone) opens that screen of the offline demo at once.
     private func debugOpenAction() async {
         let a = CommandLine.arguments
@@ -148,6 +151,9 @@ struct TimelineScreen: View {
         case "favorites": actions.list = .favorites
         case "clubs": actions.clubVisibility = ClubVisibilityRequest()
         case "muted": actions.mutedWords = MutedWordsRequest()
+        case "profile": actions.profile = ProfileRequest(id: "a", name: "mazzo")
+        case "report": if let p = timeline.posts.first(where: { $0.id == 3 }), let t = ReportTarget(p) { safety?.request = .report(t) }
+        case "block": safety?.request = .block(userId: "a", name: "mazzo")
         case "compose": composing = true
         case "toast": if let p = timeline.posts.first(where: { $0.id == 4 }) { actions.toggleBookmark(p) }
         case "thread": open(120)
@@ -172,7 +178,8 @@ struct TimelineScreen: View {
                     }
                 }
                 .navigationDestination(for: Int.self) { id in
-                    ThreadScreen(id: id, timeline: timeline, capabilities: capabilities, onReconnect: onReconnect)
+                    ThreadScreen(id: id, timeline: timeline, capabilities: capabilities, onReconnect: onReconnect,
+                                 onRootBlocked: { path = NavigationPath() })
                         .pageKeyboardAvoidanceOff()
                 }
                 .pageKeyboardAvoidanceOff()
@@ -215,7 +222,8 @@ struct TimelineScreen: View {
                     .allowsHitTesting(macThread == nil)
                     .accessibilityHidden(macThread != nil)
                 if let id = macThread {
-                    ThreadScreen(id: id, timeline: timeline, capabilities: capabilities, onReconnect: onReconnect)
+                    ThreadScreen(id: id, timeline: timeline, capabilities: capabilities, onReconnect: onReconnect,
+                                 onRootBlocked: { macThread = nil })
                         .id(id)
                 }
             }
@@ -491,6 +499,7 @@ struct PostRow: View, Equatable {
     @Environment(\.sendToNeta) private var sendToNeta
     @Environment(\.postActions) private var actions
     @Environment(\.postClubs) private var clubs
+    @Environment(\.safety) private var safety
     #if os(macOS)
     @State private var hovering = false
     /// The reaction picker is open from the hover buttons. They stay while it is: the picker is
@@ -627,6 +636,7 @@ struct PostRow: View, Equatable {
             Button("Web で開く", systemImage: "safari") {
                 Platform.open(URL(string: "https://bsm.backspace.fm/#/post/\(post.parentId ?? post.id)")!)
             }
+            ReportMenuItem(action: safety?.reportAction(ReportTarget(post)))
         }
         .accessibilityElement(children: .combine)
     }

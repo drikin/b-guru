@@ -40,6 +40,8 @@ struct MainView: View {
         // "on screen" flags, not the three navigation stacks (their bars were all rebuilt on
         // every switch and every unread change).
         layout
+            // ⚑ 通報・⃠ ブロック: the sheets open over any page.
+            .safetyHost(store, timeline: timeline)
             .environment(\.jukebox, jukeboxOn ? store.jukebox : nil)
             // 「チャットに引用」 / 「ネタ帳に送る」 / a post's link in the chat: closures made
             // once (store.showChat, set on appear, shows the chat page).

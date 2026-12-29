@@ -355,6 +355,9 @@ struct DialogFrame<Content: View>: View {
     var destructive = false
     var busy = false
     var canConfirm = true
+    var cancel = "キャンセル"
+    /// false: only the cancel button (nothing left to do).
+    var showsConfirm = true
     let error: String?
     let onCancel: () -> Void
     let onConfirm: () -> Void
@@ -385,17 +388,19 @@ struct DialogFrame<Content: View>: View {
             }
             HStack {
                 Spacer()
-                Button("キャンセル", action: onCancel)
+                Button(cancel, action: onCancel)
                     .buttonStyle(FilledButtonStyle(fill: nil))
                     .keyboardShortcut(.cancelAction)
-                Button(action: onConfirm) {
-                    HStack(spacing: 6) {
-                        if busy { ProgressView().controlSize(.small).tint(.white) }
-                        Text(confirm)
+                if showsConfirm {
+                    Button(action: onConfirm) {
+                        HStack(spacing: 6) {
+                            if busy { ProgressView().controlSize(.small).tint(.white) }
+                            Text(confirm)
+                        }
                     }
+                    .buttonStyle(FilledButtonStyle(fill: destructive ? .red : Color.accentGreen))
+                    .disabled(busy || !canConfirm)
                 }
-                .buttonStyle(FilledButtonStyle(fill: destructive ? .red : Color.accentGreen))
-                .disabled(busy || !canConfirm)
             }
         }
         .padding(16)
@@ -783,6 +788,7 @@ struct PostListDialog: View {
     @State private var failed = false
     @State private var cursor: String?
     @State private var viewing: ImageViewerItem?
+    @Environment(\.safety) private var safety
 
     var body: some View {
         VStack(spacing: 0) {
@@ -791,7 +797,7 @@ struct PostListDialog: View {
                 Spacer()
                 Button { timeline.actions.list = nil } label: { Image(systemName: "xmark").font(.app(.callout)) }
                     .buttonStyle(.borderless)
-                    .keyboardShortcut(.cancelAction)
+                    .keyboardShortcut(safety?.request == nil ? .cancelAction : nil)
                     .accessibilityLabel("閉じる")
             }
             .padding(14)
@@ -823,10 +829,15 @@ struct PostListDialog: View {
             }
         }
         .imageViewer($viewing)
+        .safetyHostInSheet(safety?.center)
         .task { await load() }
         .onChange(of: timeline.actions.lastChange) { _, c in
             guard let c else { return }
             if case let .deleted(id, _) = c.kind { posts.removeAll { $0.id == id }; return }
+            if case let .blocked(author, on) = c.kind {
+                if on { posts.removeAll { $0.authorId == author } } else { Task { await load() } }
+                return
+            }
             for i in posts.indices.reversed() {
                 guard let p = c.kind.applied(to: posts[i]) else { continue }
                 // Off the list once it no longer belongs (unbookmarked, unpinned, ☆ off).
@@ -877,6 +888,7 @@ struct ProfileDialog: View {
     let capabilities: Capabilities?
     @Environment(\.postActions) private var actions
     @Environment(\.openURL) private var openURL
+    @Environment(\.safety) private var safety
     @State private var profile: MemberProfile?
     @State private var posts: [Post] = []
     @State private var loaded = false
@@ -895,7 +907,7 @@ struct ProfileDialog: View {
                 Spacer()
                 Button { actions?.profile = nil } label: { Image(systemName: "xmark").font(.app(.callout)) }
                     .buttonStyle(.borderless)
-                    .keyboardShortcut(.cancelAction)
+                    .keyboardShortcut(safety?.request == nil ? .cancelAction : nil)
                     .accessibilityLabel("閉じる")
             }
             .padding(14)
@@ -928,7 +940,13 @@ struct ProfileDialog: View {
             }
         }
         .imageViewer($viewing)
+        .safetyHostInSheet(safety?.center)
         .task { await load() }
+        .onChange(of: safety?.center.lastChange) { _, c in
+            guard let c, c.userId == profile?.userId else { return }
+            profile?.blocked = c.blocked
+            Task { await load() }
+        }
     }
 
     private var name: String { profile?.name ?? request.name ?? "" }
@@ -949,6 +967,7 @@ struct ProfileDialog: View {
             }
             if profile?.isSelf == true, let custom = profile?.avatarCustom { avatarControls(custom: custom) }
             if profile?.isSelf != true, let muted = profile?.muted { muteControls(muted: muted) }
+            if let profile { ProfileSafetyButtons(profile: profile) }
             if let bio = profile?.bio, !bio.isEmpty {
                 Text(bio).font(.app(.callout)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }

@@ -254,6 +254,7 @@ targets:
       - path: ../shared/ChatCatchupLogic.swift
       - path: ../shared/LatestReplies.swift
       - path: ../shared/ReadSync.swift
+      - path: ../shared/SafetyLogic.swift
       - path: ../shared/GroupDMLogic.swift
       - path: ../shared/DMLogic.swift
       - path: ../shared/ReactionLogic.swift

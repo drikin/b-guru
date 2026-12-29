@@ -77,6 +77,8 @@ struct DMThreadResponse: Decodable, Sendable {
     var unreadCount: Int?
     var lastReadId: Int?
     var canSend: Bool?
+    /// ⃠ I blocked this person (no messages then). Missing (older servers) = no.
+    var blocked: Bool?
 }
 
 /// The pure parts (tested by eye in the demo, and kept apart so the store stays small).

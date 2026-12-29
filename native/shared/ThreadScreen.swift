@@ -7,6 +7,8 @@ struct ThreadScreen: View {
     let timeline: TimelineStore
     let capabilities: Capabilities?
     let onReconnect: () -> Void
+    /// The post's author was blocked from here: back to the list.
+    let onRootBlocked: () -> Void
 
     @State private var root: Post?
     @State private var replies: [Post] = []
@@ -21,11 +23,13 @@ struct ThreadScreen: View {
     /// The whole thread fits on screen (iOS 18 / macOS 15: from the scroll view's geometry).
     @State private var fits = false
 
-    init(id: Int, timeline: TimelineStore, capabilities: Capabilities?, onReconnect: @escaping () -> Void) {
+    init(id: Int, timeline: TimelineStore, capabilities: Capabilities?, onReconnect: @escaping () -> Void,
+         onRootBlocked: @escaping () -> Void = {}) {
         self.id = id
         self.timeline = timeline
         self.capabilities = capabilities
         self.onReconnect = onReconnect
+        self.onRootBlocked = onRootBlocked
         _draft = State(initialValue: PostDraft(maxImages: capabilities?.maxImages ?? 5))
     }
 
@@ -263,6 +267,10 @@ struct ThreadScreen: View {
         if case let .deleted(pid, _) = kind {
             replies.removeAll { $0.id == pid }
             if root?.id == pid, var r = root { r.replyCount = replies.count; root = r }
+            return
+        }
+        if case let .blocked(author, on) = kind {
+            if !on { Task { await load() } } else if root?.authorId == author { onRootBlocked() } else { replies.removeAll { $0.authorId == author } }
             return
         }
         if let r = root, let q = kind.applied(to: r) { root = q }
