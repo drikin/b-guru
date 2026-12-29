@@ -565,7 +565,24 @@ private fun ProfileSheet(timeline: TimelineStore, req: PostDialog.Profile, onOpe
             }
         }
     }
+    // ⃠ ブロックした・外した: ボタンが従い、投稿も読み直す（ブロック中は出ない）。
+    LaunchedEffect(timeline.blockChange) {
+        val c = timeline.blockChange?.takeIf { it.userId == req.userId && profile != null } ?: return@LaunchedEffect
+        profile = profile?.copy(blocked = c.blocked)
+        cursor = null
+        posts = if (c.blocked) emptyList() else if (timeline.demo) timeline.posts.filter { it.authorId == req.userId } else null
+        if (c.blocked || timeline.demo) return@LaunchedEffect
+        val r = runCatching { timeline.api.postsBy(req.userId) }.getOrNull()
+        posts = r?.posts ?: emptyList()
+        cursor = r?.nextCursor
+    }
     LaunchedEffect(req.userId) {
+        timeline.askBlock(null) // 前の人のときのエラーを残さない
+        if (timeline.demo) {
+            profile = MemberProfile(req.userId, isSelf = req.userId == "me", name = req.name ?: "", avatar = req.avatar, bio = "デモの自己紹介です", muted = false, blocked = false)
+            posts = timeline.posts.filter { it.authorId == req.userId }
+            return@LaunchedEffect
+        }
         val p = runCatching { timeline.api.profile(req.userId) }.getOrNull()
         val r = runCatching { timeline.api.postsBy(req.userId) }.getOrNull()
         profile = p
@@ -645,6 +662,7 @@ private fun ProfileSheet(timeline: TimelineStore, req: PostDialog.Profile, onOpe
                                 color = if (muteError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
+                    profile?.let { ProfileReportBlock(timeline, it) }
                     profile?.bio?.takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     profile?.links?.filter { it.href.startsWith("https://") || it.href.startsWith("http://") }?.forEach { l ->
                         Text("🔗 " + l.label.ifEmpty { l.href }, color = AccentGreen, style = MaterialTheme.typography.bodyMedium,
@@ -657,7 +675,7 @@ private fun ProfileSheet(timeline: TimelineStore, req: PostDialog.Profile, onOpe
             when {
                 list == null -> item { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.padding(24.dp)) } }
                 list.isEmpty() -> item {
-                    Text(if (failed) "読み込めませんでした" else "まだ投稿がありません", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text(if (failed) "読み込めませんでした" else if (profile?.blocked == true) "ブロック中の人の投稿は出ません" else "まだ投稿がありません", color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
                 }
                 else -> items(list, key = { it.id }) { p ->
@@ -746,7 +764,7 @@ private fun MutedWordsSheet(timeline: TimelineStore) {
     var draft by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = { timeline.closeMutedWords() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
-            Text("NG ワード・ミュート", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            Text("NG ワード・ミュート・ブロック", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             Text("ここに入れた言葉を含む投稿・返信はタイムラインに出ず、知らせも来ません（自分の投稿は出ます）。大文字小文字・全角半角は区別しません。Web と同じ設定です。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -792,31 +810,36 @@ private fun MutedWordsSheet(timeline: TimelineStore) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
                     }
                 }
-                // 🔇 ミュートした人（2026-11-25）: プロフィールの 🔇 で入れた人。ここでは外すだけ。
-                if (timeline.canMuteUsers) {
-                    item {
-                        Text("ミュートした人", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp))
-                        Text("この人たちの投稿・返信はタイムラインと検索に出ず、知らせも来ません。ミュートはプロフィールの 🔇 から。",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
-                    }
-                    val people = timeline.mutedUsers
-                    if (people.isEmpty()) item {
-                        Text("まだいません", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(24.dp), textAlign = TextAlign.Center)
-                    } else items(people, key = { "u:" + it.userId }) { u ->
-                        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Avatar(u.avatar?.let { ApiClient.absolute(it) ?: it }, u.name, 32.dp)
-                            Text(u.name, Modifier.weight(1f))
-                            TextButton(onClick = { timeline.unmuteUser(u) }, enabled = !timeline.mutedWordsBusy,
-                                modifier = Modifier.semantics { contentDescription = "${u.name} のミュートを外す" }) { Text("外す") }
-                        }
-                        HorizontalDivider()
-                    }
-                }
+                // 🔇 ミュートした人（2026-11-25）・⃠ ブロックした人（2026-12-28）: プロフィールの 🔇 で入れた人。ここでは外すだけ。
+                if (timeline.canMuteUsers) peopleSection("u:", "ミュートした人", "この人たちの投稿・返信はタイムラインと検索に出ず、知らせも来ません。ミュートはプロフィールの 🔇 から。",
+                    timeline.mutedUsers, "ミュート", busy = timeline.mutedWordsBusy, onRemove = timeline::unmuteUser)
+                if (timeline.capabilities?.blocksPath != null) peopleSection("b:", "ブロックした人", "この人たちの投稿・チャット・DM は出ず、知らせも来ません。1 対 1 の DM は、お互いに送れません。ブロックはプロフィールから。",
+                    timeline.blockedUsers, "ブロック", busy = timeline.blockBusy, error = timeline.blockError) { timeline.setBlocked(it, false) }
             }
             Spacer(Modifier.height(12.dp))
         }
+    }
+}
+
+/** ミュートした人・ブロックした人: 見出しと説明、1 人ずつ「外す」。 */
+private fun androidx.compose.foundation.lazy.LazyListScope.peopleSection(key: String, title: String, note: String, people: List<MutedUser>, what: String,
+    busy: Boolean, error: String? = null, onRemove: (MutedUser) -> Unit) {
+    item(key = key) {
+        Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 2.dp))
+        Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+        if (people.isEmpty()) Text("まだいません", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(24.dp), textAlign = TextAlign.Center)
+    }
+    items(people, key = { key + it.userId }) { u ->
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Avatar(u.avatar?.let { ApiClient.absolute(it) ?: it }, u.name, 32.dp)
+            Text(u.name, Modifier.weight(1f))
+            TextButton(onClick = { onRemove(u) }, enabled = !busy,
+                modifier = Modifier.semantics { contentDescription = "${u.name} の${what}を外す" }) { Text("外す") }
+        }
+        HorizontalDivider()
     }
 }
 

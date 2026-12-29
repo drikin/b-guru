@@ -147,6 +147,8 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
     var editingId by remember { mutableStateOf<Long?>(null) }
     // ↩️ The message the next one replies to (the bar above the box; ✕ or sending clears it).
     var replyTarget by remember { mutableStateOf<ChatReplyRef?>(null) }
+    // ⃠ ブロックした人への返信を書きかけなら、引用の帯を消す。
+    LaunchedEffect(store.blockTick) { if (store.blockTick > 0) replyTarget = null }
     val focus = remember { FocusRequester() }
     var refreshing by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf<ChatMessage?>(null) }
@@ -390,6 +392,7 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
                                     onRetry = { store.retry(row) },
                                     onDiscard = { store.discard(row) },
                                     onSelect = { selecting = row.message },
+                                    onReport = reportAction(remember(row) { ReportBlockRules.of(row) }),
                                     onOpenImage = { urls, at -> viewing = urls to at },
                                     modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
                                 )
@@ -793,6 +796,7 @@ private fun MessageRow(
     onRetry: () -> Unit,
     onDiscard: () -> Unit,
     onSelect: () -> Unit,
+    onReport: (() -> Unit)? = null,
     onOpenImage: (List<String>, Int) -> Unit,
     modifier: Modifier,
 ) {
@@ -906,6 +910,7 @@ private fun MessageRow(
                         })
                         DropdownMenuItem(text = { Text("テキストを選択") }, onClick = { menu = false; onSelect() })
                     }
+                    ReportMenuItem(onReport) { menu = false }
                 }
             }
             val rs = m.reactions.orEmpty()

@@ -94,6 +94,8 @@ fun MainScreen(store: ChatStore, timeline: TimelineStore, jukebox: JukeboxStore?
     // 📺 floating over every page (a 「みんなで見る」 on the timeline opens it here; leaving the 📺 tab with a video
     // on moves the player here).
     if (store.watch.open && store.watch.mode == WatchStore.Mode.FLOATING) WatchFloating(store.watch)
+    // ⚑ 通報・⃠ ブロックの確認: どの画面からでも同じ窓（ReportBlock.kt）。
+    ReportBlockDialogs(timeline, store.capabilities)
     }
 }
 

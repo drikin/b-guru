@@ -8,7 +8,7 @@ import java.time.Instant
  *  the screens draw what these decide (PostActionsTest). */
 object PostActions {
     /** The long-press menu, in the order of the web card's top-right buttons, then the app's extras. */
-    enum class Item { BOOKMARK, QUOTE, NETA, FAVORITE, REACT, PIN, CLUB, EDIT, EDIT_RELOGIN, DELETE, COPY, WEB }
+    enum class Item { BOOKMARK, QUOTE, NETA, FAVORITE, REACT, PIN, CLUB, EDIT, EDIT_RELOGIN, DELETE, COPY, WEB, REPORT }
 
     /** Shown, but not pressable: an explanation line. */
     fun isNote(item: Item) = item == Item.EDIT_RELOGIN
@@ -31,6 +31,7 @@ object PostActions {
         if (caps?.canDeletePosts == true && post.isAuthor && stored) add(Item.DELETE)
         if (post.text.isNotEmpty()) add(Item.COPY)
         if (stored) add(Item.WEB)
+        if (caps?.reportsPath != null && ReportBlockRules.of(post) != null) add(Item.REPORT)
     }
 
     /** The menu's words (docs/timeline-spec.md §10.2). */
@@ -47,6 +48,7 @@ object PostActions {
         Item.DELETE -> "削除"
         Item.COPY -> "テキストをコピー"
         Item.WEB -> "Web で開く"
+        Item.REPORT -> "⚑ 通報…"
     }
 
     /** A pin lasts 24 hours (the server also drops it then; this hides one that ran out on screen). */

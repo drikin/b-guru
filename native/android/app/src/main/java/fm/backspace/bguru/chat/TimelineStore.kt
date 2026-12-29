@@ -675,13 +675,14 @@ class TimelineStore(
         mutedWords = null
         mutedUsers = emptyList()
         mutedWordsError = null
+        blockError = null
         mutedWordsChanged = false
         if (demo) { mutedWords = demoMuted; mutedUsers = demoMutedUsers; return }
         val path = capabilities?.mutedWordsPath ?: return
         scope.launch {
             try {
                 val r = ops.mutedWords(path)
-                mutedWordsMax = r.max; mutedWordsMaxLength = r.maxLength; mutedWords = r.words; mutedUsers = r.users
+                mutedWordsMax = r.max; mutedWordsMaxLength = r.maxLength; mutedWords = r.words; mutedUsers = r.users; blockedUsers = r.blocked
             } catch (e: Exception) { mutedWordsError = PostActions.errorText(e, "読み込めませんでした") }
         }
     }
@@ -750,7 +751,7 @@ class TimelineStore(
         }
     }
 
-    /** 「NG ワード・ミュート」の一覧の「外す」: タイムラインは閉じたときに読み直す。 */
+    /** 「NG ワード・ミュート・ブロック」の一覧の「外す」: タイムラインは閉じたときに読み直す。 */
     fun unmuteUser(u: MutedUser) {
         scope.launch {
             mutedWordsError = null
@@ -768,6 +769,81 @@ class TimelineStore(
                 mutedWordsBusy = false
             }
         }
+    }
+
+    // MARK: ⚑ 通報・⃠ ブロック（ReportBlock.kt）
+
+    /** 開いている窓（通報・ブロックの確認）。どの画面からも開く。 */
+    var reporting by mutableStateOf<ReportDraft?>(null)
+    var blocking by mutableStateOf<MutedUser?>(null); private set
+    /** ブロックした人（muted-words の GET の blocked）。 */
+    var blockedUsers by mutableStateOf<kotlin.collections.List<MutedUser>>(emptyList()); private set
+    var blockBusy by mutableStateOf(false); private set
+    var blockError by mutableStateOf<String?>(null); private set
+    /** 最後に変えたこと（開いているプロフィールが従う）。 */
+    var blockChange by mutableStateOf<BlockChange?>(null); private set
+    /** チャットと DM も従う（Session が ChatStore.blockChanged につなぐ）。 */
+    var onBlockChanged: (user: MutedUser, blocked: Boolean) -> Unit = { _, _ -> }
+
+    fun openReport(t: ReportTarget) { reporting = ReportDraft(t) }
+    fun askBlock(u: MutedUser?) { blockError = null; blocking = u }
+
+    fun sendReport(d: ReportDraft) {
+        val reason = d.reason ?: return
+        if (d.busy || d.sent) return
+        if (demo) { d.sent = true; return }
+        val path = capabilities?.reportsPath ?: return
+        d.busy = true
+        d.error = null
+        scope.launch {
+            try {
+                ops.report(path, ReportBlockRules.body(d.target, reason, d.detail))
+                d.sent = true
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                d.error = ReportBlockRules.errorText(e, "通報を送れませんでした")
+                if (reporting !== d) toast = PostToast(d.error!!) // 送信中に閉じた
+            } finally {
+                d.busy = false
+            }
+        }
+    }
+
+    /** ブロックする（確認の「ブロックする」）・外す（プロフィール・一覧）。変わったら出ているものをすぐ外し、読み直す。 */
+    fun setBlocked(u: MutedUser, blocked: Boolean) {
+        if (blockBusy) return
+        blockError = null
+        if (demo) { blockApplied(u, blocked); return }
+        val path = capabilities?.blocksPath ?: return
+        blockBusy = true
+        scope.launch {
+            try {
+                blockApplied(u, ops.setUserBlocked(path, u.userId, blocked))
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                blockError = ReportBlockRules.errorText(e, if (blocked) "ブロックできませんでした" else "外せませんでした")
+            } finally {
+                blockBusy = false
+            }
+        }
+    }
+
+    private fun blockApplied(u: MutedUser, blocked: Boolean) {
+        blocking = null
+        blockedUsers = blockedUsers.filter { it.userId != u.userId } + (if (blocked) listOf(u) else emptyList())
+        if (blocked) {
+            posts = ReportBlockRules.posts(posts, u.userId)
+            pinned = ReportBlockRules.posts(pinned, u.userId)
+            demoAllPosts = demoAllPosts?.let { ReportBlockRules.posts(it, u.userId) }
+            listeners.toList().forEach { l -> l(-1L) { p -> p.takeIf { it.authorId != u.userId } } }
+            savedFirstPage?.let { saveFirstPage(ReportBlockRules.posts(it, u.userId)) } // 次の起動で出ないように
+        }
+        blockChange = BlockChange(u.userId, blocked)
+        // 途中の読み込みは変える前のもの: 捨てて、読み直す。
+        filterGen++
+        loadingMore = false
+        if (!demo) refreshAsync()
+        onBlockChanged(u, blocked)
     }
 
     fun closeMutedWords() {
@@ -900,7 +976,7 @@ class TimelineStore(
      *  post with photos and a sound, a poll I voted in, a closed one, my own poll (editable) — and
      *  one screen opened: menu | menu_other | edit | delete | picker | poll_edit | club | pins |
      *  pins_empty | bookmarks | compose_poll | compose_mention | compose_media | compose_club |
-     *  thread | toast | none. Nothing is sent: every operation is done here (demo). */
+     *  thread | toast | muted | report | block | profile | none. Nothing is sent: every operation is done here (demo). */
     fun demoOps(open: String?) {
         if (!demo) return
         val now = java.time.Instant.now()
@@ -944,7 +1020,10 @@ class TimelineStore(
             "pins_empty" -> { posts = posts.map { it.copy(pinnedAt = null) }; pinned = emptyList(); dialog = PostDialog.List("pinned") }
             "bookmarks" -> dialog = PostDialog.List("bm")
             "clubs" -> dialog = PostDialog.ClubVisibility
-            "muted" -> dialog = PostDialog.MutedWords
+            "muted" -> { blockedUsers = listOf(MutedUser("coban", "coban")); dialog = PostDialog.MutedWords }
+            "report" -> ReportBlockRules.of(voted)?.let(::openReport)
+            "block" -> askBlock(MutedUser("mazzo", "mazzo"))
+            "profile" -> dialog = PostDialog.Profile("mazzo", "mazzo", null)
             "compose_poll" -> dialog = PostDialog.Compose("poll")
             "compose_mention" -> dialog = PostDialog.Compose("mention")
             "compose_media" -> dialog = PostDialog.Compose("media")

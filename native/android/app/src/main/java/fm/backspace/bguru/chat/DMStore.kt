@@ -52,6 +52,8 @@ data class DMMessage(
     val unreadCount: Int = 0,
     val lastReadId: Long = 0,
     val canSend: Boolean = true,
+    /** ⃠ 自分がこの人をブロックしている（messages は空、can_send は false）。 */
+    val blocked: Boolean = false,
 )
 @Serializable data class DMSendResponse(val message: DMMessage)
 @Serializable data class DMReadResponse(val unreadCount: Int = 0)
@@ -89,6 +91,8 @@ data class DMRow(
 
 object DMLogic {
     const val NOTIFY_TEXT_MAX = 240
+    /** 送れない相手（会員でなくなった・どちらかがブロック中）。サーバの DM_CANNOT_SEND と同じ文。 */
+    const val CANNOT_SEND = "この人にはいま DM を送れません"
 
     /** Same rule as the chat (ChatStore.reconcile): my pending bubble is replaced in place by the
      *  stored message carrying its clientId; a message already shown is updated; else appended. */
@@ -247,6 +251,8 @@ class DMStore(private val api: ApiClient) {
     var rows by mutableStateOf<List<DMRow>>(emptyList()); private set
     var threadLoaded by mutableStateOf(false); private set
     var canSendHere by mutableStateOf(true); private set
+    /** ⃠ 開いている相手をブロックしている: 会話の代わりにそう出す。 */
+    var blockedHere by mutableStateOf(false); private set
     /** Why the last send / load was refused (the server's own words). */
     var error by mutableStateOf<String?>(null)
 
@@ -259,6 +265,7 @@ class DMStore(private val api: ApiClient) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var readJob: Job? = null
     private var threadJob: Job? = null
+    private var listJob: Job? = null
     private var tempSeq = 0L
     private var lastReadSent = 0L
     private var imageUpload = "/api/agent/dm/upload"
@@ -308,6 +315,7 @@ class DMStore(private val api: ApiClient) {
         rows = emptyList()
         threadLoaded = false
         canSendHere = true
+        blockedHere = false
         error = null
         lastReadSent = 0
         syncGroup()
@@ -383,7 +391,8 @@ class DMStore(private val api: ApiClient) {
 
     fun refreshList() {
         if (demo || !enabled) return
-        scope.launch {
+        listJob?.cancel()
+        listJob = scope.launch {
             runCatching { api.dmConversations(base) }.onSuccess { r ->
                 conversations = DMLogic.freshConversations(r.conversations, Instant.now(), ttlHours)
                 unreadTotal = r.unreadCount
@@ -395,7 +404,9 @@ class DMStore(private val api: ApiClient) {
     private fun loadThread(peerId: String) {
         threadJob?.cancel()
         if (demo) {
-            rows = DMLogic.fresh(demoThreads[peerId].orEmpty().map { DMRow(it) }, Instant.now(), ttlHours)
+            blockedHere = peerId in demoBlocked
+            canSendHere = !blockedHere
+            rows = if (blockedHere) emptyList() else DMLogic.fresh(demoThreads[peerId].orEmpty().map { DMRow(it) }, Instant.now(), ttlHours)
             threadLoaded = true
             return
         }
@@ -409,6 +420,7 @@ class DMStore(private val api: ApiClient) {
                 local.forEach { l -> if (next.none { it.message.clientId != null && it.message.clientId == l.message.clientId }) next = next + l }
                 rows = DMLogic.fresh(next, Instant.now(), ttlHours)
                 canSendHere = r.canSend
+                blockedHere = r.blocked
                 r.peer?.let { p -> stack = stack.map { if (it is Route.Conversation && it.peer.userId == p.userId) Route.Conversation(p) else it } }
                 threadLoaded = true
                 if (visiblePeerId == peerId) markReadSoon(peerId)
@@ -423,6 +435,22 @@ class DMStore(private val api: ApiClient) {
                 threadLoaded = true
             }
         }
+    }
+
+    /** ⃠ ブロックした・外した: 一覧の会話をすぐ外し、開いている会話と一覧を読み直す（外すと 30 日以内のものは戻る）。 */
+    fun blockChanged(userId: String, blocked: Boolean) {
+        groups.blockChanged(userId, blocked)
+        if (demo) demoBlocked = if (blocked) demoBlocked + userId else demoBlocked - userId
+        if (blocked) {
+            unreadTotal = (unreadTotal - (conversations.firstOrNull { it.peer.userId == userId }?.unreadCount ?: 0)).coerceAtLeast(0)
+            conversations = conversations.filterNot { it.peer.userId == userId }
+        }
+        if (openPeer?.userId == userId) {
+            if (blocked) { rows = emptyList(); canSendHere = false; blockedHere = true }
+            error = null
+            loadThread(userId)
+        }
+        refreshList()
     }
 
     /** Hide what passed the TTL while the screen stays open (DMScreen calls it every minute). */
@@ -610,6 +638,7 @@ class DMStore(private val api: ApiClient) {
     // MARK: demo
 
     private val demoThreads = HashMap<String, List<DMMessage>>()
+    private var demoBlocked = emptySet<String>()
 
     /** Debug only: sample conversations among the demo chat's people (one unread), offline. */
     fun loadDemo(images: String? = null) {

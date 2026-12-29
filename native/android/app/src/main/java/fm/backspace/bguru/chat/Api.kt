@@ -118,6 +118,10 @@ interface PostOpsApi {
     suspend fun setMutedWords(path: String, words: List<String>): List<String>
     /** 人のミュート（capabilities `muted_users`、`:id` 入りのパス）。返るのは今ミュートしているか。 */
     suspend fun setUserMuted(path: String, userId: String, muted: Boolean): Boolean = muted
+    /** ⃠ ブロック（capabilities `blocks`、`:id` 入りのパス）。返るのは今ブロックしているか。 */
+    suspend fun setUserBlocked(path: String, userId: String, blocked: Boolean): Boolean = blocked
+    /** ⚑ 通報（capabilities `reports`）。中身は [ReportBlockRules.body]。 */
+    suspend fun report(path: String, body: JsonObject) {}
     /** 部活一覧の自分の順番（capabilities `club_order`）。[] = まだ並べていない。置き換えるとサーバの順番が返る。 */
     suspend fun clubOrder(path: String): List<String> = emptyList()
     suspend fun setClubOrder(path: String, order: List<String>): List<String> = order
@@ -607,6 +611,11 @@ class ApiClient(val token: String) : PostOpsApi {
     override suspend fun setUserMuted(path: String, userId: String, muted: Boolean): Boolean =
         decode<MutedUserResponse>(send(request(if (muted) "POST" else "DELETE", mutedUserPath(path, userId), if (muted) buildJsonObject {} else null))).muted
 
+    override suspend fun setUserBlocked(path: String, userId: String, blocked: Boolean): Boolean =
+        decode<BlockedUserResponse>(send(request(if (blocked) "POST" else "DELETE", mutedUserPath(path, userId), if (blocked) buildJsonObject {} else null))).blocked
+
+    override suspend fun report(path: String, body: JsonObject) { send(request("POST", path, body)) }
+
     override suspend fun clubOrder(path: String): List<String> = get<ClubOrderResponse>(path).order
 
     override suspend fun setClubOrder(path: String, order: List<String>): List<String> =
@@ -690,7 +699,7 @@ class ApiClient(val token: String) : PostOpsApi {
         /** The ETag cache keeps this many URLs, and no answer bigger than this (characters). */
         private const val ETAG_ENTRIES = 48
         private const val ETAG_MAX_BODY = 2_000_000
-        /** 人のミュートの窓口: capabilities の `/api/agent/users/:id/mute` の `:id` をその人に（エンコードして）。Pure, for the tests. */
+        /** 人のミュート・ブロックの窓口: capabilities の `/api/agent/users/:id/mute` の `:id` をその人に（エンコードして）。Pure, for the tests. */
         fun mutedUserPath(template: String, userId: String): String =
             template.replace(":id", java.net.URLEncoder.encode(userId, "UTF-8").replace("+", "%20"))
         /** 既読にする: `{ club }` for one club, `{}` for all. */

@@ -254,6 +254,7 @@ internal fun GDMGroupScreen(dm: DMStore, id: Long, visible: Boolean) {
                             runCatching { focus.requestFocus() }
                         },
                         onSelect = { selecting = row.message },
+                        onReport = reportAction(remember(row) { ReportBlockRules.of(row) }),
                         onRetry = { g.retry(row) }, onDiscard = { g.discard(row) },
                         onOpenImage = { urls, i -> viewing = urls to i },
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth())
@@ -347,6 +348,7 @@ private fun GDMBubble(
     onEdit: () -> Unit,
     onReply: () -> Unit,
     onSelect: () -> Unit,
+    onReport: (() -> Unit)?,
     onRetry: () -> Unit,
     onDiscard: () -> Unit,
     onOpenImage: (List<String>, Int) -> Unit,
@@ -384,7 +386,7 @@ private fun GDMBubble(
                 body = m.body, images = m.images, localImages = row.localImages, mine = mine, mentionsMe = mentionsMe, editing = editing,
                 reactions = m.reactions, canReact = canReact && GDMLogic.canReact(row), canEdit = canEdit && GDMLogic.canEdit(row),
                 onReact = onReact, onEdit = onEdit, onReply = if (GDMLogic.canReply(row)) onReply else null,
-                onSelect = onSelect, onOpenImage = onOpenImage,
+                onSelect = onSelect, onReport = onReport, onOpenImage = onOpenImage,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
                 when (row.state) {
