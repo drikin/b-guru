@@ -25,8 +25,10 @@ const CACHE_TTL = 60_000;
  * Anything that is not a gravatar URL (a custom upload, or null) is left as-is. */
 export function toProxiedAvatar(avatar: string | null | undefined): string | null {
   if (!avatar) return null;
-  const m = avatar.match(/gravatar\.com\/avatar\/([a-f0-9]{32})/i);
-  if (m) return avatarPathForMd5(m[1].toLowerCase());
+  const m = avatar.match(/gravatar\.com\/avatar\/([a-f0-9]+)/i);
+  // Ghost の更新で番号が md5（32 桁）から SHA-256（64 桁）になった（2026-12-28、頭の 32 桁だけを取って
+  // 自分のアイコンが頭文字になった）。md5 でなければ null を返し、呼ぶ側がメールから作る（gravatarUrl）。
+  if (m) return m[1].length === 32 ? avatarPathForMd5(m[1].toLowerCase()) : null;
   return avatar;
 }
 
