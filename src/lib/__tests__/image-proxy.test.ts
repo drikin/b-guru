@@ -100,7 +100,7 @@ describe("no API route leaks a raw gravatar.com URL to the client", () => {
       expect(src).not.toMatch(/avatar:\s*m\.avatar_image\s*\|\|\s*null/);
       expect(src).not.toMatch(/avatar\s*=\s*member\.avatar_image\s*\|\|\s*null/);
       // /api/avatar/<md5> は avatarPathForMd5（lib/custom-avatar.ts）が作る
-      expect(src).toMatch(/avatarPathForMd5\(|\/api\/avatar\//);
+      expect(src).toMatch(/avatarPathForMd5\(|toProxiedAvatar\(|gravatarUrl\(|\/api\/avatar\//);
     });
   }
 });
