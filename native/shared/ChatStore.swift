@@ -32,7 +32,10 @@ final class ChatStore {
     private(set) var connection: Connection = .connecting
     private(set) var capabilities: Capabilities? {
         // カスタム絵文字の登録・削除（ピッカーの「＋ 登録」と長押し）はサーバが言うときだけ。
-        didSet { EmojiCatalog.shared.configure(api: api, posts: capabilities?.features?.posts) }
+        didSet {
+            EmojiCatalog.shared.configure(api: api, posts: capabilities?.features?.posts)
+            safety.configure(capabilities?.features?.posts)
+        }
     }
     /// The first full list has arrived (until then "empty" means "loading").
     private(set) var hasLoaded = false
@@ -195,6 +198,8 @@ final class ChatStore {
     let minigame: MinigameStore
     /// ✉️ 簡易 DM (DMStore.swift), when the server has it on for this member.
     let dm: DMStore
+    /// ⚑ 通報・⃠ ブロック (Safety.swift), when the server has them.
+    let safety: SafetyCenter
     /// 📺 YouTube 共同鑑賞 (Watch.swift), when the server has it on for this member.
     let watch: WatchStore
     /// 🍻 オフ会 (Offkai.swift, docs/offkai-spec.md), when the server has it on for this member.
@@ -225,6 +230,7 @@ final class ChatStore {
     init(api: APIClient) {
         self.api = api
         self.dm = DMStore(api: api)
+        self.safety = SafetyCenter(api: api)
         let watch = WatchStore(api: api)
         self.watch = watch
         self.voice = VoiceStore(api: api)
@@ -287,6 +293,7 @@ final class ChatStore {
         }
         jukebox.voiceBusy = { [weak voice, weak offkai] in (voice?.phase ?? .idle) != .idle || (offkai?.audio ?? .off) != .off }
         offkai.myUserId = { [weak self] in self?.myUserId ?? self?.voice.myUserId }
+        safety.chat = self
         dm.groups.chatMembers = { [weak self] in self?.recentAuthorMembers ?? [] } // 👥 グループ DM: whom to add
         dm.groups.myUserId = { [weak self] in self?.myUserId ?? self?.voice.myUserId }
         speaker.nicknamer = { name in await ChatNickname.ask(name) } // 賢い読み方: long names, on this device only
@@ -640,11 +647,33 @@ final class ChatStore {
     @ObservationIgnored private var reloading: Task<Void, Never>?
     @ObservationIgnored private var reloadAgain = false
 
+    /// ⃠ Blocked / unblocked (SafetyCenter): that person's messages (and quotes of them) go at once, here and in
+    /// the file for the next launch; then the whole list is read again (unblocked: they come back).
+    func blockChanged(_ userId: String, _ on: Bool) {
+        blockSeq += 1
+        if on {
+            rows = SafetyLogic.removing(rows, author: userId)
+            saveCache()
+        }
+        dm.blockChanged(userId, on)
+        #if DEBUG
+        if debugOffline { return }
+        #endif
+        Task { await reload() }
+    }
+    /// Counts the changes above: an answer asked for before one is thrown away, and the next one is a whole page.
+    @ObservationIgnored private var blockSeq = 0
+    @ObservationIgnored private var readBlockSeq = 0
+
     private func fetchRows() async {
+        let asked = blockSeq
+        let had = rows.map(\.message.id).max() ?? 0
         do {
             // A reconnect with rows here: only what changed (ChatDelta). Otherwise the whole page.
             let r: ChatListResponse
-            if let delta = try await catchUp() { r = delta } else { r = try await api.chat() }
+            if asked == readBlockSeq, let delta = try await catchUp() { r = delta } else { r = try await api.chat() }
+            guard asked == blockSeq else { return } // blocked meanwhile: that change reads again
+            readBlockSeq = asked
             latestId = max(latestId, r.latestId)
             if let c = r.lastReadId { readCursor = max(readCursor ?? 0, c) }
             unreadCount = isVisible ? 0 : r.unreadCount
@@ -664,8 +693,9 @@ final class ChatStore {
                 }
                 return ChatRow(m)
             }
-            // Messages the stream brought while this was on its way stay too.
-            let newest = r.messages.last?.id ?? 0
+            // Messages the stream brought while this was on its way stay too (not those already here before
+            // it: the server no longer has them — deleted, or their author blocked).
+            let newest = max(r.messages.last?.id ?? 0, had)
             next.append(contentsOf: rows.filter { $0.message.id > newest })
             next.append(contentsOf: local)
             if next != rows { rows = next } // a resync that changed nothing re-renders nothing
@@ -705,12 +735,17 @@ final class ChatStore {
         cacheSave?.cancel()
         cacheSave = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
-            guard let self, !Task.isCancelled, !self.signedOut else { return }
-            let messages = self.rows.filter { $0.message.id > 0 && $0.state == .sent }.map(\.message).suffix(ChatDelta.compared)
-            let c = ChatCacheFile(latestId: self.latestId, messages: Array(messages))
-            let token = self.api.token
-            Task.detached(priority: .utility) { LocalCache.write(c, "chat", token: token) }
+            guard let self, !Task.isCancelled else { return }
+            self.saveCache()
         }
+    }
+
+    private func saveCache() {
+        guard !signedOut else { return }
+        let messages = rows.filter { $0.message.id > 0 && $0.state == .sent }.map(\.message).suffix(ChatDelta.compared)
+        let c = ChatCacheFile(latestId: latestId, messages: Array(messages))
+        let token = api.token
+        Task.detached(priority: .utility) { LocalCache.write(c, "chat", token: token) }
     }
 
     /// The catch-up after a reconnect: nil when there is nothing to compare with or anything
@@ -1121,7 +1156,7 @@ final class ChatStore {
         let textOnly = ProcessInfo.processInfo.arguments.contains("-demoTextOnly") || env["BGURU_DEMO_TEXT_ONLY"] == "1"
         // -demoNoEdit: a key from before the operations' mark (post, but edit false): 「編集するには一度ログインし直してください」.
         let noEdit = ProcessInfo.processInfo.arguments.contains("-demoNoEdit") || env["BGURU_DEMO_NO_EDIT"] == "1"
-        let postOps = oldServer ? "" : #","edit":\#(!textOnly && !noEdit),"delete":\#(!noEdit),"edit_text_only":\#(textOnly && !noEdit),"whisper":true,"video":true,"audio":true,"max_media_mb":100,"poll":true,"poll_vote":true,"poll_edit":true,"pin":true,"pinned_list":true,"bookmarks":true,"bookmarks_set":true,"favorites":true,"custom_emoji_list":"/api/agent/emojis","custom_emoji_register":"/api/agent/emojis","custom_emoji_delete":"/api/agent/emojis/{id}","club_select":true,"club_change":true,"club_visibility":"/api/agent/clubs/visibility","muted_words":"/api/agent/muted-words","thread_mute":"/api/agent/posts/{id}/mute","mentions":"/api/agent/members","display":true,"include":["reactions","read","display"]"#
+        let postOps = oldServer ? "" : #","edit":\#(!textOnly && !noEdit),"delete":\#(!noEdit),"edit_text_only":\#(textOnly && !noEdit),"whisper":true,"video":true,"audio":true,"max_media_mb":100,"poll":true,"poll_vote":true,"poll_edit":true,"pin":true,"pinned_list":true,"bookmarks":true,"bookmarks_set":true,"favorites":true,"custom_emoji_list":"/api/agent/emojis","custom_emoji_register":"/api/agent/emojis","custom_emoji_delete":"/api/agent/emojis/{id}","club_select":true,"club_change":true,"club_visibility":"/api/agent/clubs/visibility","muted_words":"/api/agent/muted-words","thread_mute":"/api/agent/posts/{id}/mute","blocks":"/api/agent/users/:id/block","reports":"/api/agent/reports","report_reasons":[{"key":"harassment","label":"嫌がらせ・誹謗中傷"},{"key":"spam","label":"迷惑な宣伝・詐欺"},{"key":"inappropriate","label":"不適切な写真や内容"},{"key":"other","label":"その他"}],"mentions":"/api/agent/members","display":true,"include":["reactions","read","display"]"#
         // チャットの上に重ねる形 (on with BGURU_DEMO_OVERLAY=1 / -demoOverlay): 📺 too (BGURU_WATCH_FAKE_VIDEO=ID plays
         // one on this device only); BGURU_DEMO_OVERLAY_SHOW / _EXPAND set the windows (OverlayModel.debugApplyDemoEnv).
         let overlayOn = env["BGURU_DEMO_OVERLAY"] == "1" || ProcessInfo.processInfo.arguments.contains("-demoOverlay")

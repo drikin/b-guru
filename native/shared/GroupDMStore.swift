@@ -326,6 +326,18 @@ final class GroupDMStore {
         await load(id)
     }
 
+    /// ⃠ Blocked / unblocked (DMStore.blockChanged).
+    func blockChanged(_ userId: String, _ on: Bool) {
+        if on { thread = GDMLogic.hiding(thread, author: userId) }
+        #if DEBUG
+        if demo { return }
+        #endif
+        Task {
+            await reload()
+            await refreshOpen()
+        }
+    }
+
     /// The open conversation is read to its end (the badge at once, the server a moment later).
     private func markSeen() {
         guard appVisible, threadOnScreen, let id = openId else { return }

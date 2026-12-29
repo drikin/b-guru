@@ -119,6 +119,7 @@ struct DMHeader<Leading: View, Trailing: View>: View {
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
     @Environment(\.dmPresentation) private var presentation
+    @Environment(\.safety) private var safety
 
     var body: some View {
         #if os(iOS)
@@ -148,7 +149,7 @@ struct DMHeader<Leading: View, Trailing: View>: View {
             Button(action: onBack) { Image(systemName: "chevron.left").font(.app(.body, weight: .semibold)) }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("戻る")
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(safety?.request == nil ? .cancelAction : nil)
             leading
             Text(title).font(.app(.headline)).lineLimit(1)
             Spacer()
@@ -409,7 +410,7 @@ struct DMThreadView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
                         if dm.thread.isEmpty {
-                            Text(dm.loading ? "読み込み中…" : "\(peer.displayName) さんとの DM（30 日で消えます）")
+                            Text(dm.loading ? "読み込み中…" : dm.peerBlocked ? "ブロック中は DM が出ません（外すと戻ります）" : "\(peer.displayName) さんとの DM（30 日で消えます）")
                                 .font(.app(.callout)).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity).padding(.top, 40)
                         }
@@ -498,8 +499,14 @@ struct DMThreadView: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
+        } else if dm.peerBlocked {
+            VStack(spacing: 6) {
+                Text("ブロック中の人です").font(.app(.caption)).foregroundStyle(.secondary)
+                UnblockButton(title: "ブロックを外す", userId: peer.userId)
+            }
+            .frame(maxWidth: .infinity).padding(12)
         } else {
-            Text("この人にはまだ DM を送れません").font(.app(.caption)).foregroundStyle(.secondary)
+            Text("この人にはいま DM を送れません").font(.app(.caption)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity).padding(12)
         }
     }
@@ -566,8 +573,11 @@ private struct DMBubble: View {
     var onOpenImage: ((Int) -> Void)? = nil
     var onReact: (String) -> Void = { _ in }
     var onEdit: () -> Void = {}
+    @Environment(\.safety) private var safety
     let onRetry: () -> Void
     let onDiscard: () -> Void
+
+    private var onReport: (() -> Void)? { safety?.reportAction(ReportTarget(m, name: peerName ?? "会員")) }
 
     var body: some View {
         HStack {
@@ -575,7 +585,7 @@ private struct DMBubble: View {
                 DMMessageContent(mine: m.isAuthor, text: m.body, images: m.images, localImages: localImages,
                                  stored: m.isStored, editing: editing, reactions: m.reactions,
                                  canReact: canReact, canEdit: canEdit && m.isAuthor, authorName: m.isAuthor ? "自分" : peerName,
-                                 onOpenImage: onOpenImage, onReact: onReact, onEdit: onEdit)
+                                 onOpenImage: onOpenImage, onReact: onReact, onEdit: onEdit, onReport: onReport)
                 if m.failed {
                     HStack(spacing: 6) {
                         Text("送信できませんでした").font(.app(.caption)).foregroundStyle(.red)
@@ -591,6 +601,7 @@ private struct DMBubble: View {
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "❤️ を付ける") { if canReact && m.isStored { onReact("❤️") } }
         .accessibilityAction(named: "編集") { if canEdit && m.isAuthor && m.isStored { onEdit() } }
+        .accessibilityActions { if let onReport { Button("通報", action: onReport) } }
         .accessibilityLabel("\(m.isAuthor ? "自分" : "相手")、\(m.body)\(m.images.isEmpty ? "" : "、写真 \(m.images.count) 枚")\(m.edited ? "、編集済み" : "")\(m.failed ? "、送信失敗" : "")")
     }
 }

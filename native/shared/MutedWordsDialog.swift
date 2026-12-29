@@ -18,6 +18,8 @@ struct MutedWordsInfo: Decodable, Sendable {
     var max: Int?
     var maxLength: Int?
     var users: [User]?
+    /// ⃠ ブロックした人（2026-12-28）。無ければ古いサーバ。
+    var blocked: [User]?
 }
 
 /// NG ワード（Web と同じ設定。サーバに保存されて端末をまたぐ）。言葉を含むほかの人の投稿・返信は
@@ -35,12 +37,14 @@ struct MutedWordsDialog: View {
     @State private var error: String?
     @State private var changed = false
     @State private var users: [MutedWordsInfo.User]?
+    @State private var blocked: [MutedWordsInfo.User]?
+    @Environment(\.safety) private var safety
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label("NG ワード・ミュート", systemImage: "nosign").font(.app(.headline))
+                Label("NG ワード・ミュート・ブロック", systemImage: "nosign").font(.app(.headline))
                 Spacer()
                 Button { timeline.actions.mutedWords = nil } label: { Image(systemName: "xmark").font(.app(.callout)) }
                     .buttonStyle(.borderless)
@@ -107,7 +111,14 @@ struct MutedWordsDialog: View {
                             .font(.app(.caption)).foregroundStyle(.secondary)
                             .padding(16)
                     }
-                    if loaded && !failed, let users { mutedUsers(users) }
+                    if loaded && !failed, let users {
+                        people("ミュートした人", "ミュートした人の投稿・返信はタイムラインに出ず、知らせも来ません（その人のプロフィールでは見られます。相手には伝わりません）。ミュートはプロフィールからできます。",
+                               users, unmute) { "\($0)さんのミュートを外す" }
+                    }
+                    if loaded && !failed, let blocked, safety?.center.canBlock == true {
+                        people("ブロックした人", "ブロックした人の投稿・チャット・DM は出ず、知らせも来ません。1 対 1 の DM はお互いに送れません（相手には伝わりません）。ブロックはプロフィールからできます。",
+                               blocked, unblock) { "\($0)さんのブロックを外す" }
+                    }
                 }
             }
         }
@@ -117,12 +128,13 @@ struct MutedWordsDialog: View {
         }
     }
 
-    /// 人のミュート（2026-11-25）: ミュートした人と「外す」。ミュートはプロフィールから。
-    @ViewBuilder private func mutedUsers(_ users: [MutedWordsInfo.User]) -> some View {
+    /// 人のミュート（2026-11-25）・ブロック（2026-12-28）: その人たちと「外す」。どちらもプロフィールから。
+    @ViewBuilder private func people(_ title: String, _ note: String, _ users: [MutedWordsInfo.User], _ remove: @escaping (MutedWordsInfo.User) -> Void,
+                                     label: @escaping (String) -> String) -> some View {
         Divider()
         VStack(alignment: .leading, spacing: 4) {
-            Text("ミュートした人").font(.app(.subheadline, weight: .semibold))
-            Text("ミュートした人の投稿・返信はタイムラインに出ず、知らせも来ません（その人のプロフィールでは見られます。相手には伝わりません）。ミュートはプロフィールからできます。")
+            Text(title).font(.app(.subheadline, weight: .semibold))
+            Text(note)
                 .font(.app(.footnote)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -137,10 +149,10 @@ struct MutedWordsDialog: View {
                 AvatarView(url: u.avatar, name: u.name, size: 28)
                 Text(u.name).font(.app(.body)).lineLimit(1)
                 Spacer()
-                Button("外す") { unmute(u) }
+                Button("外す") { remove(u) }
                     .buttonStyle(.borderless)
                     .disabled(busy)
-                    .accessibilityLabel("\(u.name)さんのミュートを外す")
+                    .accessibilityLabel(label(u.name))
             }
             .padding(.horizontal, 16).padding(.vertical, 8)
             Divider().padding(.leading, 16)
@@ -162,11 +174,28 @@ struct MutedWordsDialog: View {
         }
     }
 
+    /// 外すとタイムライン・チャット・DM は SafetyCenter が読み直す。
+    private func unblock(_ u: MutedWordsInfo.User) {
+        guard let center = safety?.center else { return }
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do {
+                try await center.setBlocked(u.userId, false)
+                blocked?.removeAll { $0.userId == u.userId }
+            } catch {
+                self.error = PostActionsModel.message(error, fallback: "保存できませんでした")
+            }
+        }
+    }
+
     private func load() async {
         do {
             let info = try await timeline.api.mutedWords(path: path)
             words = info.words
             users = info.users
+            blocked = info.blocked
             if let m = info.max { max = m }
             if let m = info.maxLength { maxLength = m }
             loaded = true

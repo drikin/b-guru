@@ -884,6 +884,18 @@ extension SelfTest {
             func dialog(@ViewBuilder _ v: () -> some View) -> some View {
                 v().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)).padding(14)
             }
+            // -demoAction <what>: that screen alone, over the whole panel (⚑ 通報・⃠ ブロック・プロフィール).
+            if let i = CommandLine.arguments.firstIndex(of: "-demoAction"), i + 1 < CommandLine.arguments.count {
+                for dark in [false, true] {
+                    await render("\(dark ? "dark" : "light")-panel-\(CommandLine.arguments[i + 1])", dark: dark, width: 400, height: 640) {
+                        MainPanelView(store: store, timeline: timeline, pin: PinState(), onClose: {}, onSignOut: {}, initialTab: .timeline)
+                    }
+                    actions.profile = nil
+                    actions.mutedWords = nil
+                }
+                NSApp.terminate(nil)
+                return
+            }
             let ids = [120, 121, 122, 3]
             let posts = ids.compactMap { id in timeline.posts.first { $0.id == id } }
             let full = actions.features

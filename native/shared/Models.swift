@@ -178,6 +178,10 @@ struct Capabilities: Decodable, Sendable, Equatable {
         var mutedWords: String?
         /// 🔕 投稿ごと (POST / DELETE "/api/agent/posts/{id}/mute")。無い（古いサーバ）なら出さない。
         var threadMute: String?
+        /// ⃠ ブロック (POST / DELETE "/api/agent/users/:id/block")・⚑ 通報 (POST) とその理由。無い・null（古いサーバ）なら出さない。2026-12-28
+        var blocks: String?
+        var reports: String?
+        var reportReasons: [ReportReason]?
         var mentions: String?
     }
     struct RoomFeatures: Decodable, Sendable, Equatable {
@@ -463,6 +467,8 @@ struct MemberProfile: Decodable, Equatable, Sendable {
     var firstPostAt: String?
     /// Only on other members' profiles: whether I muted them (nil = an older server without 人のミュート).
     var muted: Bool?
+    /// The same for ⃠ ブロック.
+    var blocked: Bool?
 }
 
 /// Mirrors `agentPostDto` in src/app/api/agent/posts/route.ts (+ include=reactions,read).

@@ -85,6 +85,8 @@ struct MainPanelView: View {
             // カスタム絵文字の登録（ピッカーの「＋ 登録」）もパネルの上に。registering はこの中だけが読む。
             EmojiRegisterOverlay().zIndex(4)
         }
+        // ⚑ 通報・⃠ ブロック: laid over the whole panel, whichever tab asked.
+        .safetyHost(store, timeline: timeline)
         // No mini player under the chat and the timeline (drikin 2026-10-20): the jukebox
         // tab, the media keys and Control Center play and pause.
         .environment(\.jukebox, jukeboxOn ? store.jukebox : nil)

@@ -26,6 +26,7 @@ struct MessageRow: View {
     /// ☗ 将棋 (nil when it is off): a kind "shogi" message is drawn as its game card.
     @Environment(\.shogi) private var shogi
     @Environment(\.watch) private var watch
+    @Environment(\.safety) private var safety
     @State private var hovering = false
     @State private var selecting = false
     @State private var askingDM = false
@@ -114,6 +115,7 @@ struct MessageRow: View {
         .accessibilityAction(named: "❤️ を付ける") { if canReact && m.id > 0 { onReact("❤️") } }
         .accessibilityAction(named: "編集") { if mine && canEdit && m.id > 0 { onEdit() } }
         .accessibilityAction(named: "返信") { if !mine { onReplyMention?() } }
+        .accessibilityActions { if let onReport { Button("通報", action: onReport) } }
         .accessibilityLabel("\(mine ? "自分" : (m.authorName ?? ""))、\(m.displayBody)\((m.images ?? []).isEmpty ? "" : "、写真 \((m.images ?? []).count) 枚")\(m.mentionsMe ? "、あなたへのメンション" : "")\(row.state == .failed ? "、送信失敗" : "")")
     }
 
@@ -182,10 +184,12 @@ struct MessageRow: View {
                          onReact: onReact, onEdit: onEdit, onReply: onReplyMention)
     }
 
+    private var onReport: (() -> Void)? { safety?.reportAction(ReportTarget(row)) }
+
     private var menu: some View {
         MessageMenuItems(mine: mine, stored: m.id > 0, canReact: canReact, canEdit: mine && canEdit, text: m.body,
                          onReact: onReact, onEdit: onEdit, onReply: onReplyMention, onDM: onDM,
-                         onSelect: { selecting = true })
+                         onSelect: { selecting = true }, onReport: onReport)
     }
 
     // MARK: helpers

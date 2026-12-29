@@ -434,6 +434,8 @@ struct PostChange: Equatable {
         case favorite(authorId: String, on: Bool)
         /// One pin per member: pinning one unpins the others.
         case unpinnedOthers(except: Int)
+        /// ⃠ Every post by this author goes (off: the screens read again).
+        case blocked(authorId: String, on: Bool)
     }
     let seq: Int
     let kind: Kind
@@ -493,7 +495,7 @@ extension PostChange.Kind {
             var q = p
             q.pinnedAt = nil
             return q
-        case .deleted: return nil
+        case .deleted, .blocked: return nil
         }
     }
 }
@@ -660,6 +662,12 @@ final class PostActionsModel {
         seq += 1
         lastChange = PostChange(seq: seq, kind: kind)
         timeline?.apply(kind)
+    }
+
+    /// ⃠ Blocked / unblocked (SafetyCenter): off the screens at once, then read again as after a mute.
+    func blockChanged(_ userId: String, _ on: Bool) {
+        publish(.blocked(authorId: userId, on: on))
+        Task { await timeline?.refresh(full: true) }
     }
 
     private func change(_ id: Int, _ f: PostFields) { publish(.fields(id: id, f)) }
@@ -846,6 +854,8 @@ final class DemoPostServer {
     private(set) var hiddenClubs: Set<String> = ["car"]
     /// NG ワード: the demo starts with one.
     private(set) var mutedWords: [String] = ["ネタバレ"]
+    /// ⃠ ブロックした人（user_id = 名前）。
+    private(set) var blocked: [String] = []
     private var polls: [Int: PostPoll] = [:]
     private var nextId = 50_000
     /// `-demoActionFail` / BGURU_DEMO_ACTION_FAIL=1: every change fails like a busy server (429).
@@ -900,7 +910,21 @@ final class DemoPostServer {
             if h { hiddenClubs.insert(key) } else { hiddenClubs.remove(key) }
             return json(["club": key, "hidden": h])
         case ("GET", "muted-words"):
-            return json(["words": mutedWords, "max": 50, "maxLength": 40])
+            return json(["words": mutedWords, "max": 50, "maxLength": 40, "users": [],
+                         "blocked": blocked.map { ["user_id": $0, "name": $0, "avatar": NSNull()] }])
+        case ("POST", "reports"):
+            guard body["reason"] is String else { return json(["error": "理由を選んでください", "code": "invalid_request"], 400) }
+            return json(["ok": true])
+        case (_, "users") where parts.last == "block":
+            let id = parts[3]
+            blocked.removeAll { $0 == id }
+            if method == "POST" { blocked.append(id) }
+            return json(["blocked": method == "POST"])
+        case ("GET", "users"):
+            let id = parts[3].removingPercentEncoding ?? parts[3] // the demo's ids are names (`profile` encodes them)
+            let name = timeline?.posts.first { $0.authorId == id }?.authorName ?? id
+            return json(["profile": ["user_id": id, "is_self": id == "me", "name": name, "bio": "デモの会員です", "links": [], "post_count": 12,
+                                     "muted": false, "blocked": blocked.contains(id)]])
         case ("PUT", "muted-words"):
             guard let words = body["words"] as? [String] else { return json(["error": "words は文字列の配列です", "code": "invalid_request"], 400) }
             var out: [String] = []
@@ -944,6 +968,8 @@ final class DemoPostServer {
             let list: [Post]
             if query.contains(where: { $0.name == "pinned" }) {
                 list = all.filter { PostActionsModel.isPinned($0) }
+            } else if let author = query.first(where: { $0.name == "author_user_id" })?.value {
+                list = all.filter { $0.authorId == author }
             } else if query.contains(where: { $0.name == "bm" }) {
                 list = all.filter { $0.bookmarkedByMe == true }
             } else {

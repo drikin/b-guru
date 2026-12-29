@@ -301,6 +301,13 @@ final class TimelineStore {
                let i = posts.firstIndex(where: { $0.latestReplies?.contains { $0.id == id } == true }) {
                 posts[i].latestReplies = posts[i].latestReplies?.editing(id: id, text: text)
             }
+        case let .blocked(author, on):
+            guard on else { return }
+            firstPageCount = posts.prefix(firstPageCount).filter { $0.authorId != author }.count
+            posts.removeAll { $0.authorId == author }
+            // Also the page kept for the next launch (with a club picked, the refresh does not write it).
+            savedFirstPage.removeAll { $0.authorId == author }
+            LocalCache.write(savedFirstPage, "timeline", token: api.token)
         case let .deleted(id, parentId):
             posts.removeAll { $0.id == id }
             if let parentId, let i = posts.firstIndex(where: { $0.id == parentId }), let n = posts[i].replyCount, n > 0 {

@@ -29,6 +29,8 @@ struct DMMessageContent: View {
     let onEdit: () -> Void
     /// ↩️ (group DM, others' messages): `@名前 ` into the composer.
     var onReply: (() -> Void)? = nil
+    /// ⚑ (others' messages): 「通報…」, last in the menu.
+    var onReport: (() -> Void)? = nil
 
     @Environment(\.watch) private var watch
     @State private var hovering = false
@@ -60,7 +62,7 @@ struct DMMessageContent: View {
         .onHover { hovering = $0 }
         .contextMenu {
             MessageMenuItems(mine: mine, stored: stored, canReact: canReact, canEdit: canEdit, text: text,
-                             onReact: onReact, onEdit: onEdit, onReply: onReply, onSelect: { selecting = true })
+                             onReact: onReact, onEdit: onEdit, onReply: onReply, onSelect: { selecting = true }, onReport: onReport)
         }
         .sheet(isPresented: $selecting) {
             SelectableTextSheet(author: authorName ?? "メッセージ", text: text)
