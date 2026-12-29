@@ -16,7 +16,7 @@ export async function missingFiles(urls: string[]): Promise<Set<string>> {
   const out = new Set<string>();
   for (const u of new Set(urls)) {
     const n = OWN_FILE_RE.exec(u)?.[1];
-    if (n && !(await access(path.join(process.cwd(), "public", "uploads", n)).then(() => true, () => false))) out.add(u);
+    if (n && !(await access(path.join(/*turbopackIgnore: true*/ process.cwd(), "public", "uploads", n)).then(() => true, () => false))) out.add(u);
   }
   return out;
 }
@@ -63,7 +63,7 @@ export async function removeUnusedFiles(urls: string[]): Promise<string[]> {
     const used = await stillUsed(names);
     const gone = names.filter((n) => !used.has(n));
     for (const n of gone) {
-      await rm(path.join(process.cwd(), "public", "uploads", n), { force: true });
+      await rm(path.join(/*turbopackIgnore: true*/ process.cwd(), "public", "uploads", n), { force: true });
       await removeMediaVariants(n);
     }
     return gone;
