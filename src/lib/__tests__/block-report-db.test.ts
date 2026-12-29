@@ -146,7 +146,7 @@ d("ブロックと通報（DB）", () => {
     await sql(`INSERT INTO post_poll_options (post_id, label, sort_order) VALUES ($1, 'a', 0), ($1, 'b', 1)`, [pollPost]);
     const url = `https://example.com/news/${stamp}`;
     await sql(`INSERT INTO posts (author_email, author_name, text, url_preview) VALUES ($1, 'x', $2, $3)`, [BAD, `${SECRET} ${url}`, JSON.stringify({ url, title: "t" })]);
-    const article = (await sql(`INSERT INTO drinews_articles (title, status) VALUES ('a', 'published') RETURNING id`)).rows[0].id;
+    const article = (await sql(`INSERT INTO drinews_articles (author_email, title, status) VALUES ($1, 'a', 'published') RETURNING id`, [EVE])).rows[0].id;
     await sql(`INSERT INTO drinews_comments (article_id, author_email, author_name, comment) VALUES ($1, $2, 'x', $3)`, [article, BAD, SECRET]);
     await wait();
     expect(await m.blocks.setUserBlocked(ME, BAD, true)).toEqual({ ok: true });
