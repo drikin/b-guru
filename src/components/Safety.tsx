@@ -13,6 +13,17 @@ export type ReportTarget = { kind: "post" | "chat" | "dm" | "gdm" | "user"; id?:
 
 type Ask = { type: "more"; at: DOMRect; target: ReportTarget } | { type: "report"; target: ReportTarget } | { type: "block"; person: Person };
 let show: ((a: Ask) => void) | null = null;
+/** 窓を閉じたら、開いたボタンへフォーカスを戻す（メニュー → 通報 → ブロックと続いても、最初のボタンへ）。 */
+let opener: HTMLElement | null = null;
+function returnFocus() {
+  const el = opener;
+  setTimeout(() => {
+    if (!el || document.querySelector('[role="dialog"]')) return;
+    // 一覧の描き直しでボタンが作り直されていたら、同じ投稿・発言のものを探す。
+    const now = el.isConnected ? el : el.dataset.more ? document.querySelector<HTMLElement>(`[data-more="${el.dataset.more}"]`) : null;
+    now?.focus();
+  }, 250); // 窓の消える動きと、Mantine 自身のフォーカスの戻しのあと
+}
 export const openReport = (target: ReportTarget) => show?.({ type: "report", target });
 export const askBlock = (person: Person) => show?.({ type: "block", person });
 
@@ -28,6 +39,7 @@ export function MoreButton({ target, size = "xs" }: { target: ReportTarget; size
       title="その他"
       aria-haspopup="menu"
       data-cx="more"
+      data-more={`${target.kind}-${target.id}`}
       onClick={(e: React.MouseEvent) => {
         e.stopPropagation();
         show?.({ type: "more", at: e.currentTarget.getBoundingClientRect(), target });
@@ -61,6 +73,7 @@ export function SafetyHost({ onBlocked }: { onBlocked: (userId: string) => void 
   const [block, setBlock] = useState<Person | null>(null);
   useEffect(() => {
     const f = (a: Ask) => {
+      opener = document.activeElement as HTMLElement | null;
       if (a.type === "more") setMore(a);
       else if (a.type === "report") setReport(a.target);
       else setBlock(a.person);
@@ -73,7 +86,7 @@ export function SafetyHost({ onBlocked }: { onBlocked: (userId: string) => void 
   return (
     <>
       {more && (
-        <Menu opened onClose={() => setMore(null)} position="bottom-end" withinPortal shadow="md" width={180}>
+        <Menu opened onClose={() => (setMore(null), returnFocus())} position="bottom-end" withinPortal shadow="md" width={180}>
           <Menu.Target>
             <div aria-hidden style={{ position: "fixed", left: more.at.left, top: more.at.top, width: more.at.width, height: more.at.height, pointerEvents: "none" }} />
           </Menu.Target>
@@ -87,14 +100,14 @@ export function SafetyHost({ onBlocked }: { onBlocked: (userId: string) => void 
       {report && (
         <ReportModal
           target={report}
-          onClose={() => setReport(null)}
+          onClose={() => (setReport(null), returnFocus())}
           onBlock={() => {
             setBlock(report.person);
             setReport(null);
           }}
         />
       )}
-      {block && <BlockModal person={block} onClose={() => setBlock(null)} onBlocked={onBlocked} />}
+      {block && <BlockModal person={block} onClose={() => (setBlock(null), returnFocus())} onBlocked={onBlocked} />}
     </>
   );
 }
@@ -121,7 +134,7 @@ function ReportModal({ target, onClose, onBlock }: { target: ReportTarget; onClo
   };
   if (sent) {
     return (
-      <Modal opened onClose={onClose} title="通報を送りました" centered>
+      <Modal key="sent" opened onClose={onClose} title="通報を送りました" centered>
         <Stack gap="sm">
           <Text size="sm">
             管理者が確認します。
@@ -131,7 +144,7 @@ function ReportModal({ target, onClose, onBlock }: { target: ReportTarget; onClo
           <Button color="red" onClick={onBlock}>
             {target.person.name} をブロック…
           </Button>
-          <Button variant="default" onClick={onClose}>
+          <Button variant="default" onClick={onClose} data-autofocus>
             閉じる
           </Button>
         </Stack>
@@ -145,16 +158,17 @@ function ReportModal({ target, onClose, onBlock }: { target: ReportTarget; onClo
           管理者だけが見ます。相手には知らせません。
           {isDm && "この 1 通だけが管理者に見えます。内容から、だれが通報したか相手に分かることがあります。"}
         </Text>
-        <Text size="sm" p="sm" lineClamp={4} style={{ background: "var(--bg-subtle, var(--mantine-color-gray-1))", borderRadius: 10, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-          {target.person.name}
-          {target.kind === "user" ? "（プロフィール）" : `：${target.excerpt || "（写真）"}`}
-        </Text>
-        <div role="radiogroup" aria-label="通報の理由">
+        <div style={{ background: "var(--bg-subtle, var(--mantine-color-gray-1))", borderRadius: 10, padding: 12 }}>
+          <Text size="sm" lineClamp={4} style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+            {target.person.name}
+            {target.kind === "user" ? "（プロフィール）" : `：${target.excerpt || "（写真）"}`}
+          </Text>
+        </div>
+        <div role="group" aria-label="通報の理由">
           {(Object.keys(REPORT_REASONS) as ReportReason[]).map((k) => (
             <UnstyledButton
               key={k}
-              role="radio"
-              aria-checked={reason === k}
+              aria-pressed={reason === k}
               onClick={() => setReason(k)}
               data-cx={`reason-${k}`}
               style={{ display: "flex", justifyContent: "space-between", width: "100%", minHeight: 44, alignItems: "center", borderBottom: "1px solid var(--mantine-color-default-border)", fontSize: "0.9375rem" }}

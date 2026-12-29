@@ -154,6 +154,11 @@ d("ブロックと通報（DB）", () => {
     const readers: Record<string, (a: A) => Promise<unknown>> = {
       timeline: async (a) => m.posts.listPosts({ viewerEmail: a.email, limit: 50, mutedWords: await m.muted.getMutedWords(a.email) } as any),
       profile: async (a) => m.posts.listPosts({ viewerEmail: a.email, author: BAD, limit: 50, mutedWords: await m.muted.getMutedWords(a.email) } as any),
+      search: async (a) => m.posts.listPosts({ viewerEmail: a.email, search: SECRET, limit: 50, mutedWords: await m.muted.getMutedWords(a.email) } as any),
+      since: async (a) => (await import("../agent-posts-since")).listPostsSince({ email: a.email } as any, root, 50, [], await m.muted.getMutedWords(a.email)),
+      hot: async (a) => [await m.posts.listHotTopics(a.email, 5, await m.muted.getMutedWords(a.email)), a === eve ? SECRET : ""],
+      chatWindow: (a) => m.chat.listChatMessages({ viewerEmail: a.email, from: chatBad.id, to: chatEve.id }),
+      chatAfter: (a) => m.chat.listChatMessages({ viewerEmail: a.email, after: chatBad.id - 1 }),
       thread: async (a) => m.posts.getPostThread(root, a.email, await m.muted.getMutedWords(a.email)),
       openedPost: async (a) => m.posts.getPostThread(badPost, a.email, await m.muted.getMutedWords(a.email)),
       chat: (a) => m.chat.listChatMessages({ viewerEmail: a.email }),
@@ -294,11 +299,11 @@ d("ブロックと通報（DB）", () => {
   it("通報: 読めるものだけ・写しを取る・管理者にだけ知らせる・同じものは増えない", async () => {
     const post = await publish(BAD, `${SECRET} 通報される投稿 ${stamp}`);
     expect((await report(me, "post", post, { detail: "くわしく" })).status).toBe(200);
-    expect((await report(me, "post", post)).status).toBe(200);
+    expect((await report(me, "post", post, { reason: "spam", detail: "まだ続く" })).status).toBe(200);
     await wait();
     const list = await m.rep.listReports(ADMIN);
     expect(list.open).toBe(1);
-    expect(list.reports[0]).toMatchObject({ kind: "post", detail: "くわしく", openPostId: post, canDelete: true, reporter: { name: "わたし" } });
+    expect(list.reports[0]).toMatchObject({ kind: "post", detail: "くわしく\n（追記）迷惑な宣伝・詐欺：まだ続く", openPostId: post, canDelete: true, reporter: { name: "わたし" } });
     expect(JSON.stringify(list)).not.toContain("@");
     const told = (await sql(`SELECT recipient_email, body FROM dm_messages`)).rows;
     expect(told.map((x) => x.recipient_email)).toEqual(expect.arrayContaining([ADMIN, ADMIN2]));
@@ -370,6 +375,34 @@ d("ブロックと通報（DB）", () => {
     await m.rep.actOnReport(ADMIN, id, "unsuspend");
     expect(await status(link())).toBe(200);
     await sql(`INSERT INTO sessions (token, email, expires_at) VALUES ($1, $2, now() + interval '1 day') ON CONFLICT DO NOTHING`, [`t-${BAD}`, BAD]);
+  });
+
+  it("DM・グループの発言を消すと開いている画面にも届く。二重に消しても、返信つきの投稿でも、未対応に戻すときの重複も", async () => {
+    const dm = await m.dm.sendDm(bad, me.userId, `${SECRET} 消す DM`);
+    const g = await m.gdm.createGroup(bad, "消す", [me.userId, eve.userId]);
+    const gm = await m.gdm.sendGroupMessage(bad, g.id, `${SECRET} 消す発言`);
+    const post = await publish(BAD, `返信つき ${stamp}`);
+    await publish(EVE, `その返信 ${stamp}`, post);
+    await report(me, "dm", dm.id);
+    await report(me, "gdm", gm.id);
+    await report(me, "post", post);
+    await wait();
+    const got: any[] = [];
+    m.personal.personalBus.on(m.personal.personalKey(ME), (e) => got.push(e.data));
+    for (const x of (await m.rep.listReports(ADMIN)).reports) {
+      expect((await m.rep.actOnReport(ADMIN, x.id, "delete")).status).toBe(200);
+      expect((await m.rep.actOnReport(ADMIN, x.id, "delete")).status).toBe(200);
+    }
+    m.personal.personalBus.removeAllListeners(m.personal.personalKey(ME));
+    expect(got.filter((e) => e?.action === "edit" && e.message.body === m.dm.REMOVED_BY_ADMIN).map((e) => e.message.id).sort()).toEqual([dm.id, gm.id].sort());
+    expect((await m.dm.listDmMessages(me, bad.userId)).messages).toEqual([]);
+    expect((await sql(`SELECT 1 FROM posts WHERE id = $1 OR parent_id = $1`, [post])).rowCount).toBe(0);
+    // 対応済みにしたあと同じ人がまた通報 → 前のものは未対応に戻せない
+    await report(me, "user", 0, { user_id: bad.userId });
+    const first = (await m.rep.listReports(ADMIN)).reports[0].id;
+    await m.rep.actOnReport(ADMIN, first, "handled");
+    await report(me, "user", 0, { user_id: bad.userId });
+    expect((await m.rep.actOnReport(ADMIN, first, "reopen")).status).toBe(400);
   });
 
   it("DM の写真は写しを取り、管理者だけが読める。期限で消える", async () => {

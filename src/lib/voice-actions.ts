@@ -137,7 +137,8 @@ export async function reportVoice(email: string, userId: string | null, input: {
   await recordReport(email, target, reason);
   // 管理者の一覧（/settings/reports）と知らせは、ほかの通報と同じ（2026-12-28。前は同じ人の 2 件目が知らされず、プッシュも無かった）。
   const { addReport } = await import("./reports");
-  await addReport(email.trim().toLowerCase(), "voice", 0, { author: targetEmail, body: "", images: [] }, "other", reason);
+  const added = await addReport(email.trim().toLowerCase(), "voice", 0, { author: targetEmail, body: "", images: [] }, "other", reason);
+  if (added.status !== 200) return { status: added.status, body: added.body };
   return { status: 200, body: { ok: true } };
 }
 

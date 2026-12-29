@@ -531,6 +531,25 @@ export async function editDm(actor: DmActor, rawId: unknown, rawBody: unknown): 
   return mine;
 }
 
+/** 管理者が消した発言の代わりに、開いている画面へ流す文。 */
+export const REMOVED_BY_ADMIN = "（管理者が消しました）";
+
+/** 通報された DM を消す（lib/reports.ts）。開いている画面には「編集」の形で流す（消す合図を知らない前からのアプリにも効く）。 */
+export async function removeDmByAdmin(id: number, author: string): Promise<void> {
+  const r = await pool.query(
+    `DELETE FROM dm_messages WHERE id = $1 AND sender_email = $2 RETURNING id, sender_email, recipient_email, body, images, created_at, edited_at`,
+    [id, normEmail(author)]
+  );
+  const row = r.rows[0] as DmRow | undefined;
+  if (!row) return;
+  const gone: DmRow = { ...row, body: REMOVED_BY_ADMIN, images: [] };
+  const ids = await pairIds(row);
+  for (const v of [normEmail(row.sender_email), normEmail(row.recipient_email)]) {
+    if (v === normEmail(row.recipient_email) && (await hasBlocked(v, row.sender_email))) continue;
+    emitPersonal(v, { type: "dm", data: { action: "edit", message: toDmDto(gone, v, ids) } });
+  }
+}
+
 /** 😀 リアクションを付ける・外す（チャットと同じ絵文字・カスタム絵文字。ビーグルからの DM にも付けられる）。
  *  当事者 2 人の画面に `action: "reaction"` で知らせる（mine は見る人ごと）。 */
 export async function reactDm(

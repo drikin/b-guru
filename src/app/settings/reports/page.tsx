@@ -15,7 +15,7 @@ export default function ReportsPage() {
   const [reports, setReports] = useState<ReportDto[]>([]);
   const [open, setOpen] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ id: number; text: string } | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
 
   const load = useCallback(async () => {
@@ -37,14 +37,14 @@ export default function ReportsPage() {
 
   const act = async (r: ReportDto, action: string) => {
     setBusy(`${r.id}:${action}`);
-    setError("");
+    setError(null);
     try {
       const res = await fetch(`/api/admin/reports/${r.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || "うまくいきませんでした");
       await load();
     } catch (e) {
-      setError((e as Error).message);
+      setError({ id: r.id, text: (e as Error).message });
     } finally {
       setBusy(null);
       setConfirm(null);
@@ -61,7 +61,6 @@ export default function ReportsPage() {
         {state === "loading" && <Loader size="sm" />}
         {state === "denied" && <Alert color="gray">このページは管理者だけが使えます。</Alert>}
         {state === "error" && <Alert color="red">読み込めませんでした。開き直してください。</Alert>}
-        {error && <Alert color="red">{error}</Alert>}
         {state === "ok" && reports.length === 0 && <Text size="sm">通報はありません。</Text>}
         {reports.map((r) => {
           const b = (a: string) => busy === `${r.id}:${a}`;
@@ -88,6 +87,11 @@ export default function ReportsPage() {
                     {r.body}
                   </Text>
                 )}
+                {!r.body && r.images.length === 0 && r.kind !== "user" && r.kind !== "voice" && (
+                  <Text size="sm" c="dimmed">
+                    （写真だけの発言です。写真の写しは保存できませんでした）
+                  </Text>
+                )}
                 {r.images.length > 0 && (
                   <Group gap={8}>
                     {r.images.map((u) => (
@@ -112,6 +116,11 @@ export default function ReportsPage() {
                   通報した人：{r.reporter.name}
                   {r.handledAt && ` ・ ${fmt(r.handledAt)} に ${r.handledBy} さんが対応`}
                 </Text>
+                {error?.id === r.id && (
+                  <Text size="sm" c="red" role="alert">
+                    {error.text}
+                  </Text>
+                )}
                 <Group gap={8}>
                   {r.openPostId && (
                     <Button component={Link} href={`/#/post/${r.openPostId}`} size="xs" variant="default">

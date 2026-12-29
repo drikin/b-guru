@@ -101,7 +101,7 @@ export async function createReport(
   return addReport(me, kind, id, found, input.reason as ReportReason, detail || null);
 }
 
-/** 書いて管理者に知らせる（ボイスの通報 lib/voice-actions.ts からも）。同じものの通報がまだ対応前なら、増やさず受け取ったことにする。 */
+/** 書いて管理者に知らせる（ボイスの通報 lib/voice-actions.ts からも）。同じものの通報がまだ対応前なら、増やさず理由と説明を書き足す。 */
 export async function addReport(me: string, kind: ReportKind, id: number, found: Found, reason: ReportReason, detail: string | null): Promise<Out> {
   // 1 人ずつ順に（同時に送って回数の上限を抜けられないように）。
   const client = await pool.connect();
@@ -116,10 +116,12 @@ export async function addReport(me: string, kind: ReportKind, id: number, found:
     }
     const r = await client.query(
       `INSERT INTO content_reports (kind, target_id, target_email, reporter_email, reason, detail, body)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING RETURNING id`,
-      [kind, id, norm(found.author), me, reason, detail, found.body]
+       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (kind, target_id, target_email, reporter_email) WHERE handled_at IS NULL
+       DO UPDATE SET detail = left(concat_ws(E'\n', content_reports.detail, '（追記）' || $8 || COALESCE('：' || $6, '')), 4000)
+       RETURNING id, (xmax = 0) AS fresh`,
+      [kind, id, norm(found.author), me, reason, detail, found.body, REPORT_REASONS[reason]]
     );
-    reportId = r.rows[0]?.id ?? null;
+    reportId = r.rows[0]?.fresh ? r.rows[0].id : null;
     await client.query("COMMIT");
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});
@@ -300,7 +302,9 @@ async function deleteContent(kind: ReportKind, id: number, author: string): Prom
   }
   if (kind === "dm" || kind === "gdm") {
     // 写真は、どの発言にも付いていないものとして 1 日で消える（lib/dm-media.ts）。
-    await pool.query(kind === "dm" ? `DELETE FROM dm_messages WHERE id = $1 AND sender_email = $2` : `DELETE FROM gdm_messages WHERE id = $1 AND sender_email = $2`, [id, author]);
+    const { removeDmByAdmin } = await import("./dm");
+    const { removeGroupMessageByAdmin } = await import("./gdm");
+    await (kind === "dm" ? removeDmByAdmin(id, author) : removeGroupMessageByAdmin(id, author));
     return null;
   }
   return "消すものがありません";

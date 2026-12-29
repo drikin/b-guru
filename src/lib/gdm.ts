@@ -37,6 +37,7 @@ import {
   checkReactRate,
   checkEditRate,
   reactionsForViewers,
+  REMOVED_BY_ADMIN,
   toggleReactionOr400,
   dmEnabledFor,
   isActiveMember,
@@ -1150,6 +1151,22 @@ export async function reactGroupMessage(
     emitPersonal(viewer, { type: "gdm", data: { action: "reaction", group_id: row.group_id, message_id: row.id, reactions: list } });
   }
   return r;
+}
+
+/** 通報された発言を消す（lib/reports.ts）。開いている画面には「編集」の形で流す（removeDmByAdmin と同じ）。 */
+export async function removeGroupMessageByAdmin(id: number, author: string): Promise<void> {
+  const r = await pool.query(
+    `DELETE FROM gdm_messages WHERE id = $1 AND sender_email = $2 AND kind = 'text' RETURNING id, group_id, sender_email, kind, body, images, created_at, edited_at`,
+    [id, normEmail(author)]
+  );
+  const row = r.rows[0] as MsgRow | undefined;
+  if (!row) return;
+  const members = (await loadGroup(row.group_id))?.members ?? [];
+  const lk = await lookup([...members.map((m) => m.email), normEmail(author)]);
+  const gone: MsgRow = { ...row, body: REMOVED_BY_ADMIN, images: [] };
+  for (const v of viewersOf(row, members)) {
+    emitPersonal(v, { type: "gdm", data: { action: "edit", group_id: row.group_id, message: toGMessageDto(gone, v, lk) } });
+  }
 }
 
 /** 30 日を過ぎた発言を消す（1 対 1 の掃除から呼ぶ）。 */

@@ -9099,10 +9099,13 @@ export default function Home() {
       if (blocked) {
         setChatMessages((prev) => prev.filter((m) => m.authorId !== userId));
         setProfilePosts((prev) => prev.filter((p) => p.authorId !== userId));
-        if (threadPostRef.current?.authorId === userId) leaveThread();
+        // 開いている投稿は読み直さない（書きかけの返信を消さないように）。相手の分だけ外す。
+        setThreadReplies((prev) => prev.filter((p) => p.authorId !== userId));
+        if (threadPostRef.current?.authorId === userId) {
+          leaveThread();
+          window.history.replaceState({}, "", "#/");
+        }
       }
-      const t = threadPostRef.current;
-      if (t && t.authorId !== userId) openThreadRef.current(t.id);
       loadFeed(undefined, searchQueryRef.current.trim() || undefined);
       loadersRef.current?.loadHot();
       void loadersRef.current?.loadChat();
