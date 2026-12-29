@@ -4,6 +4,7 @@ import path from "path";
 import crypto from "crypto";
 import { getSessionEmail } from "@/lib/session";
 import { isDrikin } from "@/lib/drinews";
+import { preparePostImage, UnstrippableImage } from "@/lib/upload";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -47,9 +48,16 @@ export async function POST(req: NextRequest) {
 
   const ext = path.extname(f.name) || ".jpg";
   const safeExt = [".jpg", ".jpeg", ".png", ".webp", ".gif"].includes(ext) ? ext : ".jpg";
-  const filename = `${Date.now()}-${crypto.randomBytes(6).toString("hex")}${safeExt}`;
-  const buf = Buffer.from(await f.arrayBuffer());
-  await writeFile(path.join(uploadDir, filename), buf);
+  // ドリ日記の画像はログインなしで見られる（メールに載る）ので、位置情報などを必ず落とす。大きさは変えない。
+  let prepared: { data: Buffer; ext?: string };
+  try {
+    prepared = await preparePostImage(Buffer.from(await f.arrayBuffer()), 20_000);
+  } catch (e) {
+    if (e instanceof UnstrippableImage) return NextResponse.json({ error: e.message }, { status: 400 });
+    throw e;
+  }
+  const filename = `${Date.now()}-${crypto.randomBytes(6).toString("hex")}${prepared.ext ?? safeExt}`;
+  await writeFile(path.join(uploadDir, filename), prepared.data);
 
   return NextResponse.json({ url: `/api/drinews/image/${filename}` }, { status: 201 });
 }

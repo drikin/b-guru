@@ -1,6 +1,7 @@
 /* カスタム絵文字の登録・削除（Web の /api/emojis と、アプリの /api/agent/emojis で同じ）。
  * 2026-10-27 オーナー「誰でもどこからでも絵文字を登録削除できるようにする」: 削除も誰でも（前は登録した本人と管理者だけ）。
  * 消すとその絵文字のリアクションも消えるので、誰が登録・削除したかを custom_emoji_log に残し、回数に枠を設ける。 */
+import { stripImageMetadata } from "./strip-metadata";
 import { writeFile, mkdir, rm } from "fs/promises";
 import path from "path";
 import crypto from "crypto";
@@ -50,7 +51,9 @@ export async function registerCustomEmoji(email: string, rawName: unknown, file:
   const filename = `emoji-${crypto.randomBytes(8).toString("hex")}${ext}`;
   const dir = path.join(process.cwd(), "public", "uploads");
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, filename), Buffer.from(await file.arrayBuffer()));
+  const raw = Buffer.from(await file.arrayBuffer());
+  // 動く画像の付帯情報も落とす（JPEG は向きの情報が要るので、配信のときに落とす: lib/media-variants.ts）
+  await writeFile(path.join(dir, filename), (ext === ".jpg" ? null : stripImageMetadata(raw)) ?? raw);
   try {
     // Served through /api/media so runtime-uploaded files do not hit the `public/` build-manifest 404 problem.
     const emoji = await createCustomEmoji(name, `/api/media/${filename}`, email);

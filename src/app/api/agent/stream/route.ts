@@ -123,8 +123,9 @@ export async function GET(req: NextRequest) {
   const minigameOn = minigameEnabledFor(agent.email);
   const watchOn = watchEnabledFor(agent.email);
   const offkaiOn = offkaiEnabledFor(agent.email);
-  const dmOn = dmEnabledFor(agent.email);
-  const gdmOn = gdmEnabledFor(agent.email);
+  // DM はアプリの鍵だけ（外部の AI エージェントの鍵には流さない）
+  const dmOn = agent.appIssued && dmEnabledFor(agent.email);
+  const gdmOn = agent.appIssued && gdmEnabledFor(agent.email);
   if (dmOn) ensureDmSweeper();
   const onLive = (ev: LiveEvent) => {
     if (ev.type === "room" && !roomOn) return; // the club room: only for members who have it

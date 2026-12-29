@@ -1,7 +1,7 @@
 /* 写真・動画の Range（206 の中身・末尾・416）と HEAD */
 import { it, expect, vi, beforeAll, afterAll } from "vitest";
 import { NextRequest } from "next/server"; import { mkdtemp, mkdir, writeFile, rm } from "fs/promises"; import os from "os"; import path from "path";
-vi.mock("@/lib/download-auth", () => ({ mediaAuthEmail: async () => "a@x", downloadAuthEmail: async () => "a@x" }));
+vi.mock("@/lib/download-auth", () => ({ mediaViewer: async () => ({ email: "a@x", app: true }), downloadAuthEmail: async () => "a@x" }));
 const rel = async () => ({ path: path.join(dir, "public/uploads/1-a.mp4"), size: 1000, file: "a.bin", version: "1" });
 vi.mock("@/lib/app-downloads", () => ({ getMacRelease: () => rel(), getAndroidRelease: () => rel() }));
 vi.mock("@/lib/dm-media", () => ({ canViewDmMedia: async () => true, dmMediaDir: () => "" }));

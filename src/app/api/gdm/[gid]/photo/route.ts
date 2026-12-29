@@ -3,7 +3,7 @@
  *   POST   : 設定・取り替え（Web、multipart の photo。別サイトからのフォーム送信を断るためオリジンを確かめる）
  *   DELETE : 外す */
 import { NextRequest } from "next/server";
-import { mediaAuthEmail } from "@/lib/download-auth";
+import { mediaViewer } from "@/lib/download-auth";
 import { gdmEnabledFor, readGroupPhoto } from "@/lib/gdm";
 import { gdmRemovePhotoApi, gdmSetPhotoApi } from "@/lib/gdm-api";
 import { sameOrigin } from "../../../auth/_lib";
@@ -16,7 +16,8 @@ type RC = { params: Promise<{ gid: string }> };
 
 export async function GET(req: NextRequest, rc: RC) {
   return guarded(async () => {
-    const email = await mediaAuthEmail(req);
+    const viewer = await mediaViewer(req);
+    const email = viewer?.app ? viewer.email : null; // DM と同じく、外部の AI エージェントの鍵には出さない
     if (!email) return UNAUTHORIZED();
     const { gid } = await rc.params;
     const data = gdmEnabledFor(email) ? await readGroupPhoto(email, gid).catch(() => null) : null;

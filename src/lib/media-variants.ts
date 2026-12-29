@@ -10,6 +10,7 @@ import { mkdir, readdir, rename, rm, stat, writeFile } from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import {
+  MEDIA_WIDTHS,
   POST_IMAGE_MAX_SIDE,
   canPassThrough,
   extForFormat,
@@ -176,6 +177,14 @@ async function evict(): Promise<void> {
     /* best-effort */
   } finally {
     evicting = false;
+  }
+}
+
+/** 原本を消したとき: 縮小版も消す（lib/post-files.ts）。 */
+export async function removeMediaVariants(filename: string): Promise<void> {
+  for (const w of MEDIA_WIDTHS) {
+    decisions.delete(`${filename}|${w}`);
+    for (const ext of [".jpg", ".png", ".webp"]) await rm(inCache(variantName(filename, w, ext)), { force: true });
   }
 }
 

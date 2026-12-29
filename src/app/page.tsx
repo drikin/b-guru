@@ -8432,7 +8432,19 @@ export default function Home() {
   }, [auth, loginStep, checkAuth]);
 
   const logout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
+    // このブラウザへの通知も止める（共用の PC で、次の人に前の人あての知らせを見せない）。
+    // 通知の仕組みが黙っても、ログアウトは待たせない。
+    const sub = await Promise.race([
+      (async () => (await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription()) ?? null)().catch(() => null),
+      new Promise<null>((r) => setTimeout(() => r(null), 1500)),
+    ]);
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(sub ? { pushEndpoint: sub.endpoint } : {}),
+    });
+    if (sub) void sub.unsubscribe().catch(() => {});
+    setPushEnabled(false);
     setAuthFailed(false);
     setAuth(null);
     // メニューの並びはその人の設定なので、共用の端末で次にログインした人へ持ち越さない（既読と同じ考え方）

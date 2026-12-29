@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { stat } from "fs/promises";
 import path from "path";
-import { mediaAuthEmail } from "@/lib/download-auth";
+import { mediaViewer } from "@/lib/download-auth";
 import { streamFile } from "@/lib/file-stream";
 import { mediaVariant } from "@/lib/media-variants";
 import { canViewDmMedia, dmMediaDir } from "@/lib/dm-media";
@@ -25,8 +25,8 @@ export async function GET(
 ) {
   // Uploaded media requires auth (same as posting): a browser session, or the
   // native app's agent token (Bearer) — see lib/download-auth.ts.
-  const email = await mediaAuthEmail(req);
-  if (!email) {
+  const viewer = await mediaViewer(req);
+  if (!viewer) {
     return NextResponse.json({ error: "ログインが必要です" }, { status: 401 });
   }
 
@@ -38,7 +38,7 @@ export async function GET(
   }
 
   // ✉️👥 DM の写真は当事者（グループはいまのメンバー）と上げた本人だけ（lib/dm-media.ts）。ほかの人には無いのと同じ 404。
-  if (filename.startsWith("dm-") && !(await canViewDmMedia(email, filename).catch(() => false))) {
+  if (filename.startsWith("dm-") && !(viewer.app && (await canViewDmMedia(viewer.email, filename).catch(() => false)))) {
     return NextResponse.json({ error: "見つかりません" }, { status: 404 });
   }
 

@@ -4,7 +4,8 @@
 export type BeagleAction =
   | { type: "post"; text: string }
   | { type: "reply"; parentId: number; text: string }
-  | { type: "introduce"; email: string; text: string };
+  // userId は users.user_id（メールは AI にも記録にも出さない）
+  | { type: "introduce"; userId: string; text: string };
 
 /** プロフィール更新の紹介におけるグレース期間。
  *  同一ユーザーはこの期間内に編集を繰り返しても再紹介しない（紹介の連投防止）。 */
@@ -53,7 +54,7 @@ export interface BeagleTimelineSignal {
   }[];
   /** プロフィールを更新したがビーグルがまだ紹介していない人（紹介対象）。 */
   profileUpdates: {
-    email: string;
+    userId: string;
     name: string;
     bio: string;
     headerImage: string | null;

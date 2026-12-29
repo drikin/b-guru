@@ -50,6 +50,8 @@ export async function savePushSubscription(
   auth: string,
   userAgent?: string | null
 ): Promise<void> {
+  // 1 つのブラウザの届け先は、いま使っている人だけのもの（共用の PC で前の人あての知らせを出さない）。
+  await pool.query(`DELETE FROM push_subscriptions WHERE endpoint = $1 AND email <> $2`, [endpoint, email]);
   await pool.query(
     `INSERT INTO push_subscriptions (email, endpoint, p256dh, auth, user_agent)
      VALUES ($1, $2, $3, $4, $5)
@@ -67,6 +69,11 @@ export async function deletePushSubscription(email: string, endpoint: string): P
     email,
     endpoint,
   ]);
+}
+
+/** ログアウトしたブラウザの届け先を消す。endpoint はそのブラウザしか知らない長い URL なので、だれの登録でも消してよい。 */
+export async function deletePushEndpoint(endpoint: string): Promise<void> {
+  await pool.query(`DELETE FROM push_subscriptions WHERE endpoint = $1`, [endpoint]);
 }
 
 /** All saved subscriptions, optionally excluding one member (e.g. the author). */
