@@ -18,7 +18,7 @@ if [ "$MODE" = auto ]; then
   MODE=all
   if [ -f "$STAMP" ] && [ $(( $(date +%s) - $(stat -f %m "$STAMP") )) -lt 86400 ]; then MODE=fast; fi
 fi
-FAST=(FeatureTabsUITests TabSwitchFitUITests CatchupUITests LatestRepliesUITests BeagleTalkUITests EditFlowUITests ClubVisibilityUITests MutedWordsUITests ImageViewerUITests)
+FAST=(FeatureTabsUITests TabSwitchFitUITests CatchupUITests LatestRepliesUITests SafetyUITests BeagleTalkUITests EditFlowUITests ClubVisibilityUITests MutedWordsUITests ImageViewerUITests)
 ONLY=()
 if [ "$MODE" = fast ]; then for t in "${FAST[@]}"; do ONLY+=("-only-testing:BguruChatiOSUITests/$t"); done
 elif [ "$MODE" != all ]; then echo "usage: uitests.sh fast|all|auto [UDID]" >&2; exit 2; fi
