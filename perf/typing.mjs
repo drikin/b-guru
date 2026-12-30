@@ -29,15 +29,16 @@ export async function typing(open, app) {
   page.on("pageerror", (e) => errors.push(e.message.slice(0, 160)));
   await page.goto(app.url, { waitUntil: "load" });
   await page.waitForSelector("[data-post-id]");
+  let before = 0;
   const check = async (name, box) => {
-    errors.length = 0;
+    before = errors.length;
     await box.waitFor({ timeout: 15000 });
     await box.evaluate((el, src) => (0, eval)(`(${src})`)(el, 120), burst.toString());
     await page.waitForTimeout(1500);
     const v = await box.inputValue().catch(() => null);
-    const ok = errors.length === 0 && v === "あ".repeat(3);
+    const ok = errors.length === before && v === "あ".repeat(3);
     if (!ok) bad++;
-    console.log(`${ok ? "よし" : "だめ"}  ${name}${ok ? "" : `（残った文字 ${JSON.stringify(v)}・エラー ${errors.length} 件 ${errors[0] ?? ""}）`}`);
+    console.log(`${ok ? "よし" : "だめ"}  ${name}${ok ? "" : `（残った文字 ${JSON.stringify(v)}・エラー ${errors.length - before} 件 ${errors[before] ?? ""}）`}`);
   };
   await check("チャットの欄", page.locator('textarea[placeholder*="メッセージ"]:visible, textarea[aria-label*="メッセージ"]:visible').first());
   await page.getByRole("button", { name: "吠える" }).first().click();
@@ -50,16 +51,30 @@ export async function typing(open, app) {
     console.log(`${ok ? "よし" : "だめ"}  ${name}`);
   };
   const seen = (l, state) => l.waitFor({ state, timeout: 5000 }).then(() => true, () => false);
-  await page.route("**/api/posts/duplicates", (r) =>
-    r.fulfill({ json: { duplicates: [{ id: 1, authorName: "テスト", excerpt: "同じ話題", exact: true, reason: "text", createdAt: new Date().toISOString() }] } })
-  );
+  let delay = 0;
+  await page.route("**/api/posts/duplicates", async (r) => {
+    await new Promise((ok) => setTimeout(ok, delay));
+    await r.fulfill({ json: { duplicates: [{ id: 1, authorName: "テスト", excerpt: "同じ話題", exact: true, reason: "text", createdAt: new Date().toISOString() }] } });
+  });
   const warn = page.locator('[data-cx="duplicate-warning"]');
   await box.fill("同じ話題の投稿です");
   say("重複の警告が出る", await seen(warn, "visible"));
   await box.fill("同じ");
   say("短くすると警告が消える", await seen(warn, "hidden"));
+  await box.fill("同じ話題の投稿です");
+  say("同じ文を入れ直すと、警告がまた出る", await seen(warn, "visible"));
+  await box.fill("");
+  await seen(warn, "hidden");
+  delay = 1000;
+  const asked = page.waitForRequest("**/api/posts/duplicates");
+  await box.fill("同じ話題の投稿です、遅れて届く");
+  await asked;
+  await box.fill("");
+  await page.waitForTimeout(1800);
+  say("消した後に届いた古い答えは出さない", (await warn.count()) === 0);
+  delay = 0;
   await box.fill("同じ話題の投稿です、もう一度");
-  say("警告がまた出る", await seen(warn, "visible"));
+  await seen(warn, "visible");
   await page.locator('[data-cx="duplicate-dismiss"]').click();
   say("警告を閉じると消える", await seen(warn, "hidden"));
   await check("投稿の欄（警告を閉じた後）", box);
@@ -73,6 +88,7 @@ export async function typing(open, app) {
   await page.goto(`${app.url}/#/post/${id}`);
   await page.reload({ waitUntil: "load" });
   await check("返信の欄", page.locator('textarea[aria-label*="返信"]:visible').first());
+  say("検査の間、画面のエラーが 0 件", errors.length === 0);
   await ctx.close();
   return bad;
 }

@@ -4278,6 +4278,7 @@ function ComposerPaper({
     if (body.length < 4 || dupDismissed) {
       // 空のときは setState しない。打つたびに更新を予約すると、続けて打った 50 字目で React が #185 で止める（perf/typing.mjs）。
       if (duplicates.length > 0) setDuplicates([]);
+      dupCheckedRef.current = ""; // 問い合わせ中の答えは捨てる。同じ本文を入れ直したら、もう一度聞く
       return;
     }
     if (dupCheckedRef.current === body) return;
