@@ -4276,7 +4276,8 @@ function ComposerPaper({
     const body = text.trim();
     // 短すぎる本文は判定材料にならない（「お疲れ様です」等で誤警告しない）。
     if (body.length < 4 || dupDismissed) {
-      setDuplicates([]);
+      // 空のときは setState しない。打つたびに更新を予約すると、続けて打った 50 字目で React が #185 で止める（perf/typing.mjs）。
+      if (duplicates.length > 0) setDuplicates([]);
       return;
     }
     if (dupCheckedRef.current === body) return;
@@ -4309,6 +4310,7 @@ function ComposerPaper({
       }
     }, 700);
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- duplicates は消すかどうかを見るだけ（変わっても問い合わせ直さない）
   }, [text, dupDismissed]);
   const fileRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLInputElement>(null);
@@ -4323,7 +4325,7 @@ function ComposerPaper({
   useEffect(() => {
     const want = isMarkdown && !previewHidden && text.trim().length > 0;
     if (!want) {
-      setPreviewHtml("");
+      if (previewHtml) setPreviewHtml(""); // 空のときは setState しない（上の重複チェックと同じ理由）
       return;
     }
     const t = setTimeout(() => {
@@ -4332,6 +4334,7 @@ function ComposerPaper({
       );
     }, 250);
     return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- previewHtml は消すかどうかを見るだけ
   }, [text, isMarkdown, previewHidden]);
 
   const onPick = (files: FileList | null) =>
