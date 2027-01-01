@@ -8,7 +8,12 @@ export function ChatVideo({ url }: { url: string }) {
   const [played, setPlayed] = useState(false);
   const [gone, setGone] = useState(false);
   if (gone) {
-    return <div style={{ fontSize: 12, color: "var(--mantine-color-dimmed)" }}>🎬 この動画は再生できません</div>;
+    // e.g. an iPhone's HEVC in a browser without it: the file itself can still be opened.
+    return (
+      <div style={{ fontSize: 13 }}>
+        🎬 ここでは再生できません（<a href={url} target="_blank" rel="noreferrer">動画を開く</a>）
+      </div>
+    );
   }
   return (
     <div style={{ position: "relative", width: 280, maxWidth: "100%" }} data-cx="chat-video">
