@@ -253,7 +253,7 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
         // Editing changes the text only; a new message may be photos alone.
         if (id != null) {
             if (text.isBlank()) return
-        } else if (photos.loading > 0 || (text.isBlank() && photos.photos.isEmpty())) return
+        } else if (photos.loading > 0 || (text.isBlank() && photos.isEmpty)) return
         d.text = ""
         justSent = text to System.currentTimeMillis()
         if (id != null) {
@@ -262,9 +262,9 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
         } else {
             val reply = replyTarget
             replyTarget = null
-            store.send(text, photos.take(), reply) { body, p ->
+            store.send(text, photos.take(), reply, photos.takeVideo()) { body, p, v ->
                 if (d.text.isEmpty()) d.text = body
-                photos.restore(p)
+                photos.restore(p, v)
             }
         }
         runCatching { focus.requestFocus() }
@@ -290,6 +290,9 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
         m.authorName?.takeIf { it.isNotEmpty() }?.let { mentionReply(it) }
     }
 
+
+    // 🎬 Another tab (this page stays composed): a chat video stops.
+    LaunchedEffect(visible) { if (!visible && InlineMedia.current?.contains("/api/media/chat-") == true) InlineMedia.pause() }
 
     // 「チャットに引用」 from a post's menu: once the chat is on screen, add the quote after
     // the draft (an edit in progress is dropped) and focus the composer, cursor at the end.
@@ -368,7 +371,7 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
                                 }
                             }
                             itemsIndexed(reversed, key = { _, r -> r.key }, contentType = { _, r ->
-                                val photo = r.message.images.isNotEmpty() || r.localImages.isNotEmpty()
+                                val photo = r.message.images.isNotEmpty() || r.localImages.isNotEmpty() || r.message.videoUrl != null || r.localVideo
                                 (if (r.message.isAuthor) "mine" else "theirs") + if (photo) "-photo" else ""
                             }) { i, row ->
                                 val prev = reversed.getOrNull(i + 1)?.message
@@ -663,14 +666,15 @@ private fun Composer(
     val draft = field.text
     val caps = store.capabilities
     val maxPhotos = caps?.maxChatImages ?: 4
+    val videoMaxMb = caps?.chatVideoMaxMb
     // Photos are hidden while editing: an edit changes the text only.
     val canAttach = !editing && caps?.canSendImages == true
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // The system Photo Picker (no storage permission). Its limit is fixed per launcher,
     // so extra picks beyond the remaining slots are dropped in add().
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(maxPhotos.coerceAtLeast(2))) { uris ->
-        if (uris.isNotEmpty()) scope.launch { photos.add(context, uris, maxPhotos, caps?.chatImageMaxSide ?: 1280) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(maxPhotos.coerceAtLeast(2) + if (videoMaxMb != null) 1 else 0)) { uris ->
+        if (uris.isNotEmpty()) scope.launch { photos.add(context, uris, maxPhotos, caps?.chatImageMaxSide ?: 1280, videoMaxMb) }
     }
     val camera = rememberCameraCapture { ctx, uri -> photos.add(ctx, listOf(uri), maxPhotos, caps?.chatImageMaxSide ?: 1280) }
     val pasteImages = rememberPasteImages(photos, maxPhotos, caps?.chatImageMaxSide ?: 1280, enabled = canAttach)
@@ -700,10 +704,19 @@ private fun Composer(
                 if (canAttach) ComposerPhotos(photos)
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (canAttach) {
+                        // 🖼️ photos, and one video when the server takes them (the same picker).
+                        val canVideo = videoMaxMb != null && photos.video == null
+                        val canPhoto = photos.remaining(maxPhotos) > 0
                         IconButton(
-                            onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                            enabled = photos.remaining(maxPhotos) > 0,
-                        ) { Text("🖼️", fontSize = 20.sp, modifier = Modifier.alpha(if (photos.remaining(maxPhotos) > 0) 1f else 0.4f)) }
+                            onClick = {
+                                picker.launch(PickVisualMediaRequest(
+                                    if (canVideo && canPhoto) ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                    else if (canVideo) ActivityResultContracts.PickVisualMedia.VideoOnly
+                                    else ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            enabled = canPhoto || canVideo,
+                            modifier = Modifier.semantics { contentDescription = if (videoMaxMb != null) "写真・動画を付ける" else "写真を付ける" },
+                        ) { Text("🖼️", fontSize = 20.sp, modifier = Modifier.alpha(if (canPhoto || canVideo) 1f else 0.4f)) }
                         CameraButton(onClick = camera, enabled = photos.remaining(maxPhotos) > 0)
                     }
                     if (!editing && store.capabilities?.canAskBeagle == true) {
@@ -745,7 +758,7 @@ private fun Composer(
                                 ),
                         )
                     }
-                    val hasContent = draft.isNotBlank() || (canAttach && photos.photos.isNotEmpty())
+                    val hasContent = draft.isNotBlank() || (canAttach && !photos.isEmpty)
                     val canSend = hasContent && (editing || photos.loading == 0) && (caps?.canSend ?: true)
                     IconButton(onClick = onSubmit, enabled = canSend) {
                         Icon(
@@ -859,7 +872,12 @@ private fun MessageRow(
                             onLongPress = { menu = true },
                         )
                     }
-                    // A photo-only message has no text bubble.
+                    m.videoUrl?.let { PostVideo(it, chatSide = 220.dp) }
+                        ?: if (row.localVideo && row.state != SendState.SENT) Box(
+                            Modifier.size(220.dp).clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = 0.7f)),
+                            contentAlignment = Alignment.Center,
+                        ) { Text(if (row.state == SendState.FAILED) "🎬 動画" else "🎬 動画を送信中…", color = Color.White, style = MaterialTheme.typography.labelLarge) } else Unit
+                    // A photo-only (or video-only) message has no text bubble.
                     if (body.isNotEmpty()) {
                         // Parsed once per message, not on every frame of a scroll.
                         val emojiOnly = remember(body) { isEmojiOnly(body) }
@@ -958,6 +976,13 @@ internal fun ChatImageCell(url: String?, local: ImageBitmap?, size: Modifier, ma
 /** Attached photos above the text field, each with ✕, and a spinner while decoding. */
 @Composable
 internal fun ComposerPhotos(photos: ChatAttachments) {
+    photos.video?.let { v ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("🎬 ${v.name}（${MediaRules.sizeText(v.bytes)}）", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f, fill = false))
+            IconButton(onClick = photos::removeVideo) { Icon(Icons.Default.Close, "動画を外す", modifier = Modifier.size(18.dp)) }
+        }
+    }
     if (photos.photos.isEmpty() && photos.loading == 0) return
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         photos.photos.forEachIndexed { i, p ->

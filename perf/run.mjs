@@ -12,6 +12,7 @@
  *   node perf/run.mjs --scroll [--device pc]   スクロールだけを 1 版 9 回ずつ測る（端末を省くとスマホ相当）。--against と使うと新旧を交互に測る
  *   node perf/run.mjs --feed               過去の投稿の続き読みとリアクションの動きだけを確かめる（feed.mjs。混んでいてもよい）
  *   node perf/run.mjs --typing             続けて一気に打っても止まらないかだけを確かめる（typing.mjs。混んでいてもよい）
+ *   node perf/run.mjs --chatvideo          チャットに動画を付ける・送る・見る動きだけを確かめる（chatvideo.mjs。ffmpeg が要る）
  *   node perf/run.mjs --clean              一時フォルダに残してあるビルドを消す
  *
  * 要るもの: Docker（使い捨ての Postgres）と playwright の chromium。初回はビルドを含めて 1 版 5 分ほど。
@@ -35,6 +36,7 @@ import { fileURLToPath } from "node:url";
 import { feed } from "./feed.mjs";
 import { thread } from "./thread.mjs";
 import { typing } from "./typing.mjs";
+import { chatvideo } from "./chatvideo.mjs";
 import { META, isWorse, median, summarize } from "./judge.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -447,6 +449,14 @@ if (process.argv.includes("--feed")) {
   for (const app of apps) {
     console.log(`\n${app.sha}`);
     n = await feed((a) => open(browser, a, "pc"), app); // 合否は最後の版（--ref）で決める
+  }
+  process.exit(n ? 1 : 0);
+}
+if (process.argv.includes("--chatvideo")) {
+  let n = 0;
+  for (const app of apps) {
+    console.log(`\n${app.sha}`);
+    n = await chatvideo((a, d) => open(browser, a, d), app);
   }
   process.exit(n ? 1 : 0);
 }

@@ -100,7 +100,7 @@ object ReportBlockRules {
         val m = row.message
         // kind のあるもの（ビーグル・部室の出入り・☗）は人の発言ではない。
         if (m.isAuthor || m.id <= 0 || row.state != SendState.SENT || m.kind != null || isSystem(m.authorName, m.avatar)) return null
-        return ReportTarget("chat", m.id, m.authorId, m.authorName ?: "会員", m.avatar, m.visibleBody, m.images.size)
+        return ReportTarget("chat", m.id, m.authorId, m.authorName ?: "会員", m.avatar, m.visibleBody, m.images.size, m.videoUrl != null)
     }
 
     fun of(row: DMRow, peer: DMPeer): ReportTarget? {

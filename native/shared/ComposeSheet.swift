@@ -28,8 +28,17 @@ final class PostDraft {
     /// A video or a sound (one of them, §10.2), a poll, a club chosen by hand — new posts only.
     /// Its temporary copy is removed when it is replaced, taken off or sent.
     var media: PickedMedia? {
-        didSet { if let old = oldValue, old != media { old.discard() } }
+        didSet { if let old = oldValue, old != media, !handingOver { old.discard() } }
     }
+    /// takePhotos gives the video to the message being sent: its file stays.
+    private var handingOver = false
+    /// 🎬 The chat's draft: photos and one video behind the same button / drop (the timeline has its own video
+    /// button). nil: photos only; otherwise the largest video in MB.
+    var videoMaxMB: Int?
+    /// Nothing more can be attached with the chat's button.
+    var isFull: Bool { images.count >= maxImages && (videoMaxMB == nil || media != nil) }
+    /// How many more the chat's picker offers.
+    var room: Int { max(1, maxImages - images.count + (videoMaxMB != nil && media == nil ? 1 : 0)) }
     var poll: PollDraft?
     var club: String?
 
@@ -49,10 +58,44 @@ final class PostDraft {
         let items = picks
         picks = []
         var failed = 0
-        for item in items where images.count < maxImages {
-            if let data = await Self.load(item), await append(data) {} else { failed += 1 }
+        var problem: String?
+        // A Live Photo may list a movie too: it goes as a photo.
+        func isMovie(_ i: PhotosPickerItem) -> Bool {
+            videoMaxMB != nil && i.supportedContentTypes.contains { $0.conforms(to: .movie) } && !i.supportedContentTypes.contains { $0.conforms(to: .image) }
         }
-        error = failed > 0 ? "画像を \(failed) 枚読み込めませんでした（別の写真で試すか、ファイルから選んでください）" : nil
+        loadingVideo = items.contains(where: isMovie) // from the start: sending waits for it
+        defer { loadingVideo = false }
+        for item in items {
+            if isMovie(item) {
+                let f = try? await item.loadTransferable(type: PickedMovieFile.self)
+                if let f { problem = take(video: f.url, copy: false) ?? problem } else { problem = "動画を読み込めませんでした" }
+            } else if images.count >= maxImages {
+                problem = problem ?? "写真は \(maxImages) 枚までです"
+            } else if let data = await Self.load(item), await append(data) {} else { failed += 1 }
+        }
+        error = problem ?? (failed > 0 ? "画像を \(failed) 枚読み込めませんでした（別の写真で試すか、ファイルから選んでください）" : nil)
+    }
+
+    /// A picked video is being copied out of the library (an iCloud original can take a while).
+    private(set) var loadingVideo = false
+
+    /// 🎬 Attach a video (the timeline's formats and size). Returns why not.
+    private func take(video url: URL, copy: Bool) -> String? {
+        guard let maxMB = videoMaxMB else { return nil }
+        // Before copying: a second one, or one far too large, is refused without reading it.
+        if media != nil { if !copy { PickedMedia(kind: .video, file: url).discard() }; return "動画は 1 本までです" }
+        let scoped = copy && url.startAccessingSecurityScopedResource()
+        let early = MediaKind.video.problem(with: url, maxMB: maxMB)
+        if scoped { url.stopAccessingSecurityScopedResource() }
+        if let early { if !copy { PickedMedia(kind: .video, file: url).discard() }; return early }
+        guard let picked = copy ? PickedMedia.copy(url, kind: .video) : PickedMedia(kind: .video, file: url) else { return "動画を読み込めませんでした" }
+        if let problem = MediaKind.video.problem(with: picked.file, maxMB: maxMB) { picked.discard(); return problem }
+        media = picked
+        return nil
+    }
+
+    private static func isVideo(_ url: URL) -> Bool {
+        UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true || MediaKind.videoTypes[url.pathExtension.lowercased()] != nil
     }
 
     /// The photo's bytes; if the library will not hand them over directly (e.g. an
@@ -90,14 +133,17 @@ final class PostDraft {
     func add(fileURLs: [URL]) {
         var datas: [Data] = []
         var failed = 0
-        for url in fileURLs.prefix(max(0, maxImages - images.count)) {
+        var problem: String?
+        let videos = videoMaxMB == nil ? [] : fileURLs.filter(Self.isVideo)
+        for v in videos { problem = take(video: v, copy: true) ?? problem }
+        for url in fileURLs.filter({ !videos.contains($0) }).prefix(max(0, maxImages - images.count)) {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             if let data = try? Data(contentsOf: url) { datas.append(data) } else { failed += 1 }
         }
         Task {
             for data in datas where !(await append(data)) { failed += 1 }
-            error = failed > 0 ? "画像を \(failed) 枚読み込めませんでした" : nil
+            error = problem ?? (failed > 0 ? "画像を \(failed) 枚読み込めませんでした" : nil)
         }
     }
 
@@ -112,12 +158,15 @@ final class PostDraft {
         }
     }
 
-    /// Hands the attached photos to a chat message and empties the tray.
+    /// Hands the attached photos (and the chat's video) to a chat message and empties the tray.
     func takePhotos() -> OutgoingPhotos? {
-        guard !originals.isEmpty else { return nil }
-        let p = OutgoingPhotos(previews: images, originals: originals)
+        guard !originals.isEmpty || media != nil else { return nil }
+        let p = OutgoingPhotos(previews: images, originals: originals, video: media)
         images = []
         originals = []
+        handingOver = true
+        media = nil
+        handingOver = false
         error = nil
         return p
     }
@@ -199,11 +248,17 @@ final class OutgoingPhotos {
     let previews: [PlatformImage]
     let originals: [Data]
     var urls: [String]?
+    /// 🎬 The chat's video: streamed from its temporary copy, which goes away with this object (sent or 取り消す).
+    let video: PickedMedia?
+    var videoURL: String?
 
-    init(previews: [PlatformImage], originals: [Data]) {
+    init(previews: [PlatformImage], originals: [Data], video: PickedMedia? = nil) {
         self.previews = previews
         self.originals = originals
+        self.video = video
     }
+
+    deinit { video?.discard() }
 
     /// ✉️ DM / 👥 グループ DM: small JPEGs (long side `maxSide`, no metadata — the chat's rule) uploaded
     /// to `path` once; a retry reuses the URLs.
@@ -250,6 +305,14 @@ struct DraftImages: View {
     let draft: PostDraft
 
     var body: some View {
+        // 🎬 the chat's video (the timeline's composers draw their own chip: videoMaxMB nil).
+        if draft.videoMaxMB != nil {
+            if let media = draft.media {
+                MediaChip(media: media) { draft.media = nil }.frame(maxWidth: 360)
+            } else if draft.loadingVideo {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text("動画を読み込んでいます…").font(.app(.caption)).foregroundStyle(.secondary) }
+            }
+        }
         if !draft.images.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {

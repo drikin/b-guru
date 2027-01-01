@@ -215,11 +215,12 @@ class ApiClient(val token: String) : PostOpsApi {
         if (ids.isEmpty()) emptyList() else get<MembersResponse>("/api/agent/members", mapOf("ids" to ids.take(100).joinToString(","))).members
     suspend fun chatMessage(id: Long): ChatMessage = get<ChatSendResponse>("/api/agent/chat/$id").message
 
-    suspend fun post(body: String, clientId: String, images: List<String> = emptyList(), replyTo: Long? = null): ChatMessage =
+    suspend fun post(body: String, clientId: String, images: List<String> = emptyList(), replyTo: Long? = null, video: String? = null): ChatMessage =
         decode<ChatSendResponse>(send(request("POST", "/api/agent/chat", buildJsonObject {
             put("body", body); put("client_id", clientId)
             if (replyTo != null) put("reply_to_id", replyTo)
             if (images.isNotEmpty()) put("images", JsonArray(images.map { JsonPrimitive(it) }))
+            if (video != null) put("video_url", video)
         }))).message
 
     /** 🐶 Ask the server's Beagle to answer my @ビーグル question now (the answer comes on the stream). */
@@ -640,10 +641,11 @@ class ApiClient(val token: String) : PostOpsApi {
     suspend fun deleteCustomEmoji(template: String, id: Long) { send(request("DELETE", template.replace("{id}", "$id"))) }
 
     /** A video or a sound (multipart `video` / `audio`, one per call): /api/media/… URL. `body`
-     *  streams the file (up to 100 MB), so the call has no overall time limit beyond 15 minutes. */
-    suspend fun uploadMedia(field: String, fileName: String, body: okhttp3.RequestBody): String {
+     *  streams the file (up to 100 MB), so the call has no overall time limit beyond 15 minutes.
+     *  [path]: the timeline's upload, or the chat's (video only). */
+    suspend fun uploadMedia(field: String, fileName: String, body: okhttp3.RequestBody, path: String = "/api/agent/upload"): String {
         val form = MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart(field, fileName, body).build()
-        val req = Request.Builder().url(Net.BASE + "/api/agent/upload").header("Authorization", "Bearer $token").post(form).build()
+        val req = Request.Builder().url(Net.BASE + path).header("Authorization", "Bearer $token").post(form).build()
         val client = Net.http.newBuilder().callTimeout(15, TimeUnit.MINUTES).writeTimeout(120, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS).build()
         client.newCall(req).await().use {
             val text = it.body.string()

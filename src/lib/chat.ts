@@ -6,7 +6,7 @@
  * This is the "ephemeral chat" counterpart to the timeline: chat messages
  * live in `chat_messages` and never appear in the feed.
  */
-import { readdir, rm, stat } from "fs/promises";
+import { readdir, rm, stat, utimes } from "fs/promises";
 import path from "path";
 import { pool } from "./db";
 import { gravatarUrl, SYSTEM_EMAIL } from "./posts";
@@ -36,6 +36,9 @@ export interface ChatMessage {
   editedAt: string | null; // ISO timestamp of the edit
   /** Attached photos (/api/media/chat-…), at most CHAT_MAX_IMAGES. */
   images?: string[];
+  /** 🎬 Attached video (/api/media/chat-….mp4|webm|mov), at most one. In the table it is the last
+   *  entry of `images` (no extra column); splitChatMedia takes it out. */
+  video?: string;
   /** "notice": a quiet one-line note from B-guru (room comings and goings).
    *  "shogi": the ☗ 将棋 game card (lib/shogi.ts) — `shogiGameId` says which game. Its body
    *  is plain text that reads fine on its own, so clients that do not know it show a line. */
@@ -57,7 +60,8 @@ export type ChatReplyRef = { id: number; authorName: string | null; excerpt: str
 /** How long the quoted first words of the answered message are. */
 export const CHAT_REPLY_EXCERPT = 60;
 
-/** The answered message's first words: spaces collapsed, cut at CHAT_REPLY_EXCERPT; 📷 for photos only. */
+/** The answered message's first words: spaces collapsed, cut at CHAT_REPLY_EXCERPT; 📷 / 🎬 for photos / a video only.
+ *  `images`: the table's column (photos and the video). */
 export function chatReplyExcerpt(body: string, images: string[] | null | undefined): string {
   // URL はサイト名だけに（🔗 maps.app.goo.gl）。引用は押すと元へ飛ぶだけでリンクにはしないので、長い URL を
   // そのまま出すと、リンクでない URL が残るうえ冒頭が URL で埋まる（2026-11-14 デプロイ後のチェックで判明）。
@@ -71,7 +75,7 @@ export function chatReplyExcerpt(body: string, images: string[] | null | undefin
     })
     .replace(/\s+/g, " ")
     .trim();
-  if (!t) return images && images.length > 0 ? "📷 写真" : "";
+  if (!t) return chatMediaLabel(images);
   return t.length > CHAT_REPLY_EXCERPT ? t.slice(0, CHAT_REPLY_EXCERPT) + "…" : t;
 }
 
@@ -170,7 +174,7 @@ async function mapRow(
     avatar: gravatarUrl(r.author_email),
     edited: r.edited,
     editedAt: r.edited_at ? new Date(r.edited_at).toISOString() : null,
-    images: r.images ?? [],
+    ...splitChatMedia(r.images),
     ...(r.kind === "notice" ? { kind: "notice" as const } : {}),
     ...(r.kind === "shogi" && r.shogi_game_id ? { kind: "shogi" as const, shogiGameId: r.shogi_game_id } : {}),
     ...(r.kind === "beagle_ai" ? { kind: "beagle_ai" as const, ...(r.reply_to_id ? { replyToId: r.reply_to_id } : {}) } : {}),
@@ -310,19 +314,53 @@ export const CHAT_MAX_IMAGES = 4;
 /** Only photos uploaded for the chat (/api/chat/upload, /api/agent/chat/upload). */
 export const CHAT_IMAGE_RE = /^\/api\/media\/chat-[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp|gif)$/;
 
-/** Body + photos of a message to send. A message may be photos only (empty body).
+/** 🎬 Only a video uploaded for the chat (same formats and size as the timeline's: lib/upload.ts). */
+export const CHAT_VIDEO_RE = /^\/api\/media\/chat-[A-Za-z0-9_-]+\.(mp4|webm|mov)$/;
+
+/** The table's `images` → photos and the video. */
+export function splitChatMedia(stored: string[] | null | undefined): { images: string[]; video?: string } {
+  const all = stored ?? [];
+  const video = all.find((u) => CHAT_VIDEO_RE.test(u));
+  return video ? { images: all.filter((u) => !CHAT_VIDEO_RE.test(u)), video } : { images: all };
+}
+
+/** What a message without text shows in one line (quotes, apps from before photos / videos). */
+export function chatMediaLabel(stored: string[] | null | undefined): string {
+  const { images, video } = splitChatMedia(stored);
+  return images.length > 0 ? "📷 写真" : video ? "🎬 動画" : "";
+}
+
+/** Keep the video as long as its message: files go 25 h after their date (purgeExpiredChatFiles), and a
+ *  video is uploaded when picked, maybe long before it is sent. false = the file is not there (any more). */
+export async function keepChatVideo(url: string): Promise<boolean> {
+  if (!CHAT_VIDEO_RE.test(url)) return false;
+  const now = new Date();
+  try {
+    await utimes(path.join(uploadsDir(), url.slice("/api/media/".length)), now, now);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Body + photos + video of a message to send. A message may be photos or a video only (empty body).
+ *  The returned `images` is what sendChatMessage stores: the photos, then the video.
  *  Shared by the web route and the agent API so both accept exactly the same input. */
 export function normalizeChatInput(
   rawBody: unknown,
-  rawImages: unknown
-): { ok: true; body: string; images: string[] } | { ok: false; error: "empty" | "too long" | "bad images" } {
+  rawImages: unknown,
+  rawVideo: unknown = null
+): { ok: true; body: string; images: string[]; video?: string } | { ok: false; error: "empty" | "too long" | "bad images" | "bad video" } {
   const images = rawImages == null ? [] : Array.isArray(rawImages) ? rawImages : null;
   if (!images || images.length > CHAT_MAX_IMAGES || images.some((u) => typeof u !== "string" || !CHAT_IMAGE_RE.test(u))) {
     return { ok: false, error: "bad images" };
   }
+  if (rawVideo != null && (typeof rawVideo !== "string" || !CHAT_VIDEO_RE.test(rawVideo))) return { ok: false, error: "bad video" };
+  const video = (rawVideo as string | null | undefined) ?? undefined;
+  const media = [...new Set(images as string[]), ...(video ? [video] : [])];
   const body = normalizeChatBody(rawBody);
-  if (body.ok) return { ok: true, body: body.body, images: [...new Set(images as string[])] };
-  if (body.error === "empty" && images.length > 0) return { ok: true, body: "", images: [...new Set(images as string[])] };
+  if (body.ok) return { ok: true, body: body.body, images: media, ...(video ? { video } : {}) };
+  if (body.error === "empty" && media.length > 0) return { ok: true, body: "", images: media, ...(video ? { video } : {}) };
   return body;
 }
 
@@ -516,12 +554,12 @@ const uploadsDir = () => path.join(process.cwd(), "public", "uploads");
 async function removeChatFiles(urls: string[]): Promise<void> {
   await Promise.all(
     urls
-      .filter((u) => CHAT_IMAGE_RE.test(u))
+      .filter((u) => CHAT_IMAGE_RE.test(u) || CHAT_VIDEO_RE.test(u))
       .map((u) => rm(path.join(uploadsDir(), u.slice("/api/media/".length)), { force: true }).catch(() => {}))
   );
 }
 
-/** Chat photos live as long as chat messages: every chat-* file older than the
+/** Chat photos and videos live as long as chat messages: every chat-* file older than the
  *  TTL (plus an hour of slack) goes — attached ones with their message, and ones
  *  uploaded but never sent. No bookkeeping needed. Returns how many were removed. */
 export async function purgeExpiredChatFiles(now = Date.now()): Promise<number> {

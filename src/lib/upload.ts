@@ -79,11 +79,12 @@ export function _bigUploadsInFlightForTest(): number {
 export async function handleUpload(
   req: Request,
   email: string,
-  opts: { imagesOnly?: boolean; chat?: boolean; appMedia?: boolean; offkai?: boolean; dm?: boolean; onForm?: (form: FormData) => void; onSaved?: (urls: string[]) => Promise<void> } = {}
+  opts: { imagesOnly?: boolean; chat?: boolean; chatVideo?: boolean; appMedia?: boolean; offkai?: boolean; dm?: boolean; onForm?: (form: FormData) => void; onSaved?: (urls: string[]) => Promise<void> } = {}
 ): Promise<NextResponse> {
   const len = Number(req.headers.get("content-length") ?? "0");
   // No length (chunked) counts as big: formData() still reads it all into memory.
-  const big = !opts.chat && !opts.offkai && !opts.dm && (!(len > 0) || len > BIG_UPLOAD_BYTES);
+  const small = (opts.chat && !opts.chatVideo) || opts.offkai || opts.dm;
+  const big = !small && (!(len > 0) || len > BIG_UPLOAD_BYTES);
   if (big) {
     if (bigUploadsInFlight >= MAX_CONCURRENT_BIG_UPLOADS) {
       return NextResponse.json(
@@ -105,8 +106,9 @@ async function handleUploadInner(
   _email: string,
   /** imagesOnly: アプリの画像だけ（合計 50MB）。appMedia: アプリから画像・動画・音声（動画・音声は Web と
    *  同じ形式と 100MB まで、画像は imagesOnly と同じ合計 50MB まで）。chat: チャットの写真。
+   *  chatVideo（chat と一緒に）: チャットの動画 1 本も（形式・大きさ・位置情報の消し方はタイムラインと同じ）。
    *  offkai: 🍻 オフ会のアルバム（チャットの写真と同じ大きさの枠、offkai-… で残る。サーバでも EXIF を落とす）。 */
-  opts: { imagesOnly?: boolean; chat?: boolean; appMedia?: boolean; offkai?: boolean; dm?: boolean; onForm?: (form: FormData) => void; onSaved?: (urls: string[]) => Promise<void> },
+  opts: { imagesOnly?: boolean; chat?: boolean; chatVideo?: boolean; appMedia?: boolean; offkai?: boolean; dm?: boolean; onForm?: (form: FormData) => void; onSaved?: (urls: string[]) => Promise<void> },
   len: number
 ): Promise<NextResponse> {
   const chat = !!opts.chat;
@@ -114,14 +116,16 @@ async function handleUploadInner(
   const dm = !!opts.dm;
   const offkai = !!opts.offkai || dm;
   const small = chat || offkai;
+  const chatVideo = chat && !!opts.chatVideo;
   const maxImages = small ? CHAT_UPLOAD.maxImages : MAX_IMAGES;
   const maxImageBytes = small ? CHAT_UPLOAD.maxImageBytes : MAX_BYTES;
   // Apps send phone photos resized to ~1 MB each: refuse anything far larger
   // before the multipart body is buffered in memory.
   if (opts.imagesOnly || small) {
-    const limit = small ? CHAT_UPLOAD.maxTotalBytes : APP_UPLOAD_MAX_BYTES;
+    // 動画も受ける口は、動画の大きさまで通してから、写真だけのときを下で絞る。
+    const limit = chatVideo ? MAX_VIDEO_BYTES + 1024 * 1024 : small ? CHAT_UPLOAD.maxTotalBytes : APP_UPLOAD_MAX_BYTES;
     if (!len || len > limit) {
-      return NextResponse.json({ error: small ? "写真が大きすぎます" : "画像が大きすぎます（合計 50MB まで）" }, { status: 413 });
+      return NextResponse.json({ error: chatVideo ? "動画は100MBまでです" : small ? "写真が大きすぎます" : "画像が大きすぎます（合計 50MB まで）" }, { status: 413 });
     }
   } else if (opts.appMedia) {
     // 動画・音声 1 本（100MB）＋ multipart の枠。画像だけのときは下でさらに 50MB に絞る。
@@ -144,8 +148,11 @@ async function handleUploadInner(
 
   const videoFile = toFile(form.get("video"));
   const audioFile = toFile(form.get("audio"));
-  if ((opts.imagesOnly || small) && (videoFile || audioFile)) {
+  if ((opts.imagesOnly || small) && ((videoFile && !chatVideo) || audioFile)) {
     return NextResponse.json({ error: "画像だけ送れます" }, { status: 400 });
+  }
+  if (chatVideo && !videoFile && len > CHAT_UPLOAD.maxTotalBytes) {
+    return NextResponse.json({ error: "写真が大きすぎます" }, { status: 413 });
   }
 
   const uploadDir = path.join(process.cwd(), "public", "uploads");
@@ -241,7 +248,7 @@ async function handleUploadInner(
       videoFile,
       "動画",
       MAX_VIDEO_BYTES,
-      () => `${Date.now()}-${crypto.randomBytes(6).toString("hex")}${safeExt}`
+      () => `${chat ? CHAT_UPLOAD.prefix : ""}${Date.now()}-${crypto.randomBytes(6).toString("hex")}${safeExt}`
     );
     if (reject) return reject;
 

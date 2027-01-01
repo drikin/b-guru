@@ -52,6 +52,8 @@ export type AgentChatMessageDto = {
   reactions?: ReactionSummary[];
   /** Attached photos (/api/media/chat-…); always present (empty when none). */
   images: string[];
+  /** 🎬 Attached video (/api/media/chat-….mp4|webm|mov); only when there is one. */
+  video_url?: string;
   /** "notice": a quiet line from B-guru (room comings and goings), not a message to answer.
    *  "shogi": the ☗ 将棋 game card — `shogi_game_id` is the game (body reads fine as text). */
   kind?: "notice" | "shogi" | "beagle_ai";
@@ -65,6 +67,8 @@ export type AgentChatMessageDto = {
 
 /** The body apps get for a message that is photos only. */
 export const CHAT_PHOTO_ONLY_BODY = "📷 写真";
+/** … and for a message that is a video only. */
+export const CHAT_VIDEO_ONLY_BODY = "🎬 動画";
 
 export type ChatViewer = { userId: string | null; mentionNames: Set<string> };
 
@@ -83,7 +87,7 @@ export function toAgentChatDto(
   const images = m.images ?? [];
   // A photo-only message has an empty body: apps from before photos show this instead
   // of an empty bubble (and notifications get a text). New apps hide it when images exist.
-  const body = m.body || (images.length > 0 ? CHAT_PHOTO_ONLY_BODY : "");
+  const body = m.body || (images.length > 0 ? CHAT_PHOTO_ONLY_BODY : m.video ? CHAT_VIDEO_ONLY_BODY : "");
   const dto: AgentChatMessageDto = {
     id: m.id,
     author_id: m.authorId || null,
@@ -91,6 +95,7 @@ export function toAgentChatDto(
     avatar: m.avatar ?? null,
     body,
     images,
+    ...(m.video ? { video_url: m.video } : {}),
     ...(m.kind === "notice" ? { kind: "notice" } : {}),
     ...(m.kind === "shogi" && m.shogiGameId ? { kind: "shogi", shogi_game_id: m.shogiGameId } : {}),
     ...(m.kind === "beagle_ai" ? { kind: "beagle_ai" as const, ...(m.replyToId ? { reply_to_id: m.replyToId } : {}) } : {}),
@@ -272,6 +277,10 @@ export function agentCapabilities(
         image_upload: "/api/agent/chat/upload",
         max_images: CHAT_MAX_IMAGES,
         image_max_side: 1280,
+        // 🎬 動画 1 本（2027-01-01）: POST image_upload（multipart video）→ { video_url } を送信の video_url に。
+        // 形式と大きさはタイムラインと同じ。アプリの鍵だけ。
+        video: app && can("chat"),
+        max_media_mb: 100,
       },
       // Timeline for the native apps. publish/upload need the "post" scope (people
       // posting from the app); tokens issued before it existed must reconnect once.

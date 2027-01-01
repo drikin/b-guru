@@ -235,7 +235,8 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
     /** What a pending message still has to send, by clientId. Memory only: the JPEGs
      *  stay until the post lands (or is discarded), so 再送 can re-upload them; `urls`
      *  is set once the upload succeeded, so a retry after that only re-posts. */
-    private class Outgoing(val body: String, val photos: List<ChatPhoto>, var urls: List<String>? = null, val replyTo: Long? = null)
+    private class Outgoing(val body: String, val photos: List<ChatPhoto>, var urls: List<String>? = null, val replyTo: Long? = null,
+                           val video: MediaFile? = null, var videoUrl: String? = null)
     private val outbox = HashMap<String, Outgoing>()
 
     /** Names of people who spoke recently (newest first) — ranked first in autocomplete. */
@@ -289,7 +290,7 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
         MemberSearch.demo = listOf("ビーグル", "mazzo", "NORIO TAKAHASHI", "takuto", "coban", "ポンコツ散財王ドリキン").map { MentionMember(it, it) }
             .also(MemberSearch::remember)
         capabilities = Capabilities(features = Capabilities.Features(
-            Capabilities.ChatFeatures(send = true, editOwn = true, reactions = true, markRead = false, images = true, maxImages = 4, catchup = "/api/agent/chat/catchup"),
+            Capabilities.ChatFeatures(send = true, editOwn = true, reactions = true, markRead = false, images = true, maxImages = 4, video = true, catchup = "/api/agent/chat/catchup"),
             // Every 段階 3 operation, like an app key on a new server (all offline: TimelineStore.demo).
             Capabilities.PostFeatures(read = true, publish = true, upload = true, reactions = true, maxImages = 5,
                 edit = true, delete = true, editTextOnly = false, whisper = true, video = true, audio = true, maxMediaMb = 100,
@@ -336,6 +337,8 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
             images = listOf("$base/photo1.jpg"), reactions = listOf(Reaction("❤️", 1)))),
         ChatRow(ChatMessage(302, authorId = "takuto", authorName = "takuto", body = ChatMessage.PHOTO_PLACEHOLDER, createdAt = "2026-10-16T06:12:00Z",
             images = listOf("$base/photo2.jpg", "$base/photo3.jpg", "$base/photo4.jpg"))),
+        ChatRow(ChatMessage(303, authorId = "mazzo", authorName = "mazzo", body = ChatMessage.VIDEO_PLACEHOLDER, createdAt = "2026-10-16T06:14:00Z",
+            videoUrl = "$base/video.mp4")),
     )
 
     /** On screen (ON_START): connect. Off screen the stream is closed — pushes
@@ -629,18 +632,18 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
 
     /** Text and/or photos. The bubble (with the local previews) shows at once; the
      *  photos upload first, then the message posts with their URLs. */
-    fun send(raw: String, photos: List<ChatPhoto> = emptyList(), replyTo: ChatReplyRef? = null, restore: (String, List<ChatPhoto>) -> Unit) {
+    fun send(raw: String, photos: List<ChatPhoto> = emptyList(), replyTo: ChatReplyRef? = null, video: MediaFile? = null, restore: (String, List<ChatPhoto>, MediaFile?) -> Unit) {
         val body = raw.trim()
-        if (body.isEmpty() && photos.isEmpty()) return
+        if (body.isEmpty() && photos.isEmpty() && video == null) return
         val clientId = UUID.randomUUID().toString()
         tempSeq += 1
         val pending = ChatMessage(
             id = -tempSeq, authorId = myUserId, body = body, createdAt = Instant.now().toString(),
             isAuthor = true, clientId = clientId, reactions = emptyList(), replyTo = replyTo,
         )
-        outbox[clientId] = Outgoing(body, photos, replyTo = replyTo?.id)
+        outbox[clientId] = Outgoing(body, photos, replyTo = replyTo?.id, video = video)
         sendError = null
-        rows = rows + ChatRow(pending, SendState.PENDING, localImages = photos.map { it.preview })
+        rows = rows + ChatRow(pending, SendState.PENDING, localImages = photos.map { it.preview }, localVideo = video != null)
         unreadCount = 0
         post(clientId, restore)
     }
@@ -649,7 +652,8 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
         val cid = row.message.clientId ?: return
         if (cid !in outbox) outbox[cid] = Outgoing(row.message.body, emptyList(), replyTo = row.message.replyTo?.id)
         setState(SendState.PENDING, cid)
-        post(cid) { _, _ -> }
+        sendError = null
+        post(cid, null)
     }
 
     fun discard(row: ChatRow) {
@@ -657,7 +661,8 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
         rows = rows.filterNot { it.message.id < 0 && it.message.clientId == row.message.clientId }
     }
 
-    private fun post(clientId: String, restore: (String, List<ChatPhoto>) -> Unit) {
+    /** [restore] null (再送): a refused message stays as 送信できませんでした, so its text, photos and video are not lost. */
+    private fun post(clientId: String, restore: ((String, List<ChatPhoto>, MediaFile?) -> Unit)?) {
         val out = outbox[clientId] ?: return
         if (demo) {
             outbox.remove(clientId)
@@ -672,7 +677,10 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
                 val urls = out.urls ?: if (out.photos.isEmpty()) emptyList() else
                     api.uploadChatImages(out.photos.map { it.jpeg }, capabilities?.chatImageUpload ?: "/api/agent/chat/upload")
                         .also { out.urls = it }
-                val m = api.post(out.body, clientId, urls, out.replyTo)
+                val video = out.videoUrl ?: out.video?.let { v ->
+                    api.uploadMedia("video", v.name, v.body("video"), capabilities?.chatImageUpload ?: "/api/agent/chat/upload").also { out.videoUrl = it }
+                }
+                val m = api.post(out.body, clientId, urls, out.replyTo, video)
                 outbox.remove(clientId)
                 myUserId = m.authorId ?: myUserId
                 latestId = maxOf(latestId, m.id)
@@ -681,11 +689,16 @@ class ChatStore(val api: ApiClient, app: android.content.Context) {
                 if (!shown) room.onChat(m)
                 askBeagleIfCalled(m)
             } catch (e: ApiError) {
-                if (e.isPermanent) {
+                if (e.isPermanent && restore == null) {
+                    out.videoUrl = null // gone from the server after a day: the next 再送 uploads it again
+                    if (e is ApiError.Http && e.serverMessage != null) sendError = e.serverMessage
+                    setState(SendState.FAILED, clientId)
+                    if (e is ApiError.Unauthorized) signedOut = true
+                } else if (e.isPermanent && restore != null) {
                     outbox.remove(clientId)
                     rows = rows.filterNot { it.message.id < 0 && it.message.clientId == clientId }
                     if (e is ApiError.Http && e.serverMessage != null) sendError = e.serverMessage
-                    restore(out.body, out.photos)
+                    restore(out.body, out.photos, out.video)
                     if (e is ApiError.Unauthorized) signedOut = true
                 } else {
                     setState(SendState.FAILED, clientId)

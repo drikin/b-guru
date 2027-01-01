@@ -1,6 +1,6 @@
 /* /api/agent/chat — チャット（全員で1部屋・24時間で消える）。
  *   GET  : 履歴（スコープ read）。?include=reactions でリアクションも同梱。
- *   POST : 送信（スコープ chat）。{ body, client_id?, images?, reply_to_id? }（reply_to_id: ↩️ 返信先のメッセージ。消えていれば無視）（images は /api/agent/chat/upload の結果、4 枚まで。あれば body は空でよい）。Web の POST /api/chat と
+ *   POST : 送信（スコープ chat）。{ body, client_id?, images?, video_url?, reply_to_id? }（reply_to_id: ↩️ 返信先のメッセージ。消えていれば無視）（images は /api/agent/chat/upload の結果、4 枚まで。あれば body は空でよい）。Web の POST /api/chat と
  *          同じ lib（sendChatMessage）を通るので、検証・配信・既読の挙動が一致する。
  * DTO は lib/agent-chat.ts が正本（email を含めない）。 */
 import { NextRequest } from "next/server";
@@ -9,13 +9,14 @@ import {
   getLatestChatId,
   getUnreadCount,
   getChatLastReadId,
+  keepChatVideo,
   listChatMessages,
   normalizeChatInput,
   normalizeClientId,
   sendChatMessage,
 } from "@/lib/chat";
 import { getReactions } from "@/lib/reactions";
-import { withAgent } from "@/lib/agent-auth";
+import { isAppToken, withAgent } from "@/lib/agent-auth";
 import { AGENT_API_VERSION, chatViewerFor, toAgentChatDto, withChatSig } from "@/lib/agent-chat";
 import { agentJson } from "../_lib";
 
@@ -95,17 +96,24 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const out = await withAgent(req, "POST /api/agent/chat", "chat", async (ctx) => {
-    let input: { body?: unknown; client_id?: unknown; images?: unknown; reply_to_id?: unknown };
+    let input: { body?: unknown; client_id?: unknown; images?: unknown; video_url?: unknown; reply_to_id?: unknown };
     try {
       input = await req.json();
     } catch {
       return { status: 400, body: { error: "JSON ボディが必要です", code: "invalid_request" }, headers: {} };
     }
-    const checked = normalizeChatInput(input?.body, input?.images);
+    const checked = normalizeChatInput(input?.body, input?.images, input?.video_url);
     if (!checked.ok) {
       const error =
-        checked.error === "empty" ? "body が空です" : checked.error === "bad images" ? "写真が不正です（チャット用にアップロードしたものを 4 枚まで）" : "本文が長すぎます";
+        checked.error === "empty" ? "body が空です" : checked.error === "bad images" ? "写真が不正です（チャット用にアップロードしたものを 4 枚まで）" : checked.error === "bad video" ? "動画が不正です（チャット用にアップロードしたものを 1 本）" : "本文が長すぎます";
       return { status: 400, body: { error, code: "invalid_request" }, headers: {} };
+    }
+    // 🎬 動画はアプリのログインで発行した鍵だけ（タイムラインと同じ）。
+    if (checked.video && !isAppToken(ctx)) {
+      return { status: 403, body: { error: "動画はアプリからだけ送れます", code: "forbidden" }, headers: {} };
+    }
+    if (checked.video && !(await keepChatVideo(checked.video))) {
+      return { status: 400, body: { error: "動画が見つかりません。もう一度付けてください", code: "invalid_request" }, headers: {} };
     }
     const replyTo = Number.isSafeInteger(input?.reply_to_id) && (input.reply_to_id as number) > 0 ? (input.reply_to_id as number) : null;
     const message = await sendChatMessage(ctx.email, checked.body, normalizeClientId(input?.client_id), checked.images, replyTo);

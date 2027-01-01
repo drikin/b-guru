@@ -12,6 +12,7 @@ import {
   normalizeChatInput,
   normalizeClientId,
   sendChatMessage,
+  keepChatVideo,
 } from "@/lib/chat";
 
 export const dynamic = "force-dynamic";
@@ -53,7 +54,7 @@ export async function GET(req: NextRequest) {
 }
 
 // POST /api/chat — send a message to the global chat room.
-// Body: { body: string, clientId?: string, images?: string[] } — images are
+// Body: { body: string, clientId?: string, images?: string[], video?: string } — images are
 // /api/media/chat-… paths from POST /api/chat/upload (at most 4; body may then be empty). Broadcasts the new message over
 // SSE (with clientId so the sender's optimistic bubble is reconciled). The
 // send path is one DB round-trip — see sendChatMessage in lib/chat.ts.
@@ -68,24 +69,30 @@ export async function POST(req: NextRequest) {
 
   let raw: unknown = "";
   let rawImages: unknown = undefined;
+  let rawVideo: unknown = undefined;
   let clientId: string | null = null;
   let replyToId: number | null = null;
   try {
     const body = await req.json();
     raw = body?.body ?? "";
     rawImages = body?.images;
+    rawVideo = body?.video;
     clientId = normalizeClientId(body?.clientId);
     // ↩️ 返信先（消えていれば lib/chat.ts が無視する）
     if (Number.isSafeInteger(body?.replyToId) && body.replyToId > 0) replyToId = body.replyToId;
   } catch {
     /* ignore */
   }
-  const checked = normalizeChatInput(raw, rawImages);
+  const checked = normalizeChatInput(raw, rawImages, rawVideo);
   if (!checked.ok) {
     return new Response(JSON.stringify({ error: checked.error }), {
       status: 400,
       headers: NO_STORE,
     });
+  }
+
+  if (checked.video && !(await keepChatVideo(checked.video))) {
+    return new Response(JSON.stringify({ error: "bad video" }), { status: 400, headers: NO_STORE });
   }
 
   let message: ChatMessage;

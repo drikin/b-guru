@@ -16,6 +16,8 @@ struct MessageRow: View {
     var editing = false
     /// Previews of photos still being sent (the stored message has their URLs instead).
     var localImages: [PlatformImage] = []
+    /// Why the send was refused (ChatStore.sendProblems), when the server said.
+    var problem: String? = nil
     /// Tap on a photo: open it full screen (index into `m.images`).
     var onOpenImage: ((Int) -> Void)? = nil
     /// ↩️ Tap on the quote of the message this replies to: go there.
@@ -72,7 +74,7 @@ struct MessageRow: View {
                                 .onTapGesture { if onDM != nil { askingDM = true } }
                         }
                         if row.state == .failed {
-                            Text("送信できませんでした").font(.app(.caption)).foregroundStyle(.red)
+                            Text(problem ?? "送信できませんでした").font(.app(.caption)).foregroundStyle(.red)
                             Button("再送", action: onRetry).linkButton().font(.app(.caption))
                             Button("取り消す", action: onDiscard).linkButton().font(.app(.caption)).tint(.secondary)
                         }
@@ -116,14 +118,17 @@ struct MessageRow: View {
         .accessibilityAction(named: "編集") { if mine && canEdit && m.id > 0 { onEdit() } }
         .accessibilityAction(named: "返信") { if !mine { onReplyMention?() } }
         .accessibilityActions { if let onReport { Button("通報", action: onReport) } }
-        .accessibilityLabel("\(mine ? "自分" : (m.authorName ?? ""))、\(m.displayBody)\((m.images ?? []).isEmpty ? "" : "、写真 \((m.images ?? []).count) 枚")\(m.mentionsMe ? "、あなたへのメンション" : "")\(row.state == .failed ? "、送信失敗" : "")")
+        .accessibilityLabel("\(mine ? "自分" : (m.authorName ?? ""))、\(m.displayBody)\((m.images ?? []).isEmpty ? "" : "、写真 \((m.images ?? []).count) 枚")\(m.videoUrl == nil ? "" : "、動画")\(m.mentionsMe ? "、あなたへのメンション" : "")\(row.state == .failed ? "、送信失敗" : "")")
     }
 
     @ViewBuilder private var bubble: some View {
         let paths = m.images ?? []
-        if !paths.isEmpty || !localImages.isEmpty {
+        if !paths.isEmpty || !localImages.isEmpty || m.videoUrl != nil {
             VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
-                ChatPhotos(paths: paths, local: paths.isEmpty ? localImages : [], onOpen: onOpenImage)
+                if !paths.isEmpty || !localImages.isEmpty {
+                    ChatPhotos(paths: paths, local: paths.isEmpty ? localImages : [], onOpen: onOpenImage)
+                }
+                if let video = m.videoUrl { PostVideo(url: video, chatSide: 220) }
                 if !m.displayBody.isEmpty { textBubble }
                 watchButton
             }
@@ -276,7 +281,7 @@ extension MessageRow: @MainActor Equatable {
             && (a.onReplyMention == nil) == (b.onReplyMention == nil)
             && (a.onOpenImage == nil) == (b.onOpenImage == nil)
             && (a.onDM == nil) == (b.onDM == nil)
-            && a.localImages.count == b.localImages.count
+            && a.localImages.count == b.localImages.count && a.problem == b.problem
             && zip(a.localImages, b.localImages).allSatisfy { $0 === $1 }
     }
 }

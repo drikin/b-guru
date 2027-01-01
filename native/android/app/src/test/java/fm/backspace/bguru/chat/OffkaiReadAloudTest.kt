@@ -34,6 +34,20 @@ class OffkaiReadAloudTest {
         assertNull(OffkaiReadAloud.speech(msg("   ")))
     }
 
+    /** 🎬 チャットの動画（2027-01-01）: 代わりの文「🎬 動画」は出さず、読み上げ・返信先・部室の吹き出しは動画と言う。 */
+    @Test fun chatVideo() {
+        val m = ChatMessage(id = 1, authorName = "mazzo", body = ChatMessage.VIDEO_PLACEHOLDER, videoUrl = "/api/media/chat-1.mp4")
+        assertEquals("", m.visibleBody)
+        assertEquals("見て", m.copy(body = "見て").visibleBody)
+        assertEquals("🎬 動画", m.copy(videoUrl = null).visibleBody)
+        assertEquals("mazzoさんが動画を送りました", OffkaiReadAloud.speech(m))
+        assertEquals("🎬 動画", ChatReplyRef.to(m).excerpt)
+        assertEquals("🎬", RoomStore.bubbleText("", 0, video = true))
+        val caps = ApiJson.decodeFromString<Capabilities>("""{"features":{"chat":{"send":true,"images":true,"video":true,"max_media_mb":100}}}""")
+        assertEquals(100, caps.chatVideoMaxMb)
+        assertNull(ApiJson.decodeFromString<Capabilities>("""{"features":{"chat":{"send":true,"images":true}}}""").chatVideoMaxMb)
+    }
+
     @Test fun urlsNewlinesAndPhotos() {
         // Japanese right after a URL is not swallowed (ASCII non-space only).
         assertEquals("mazzoさん、リンクを見て", OffkaiReadAloud.speech(msg("https://example.com/a?b=cを見て")))

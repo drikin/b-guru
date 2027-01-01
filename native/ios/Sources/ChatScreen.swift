@@ -169,6 +169,7 @@ private struct ChatMessageList: View {
                             highlighted: store.highlightId == row.message.id,
                             editing: editingId == row.message.id,
                             localImages: row.message.clientId.flatMap { store.outgoingPhotos[$0]?.previews } ?? [],
+                            problem: row.message.clientId.flatMap { store.sendProblems[$0] },
                             onOpenImage: { i in viewing = ImageViewerItem(images: row.message.images ?? [], index: i) },
                             onJumpToReply: { store.reveal($0) },
                             onDM: store.dm.enabled ? dmTarget(row.message).map { peer in { store.dm.open(peer) } } : nil
@@ -288,12 +289,12 @@ private struct ChatComposerBar: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 if !dictating, composer.editingId == nil, store.capabilities?.canSendChatImages == true {
-                    PhotosPicker(selection: Bindable(photos).picks, maxSelectionCount: max(1, photos.maxImages - photos.images.count), matching: .images) {
+                    PhotosPicker(selection: Bindable(photos).picks, maxSelectionCount: photos.room, matching: photos.videoMaxMB == nil ? .images : .any(of: [.images, .videos])) {
                         Image(systemName: "photo").font(.system(size: 22))
                             .frame(width: 30, height: 36)
                     }
-                    .disabled(photos.images.count >= photos.maxImages)
-                    .accessibilityLabel("写真を付ける")
+                    .disabled(photos.isFull || photos.loadingVideo)
+                    .accessibilityLabel(photos.videoMaxMB == nil ? "写真を付ける" : "写真・動画を付ける")
                     CameraButton(draft: photos) {
                         Image(systemName: "camera").font(.system(size: 21))
                             .frame(width: 30, height: 36)
@@ -340,7 +341,7 @@ private struct ChatComposerBar: View {
                     Image(systemName: composer.editingId == nil ? "arrow.up.circle.fill" : "checkmark.circle.fill")
                         .font(.system(size: 30))
                 }
-                .disabled((composer.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (composer.editingId != nil || photos.images.isEmpty)) || !(store.capabilities?.canSend ?? true))
+                .disabled((composer.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (composer.editingId != nil || (photos.images.isEmpty && photos.media == nil))) || photos.loadingVideo || !(store.capabilities?.canSend ?? true))
                 .accessibilityLabel(composer.editingId == nil ? "送信" : "保存")
             }
         }
@@ -349,6 +350,7 @@ private struct ChatComposerBar: View {
         .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
         .background(.bar)
+        .onChange(of: store.capabilities, initial: true) { _, c in photos.videoMaxMB = c?.canSendChatVideo == true ? c?.chatMediaMaxMB : nil }
         // 「チャットに引用」 from the timeline: add it to the draft, caret at the end.
         .onChange(of: store.pendingQuote, initial: true) { _, q in
             guard let q else { return }
@@ -365,7 +367,8 @@ private struct ChatComposerBar: View {
             return
         }
         let text = composer.draft
-        let hasPhotos = composer.editingId == nil && !photos.images.isEmpty
+        guard composer.editingId != nil || !photos.loadingVideo else { return }
+        let hasPhotos = composer.editingId == nil && (!photos.images.isEmpty || photos.media != nil)
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos else { return }
         if let id = composer.editingId {
             composer.editingId = nil

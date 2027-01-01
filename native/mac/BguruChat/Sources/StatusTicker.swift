@@ -62,7 +62,8 @@ final class StatusTicker {
         guard enabled else { return }
         let name = Self.clean(m.authorName ?? "だれか", limit: 16)
         let photo = (m.images?.isEmpty == false) && (m.body.isEmpty || m.body == "📷 写真")
-        let body = photo ? "📷 写真" : Self.clean(m.body, limit: 60)
+        let video = m.videoUrl != nil && (m.body.isEmpty || m.body == "🎬 動画")
+        let body = photo ? "📷 写真" : video ? "🎬 動画" : Self.clean(m.body, limit: 60)
         let style: Style = m.mentionsMe ? .mention : .message
         let text: String
         if namesOnly {

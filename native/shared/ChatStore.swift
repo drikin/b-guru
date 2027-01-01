@@ -522,7 +522,7 @@ final class ChatStore {
             case "create":
                 if let m = e.message {
                     received(m)
-                    if !m.isNotice { room.chatSaid(m.authorId, m.displayBody, photos: !(m.images ?? []).isEmpty) }
+                    if !m.isNotice { room.chatSaid(m.authorId, m.displayBody, photos: !(m.images ?? []).isEmpty, video: m.videoUrl != nil) }
                 }
             case "edit":
                 if let m = e.message, let i = rows.firstIndex(where: { $0.message.id == m.id }) {
@@ -612,7 +612,7 @@ final class ChatStore {
         guard !m.isAuthor, !alreadyShown, !m.isNotice, !m.isBeagleAI else { return }
         // チャットの読み上げ (🍻 or the chat's own switch; once either way): members' own words only (no cards).
         if m.kind == nil || m.kind == "", chatReadActive || offkai.readsChat {
-            speaker.enqueue(.init(authorId: m.authorId, name: m.authorName, body: m.body, hasPhotos: !(m.images ?? []).isEmpty))
+            speaker.enqueue(.init(authorId: m.authorId, name: m.authorName, body: m.body, hasPhotos: !(m.images ?? []).isEmpty, hasVideo: m.videoUrl != nil))
         }
         if isVisible {
             markReadSoon()
@@ -808,6 +808,9 @@ final class ChatStore {
     /// Photos of messages still being sent, by clientId (previews for the bubble).
     private(set) var outgoingPhotos: [String: OutgoingPhotos] = [:]
 
+    /// Why a message with photos / a video was refused (the server's words, by clientId), beside 再送.
+    private(set) var sendProblems: [String: String] = [:]
+
     /// Optimistic send. Returns immediately; the bubble is already visible (with the
     /// photos' previews). Photos are made small (long side 1280 px) and uploaded first.
     /// Returns the message's clientId. `clientId`: sending again what may have arrived (the server keeps one per id).
@@ -823,6 +826,7 @@ final class ChatStore {
             isAuthor: true, mentionsMe: false, clientId: clientId, reactions: []
         )
         pending.replyTo = replyTo
+        pending.videoUrl = photos?.video?.file.absoluteString // plays from this device until it is stored
         if let photos { outgoingPhotos[clientId] = photos }
         rows.append(ChatRow(pending, state: .pending))
         unreadCount = 0
@@ -833,13 +837,14 @@ final class ChatStore {
 
     func retry(_ row: ChatRow) {
         guard let cid = row.message.clientId else { return }
+        sendProblems[cid] = nil
         setState(.pending, clientId: cid)
         post(body: row.message.body, clientId: cid, replyTo: row.message.replyTo?.id, restore: { _ in })
     }
 
     func discard(_ row: ChatRow) {
         rows.removeAll { $0.message.id < 0 && $0.message.clientId == row.message.clientId }
-        if let cid = row.message.clientId { outgoingPhotos[cid] = nil }
+        if let cid = row.message.clientId { outgoingPhotos[cid] = nil; sendProblems[cid] = nil }
     }
 
     private func post(body: String, clientId: String, replyTo: Int? = nil, restore: @escaping (String) -> Void) {
@@ -859,7 +864,7 @@ final class ChatStore {
                 if let photos {
                     if let done = photos.urls {
                         urls = done
-                    } else {
+                    } else if !photos.originals.isEmpty {
                         let side = capabilities?.chatImageMaxSide ?? 1280
                         let originals = photos.originals
                         let jpegs = await Task.detached(priority: .userInitiated) {
@@ -868,8 +873,17 @@ final class ChatStore {
                         urls = try await api.upload(images: jpegs, path: "/api/agent/chat/upload")
                         photos.urls = urls
                     }
+                    if let video = photos.video, photos.videoURL == nil {
+                        photos.videoURL = try await api.uploadMedia(file: video.file, kind: .video, path: "/api/agent/chat/upload")
+                    }
                 }
-                let m = try await api.post(body: body, clientId: clientId, images: urls, replyTo: replyTo)
+                let m: ChatMessage
+                do {
+                    m = try await api.post(body: body, clientId: clientId, images: urls, video: photos?.videoURL, replyTo: replyTo)
+                } catch let e as APIError where e.isPermanent {
+                    photos?.videoURL = nil // gone from the server after a day: 再送 uploads it again
+                    throw e
+                }
                 myUserId = m.authorId ?? myUserId
                 latestId = max(latestId, m.id)
                 rows = Self.reconcile(rows, with: m)
@@ -882,6 +896,7 @@ final class ChatStore {
             } catch {
                 // With photos the bubble stays (再送 / 取り消す) so the photos are not lost.
                 if let e = error as? APIError, case .unauthorized = e { signedOut = true }
+                if let e = error as? APIError, case let .http(_, _, message) = e { sendProblems[clientId] = message }
                 setState(.failed, clientId: clientId)
             }
         }
@@ -1074,6 +1089,12 @@ final class ChatStore {
             three.message.images = ["\(base)/photo2.jpg", "\(base)/photo3.jpg", "\(base)/photo4.jpg"]
             rows += [one, three]
         }
+        // BGURU_DEMO_CHAT_VIDEO=1: a video-only message, one with text, and mine.
+        if ProcessInfo.processInfo.environment["BGURU_DEMO_CHAT_VIDEO"] != nil {
+            var only = msg(21, "mazzo", "🎬 動画"), text = msg(22, "takuto", "散歩の動画です"), own = msg(23, "ドリキン", "🎬 動画", mine: true)
+            for i in [0, 1, 2] { let v = TimelineDemoMedia.video; if i == 0 { only.message.videoUrl = v } else if i == 1 { text.message.videoUrl = v } else { own.message.videoUrl = v } }
+            rows += [only, text, own]
+        }
         // BGURU_DEMO_UNREAD=1: a long backlog, read up to #4 (opens at the "ここから未読" line),
         // and one more message arriving 8 s later (the "↓ 新着" button when scrolled up).
         if ProcessInfo.processInfo.environment["BGURU_DEMO_UNREAD"] != nil {
@@ -1164,7 +1185,7 @@ final class ChatStore {
         // BGURU_DEMO_ALL_TABS=1: 📝 and 📜 too, as a paid member has them (their web pages stay empty without a login).
         let netaCaps = env["BGURU_DEMO_ALL_TABS"] == "1" ? #","neta":{"enabled":false,"tab":"/neta/app/enter","script_tab":"/neta/app/enter?to=script"}"# : ""
         if !netaCaps.isEmpty { onlineCount = 123 } // the title bar at its fullest (TabSwitchFitUITests)
-        let caps = #"{"api_version":1,"scopes":["read","read_state","chat","post"],"features":{"chat":{"send":true,"edit_own":true,"reactions":true,"images":true,"max_images":4,"beagle_ondevice":true,"catchup":"/api/agent/chat/catchup"},"posts":{"read":true,"publish":true,"upload":true,"reactions":true,"max_images":5\#(postOps)},"jukebox":{"enabled":\#(ProcessInfo.processInfo.arguments.contains("-demoJukebox") || ProcessInfo.processInfo.environment["BGURU_DEMO_JUKEBOX"] != nil),"path":"/api/agent/jukebox"}\#(shogiCaps)\#(minigameCaps)\#(offkaiCaps)\#(overlayCaps)\#(netaCaps),"mac_assistant":true}}"#
+        let caps = #"{"api_version":1,"scopes":["read","read_state","chat","post"],"features":{"chat":{"send":true,"edit_own":true,"reactions":true,"images":true,"max_images":4,"video":true,"max_media_mb":100,"beagle_ondevice":true,"catchup":"/api/agent/chat/catchup"},"posts":{"read":true,"publish":true,"upload":true,"reactions":true,"max_images":5\#(postOps)},"jukebox":{"enabled":\#(ProcessInfo.processInfo.arguments.contains("-demoJukebox") || ProcessInfo.processInfo.environment["BGURU_DEMO_JUKEBOX"] != nil),"path":"/api/agent/jukebox"}\#(shogiCaps)\#(minigameCaps)\#(offkaiCaps)\#(overlayCaps)\#(netaCaps),"mac_assistant":true}}"#
         let dec = JSONDecoder()
         dec.keyDecodingStrategy = .convertFromSnakeCase
         capabilities = try? dec.decode(Capabilities.self, from: Data(caps.utf8))

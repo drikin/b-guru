@@ -129,7 +129,8 @@ export async function publishPost(
     return { status: 400, body: { error: "不正な画像URLです" } };
   }
   // Validate video URL shape (must be a server media path)
-  if (videoUrl && !/^\/api\/media\/[^/]+$/.test(videoUrl)) {
+  // (a chat video, chat-…, is deleted after a day: a post may not borrow one)
+  if (videoUrl && !/^\/api\/media\/(?!chat-)[^/]+$/.test(videoUrl)) {
     return { status: 400, body: { error: "不正な動画URLです" } };
   }
   // Validate audio URL shape (must be a server media path)
