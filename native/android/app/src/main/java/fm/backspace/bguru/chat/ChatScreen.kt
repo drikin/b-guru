@@ -291,6 +291,9 @@ fun ChatScreen(store: ChatStore, onSignOut: () -> Unit, tabSwitch: (@Composable 
     }
 
 
+    // 🎬 Another tab (this page stays composed): a chat video stops.
+    LaunchedEffect(visible) { if (!visible && InlineMedia.current?.contains("/api/media/chat-") == true) InlineMedia.pause() }
+
     // 「チャットに引用」 from a post's menu: once the chat is on screen, add the quote after
     // the draft (an edit in progress is dropped) and focus the composer, cursor at the end.
     val canSend = store.capabilities?.canSend == true

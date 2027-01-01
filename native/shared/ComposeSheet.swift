@@ -59,11 +59,15 @@ final class PostDraft {
         picks = []
         var failed = 0
         var problem: String?
+        // A Live Photo may list a movie too: it goes as a photo.
+        func isMovie(_ i: PhotosPickerItem) -> Bool {
+            videoMaxMB != nil && i.supportedContentTypes.contains { $0.conforms(to: .movie) } && !i.supportedContentTypes.contains { $0.conforms(to: .image) }
+        }
+        loadingVideo = items.contains(where: isMovie) // from the start: sending waits for it
+        defer { loadingVideo = false }
         for item in items {
-            if videoMaxMB != nil, item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
-                loadingVideo = true
+            if isMovie(item) {
                 let f = try? await item.loadTransferable(type: PickedMovieFile.self)
-                loadingVideo = false
                 if let f { problem = take(video: f.url, copy: false) ?? problem } else { problem = "動画を読み込めませんでした" }
             } else if images.count >= maxImages {
                 problem = problem ?? "写真は \(maxImages) 枚までです"
@@ -78,8 +82,13 @@ final class PostDraft {
     /// 🎬 Attach a video (the timeline's formats and size). Returns why not.
     private func take(video url: URL, copy: Bool) -> String? {
         guard let maxMB = videoMaxMB else { return nil }
+        // Before copying: a second one, or one far too large, is refused without reading it.
+        if media != nil { if !copy { PickedMedia(kind: .video, file: url).discard() }; return "動画は 1 本までです" }
+        let scoped = copy && url.startAccessingSecurityScopedResource()
+        let early = MediaKind.video.problem(with: url, maxMB: maxMB)
+        if scoped { url.stopAccessingSecurityScopedResource() }
+        if let early { if !copy { PickedMedia(kind: .video, file: url).discard() }; return early }
         guard let picked = copy ? PickedMedia.copy(url, kind: .video) : PickedMedia(kind: .video, file: url) else { return "動画を読み込めませんでした" }
-        if media != nil { picked.discard(); return "動画は 1 本までです" }
         if let problem = MediaKind.video.problem(with: picked.file, maxMB: maxMB) { picked.discard(); return problem }
         media = picked
         return nil

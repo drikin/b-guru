@@ -82,12 +82,13 @@ import { emitPersonal } from "@/lib/personal-live";
 
 let scopes: string[] = ["read"];
 let tokenId = 1;
+let appIssued = false;
 function authed(extra?: (s: string, params: unknown[]) => unknown) {
   query.mockImplementation(async (sql: unknown, params: unknown[] = []) => {
     const s = String(sql);
     if (s.includes("SELECT id, token_hash"))
       return {
-        rows: [{ id: tokenId, email: "me@example.com", scopes, device_name: "mac", expires_at: new Date(Date.now() + 86400_000), last_membership_check: new Date() }],
+        rows: [{ id: tokenId, email: "me@example.com", scopes, device_name: "mac", expires_at: new Date(Date.now() + 86400_000), last_membership_check: new Date(), app_issued: appIssued }],
       };
     if (s.includes("INSERT INTO rate_limits") || s.includes("FROM rate_limits"))
       return { rows: [{ count: 1, window_start: new Date() }] };
@@ -103,6 +104,7 @@ const ctxId = (id: string) => ({ params: Promise.resolve({ id }) });
 beforeEach(() => {
   scopes = ["read"];
   tokenId += 1;
+  appIssued = false;
   query.mockReset();
   markOnline.mockReset();
   sendChatMessage.mockReset();
@@ -128,6 +130,38 @@ describe("POST /api/agent/chat", () => {
     const body = await res.json();
     expect(body.message).toMatchObject({ id: 8, is_author: true, client_id: "c1" });
     expect(JSON.stringify(body)).not.toContain("example.com");
+  });
+
+  it("🎬 動画はアプリの鍵だけ（外部の鍵は 403）・無くなった動画は 400・写真のあとに入る", async () => {
+    scopes = ["read", "chat", "post"];
+    const video = "/api/media/chat-1-nofile000000.mp4";
+    const send = () => chatPOST(req("http://x/api/agent/chat", { method: "POST", headers: H, body: JSON.stringify({ body: "", video_url: video }) }));
+    authed();
+    expect((await send()).status).toBe(403);
+    appIssued = true;
+    tokenId += 1;
+    authed();
+    const gone = await send();
+    expect(gone.status).toBe(400);
+    expect((await gone.json()).error).toContain("動画が見つかりません");
+    expect(sendChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("🎬 POST /api/agent/chat/upload: アプリの鍵は video_url を返し、外部の鍵は断る", async () => {
+    const up = vi.fn(async (_r: Request, _e: string, o: { chatVideo?: boolean }) =>
+      o.chatVideo ? Response.json({ videoUrl: "/api/media/chat-1-a.mp4" }, { status: 201 }) : Response.json({ error: "画像だけ送れます" }, { status: 400 }));
+    vi.doMock("@/lib/upload", () => ({ handleUpload: up }));
+    const { POST } = await import("@/app/api/agent/chat/upload/route");
+    scopes = ["read", "chat", "post"];
+    const go = () => POST(req("http://x/api/agent/chat/upload", { method: "POST", headers: H, body: "x" }));
+    authed();
+    expect((await go()).status).toBe(400);
+    appIssued = true;
+    tokenId += 1;
+    authed();
+    const ok = await go();
+    expect(ok.status).toBe(201);
+    expect(await ok.json()).toEqual({ video_url: "/api/media/chat-1-a.mp4" });
   });
 
   it("空本文・不正な client_id", async () => {

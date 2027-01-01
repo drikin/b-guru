@@ -6268,7 +6268,7 @@ export default function Home() {
     if (files.length > 1 || chatVideoRef.current || chatVideoUploadRef.current) {
       setChatPhotoError("動画は1本までです");
       if (chatVideoRef.current || chatVideoUploadRef.current) return;
-    } else setChatPhotoError(null);
+    } else if (imageFiles(list).length === 0) setChatPhotoError(null); // with photos: keep what addChatPhotos said
     const bad = checkChatVideo(files[0]);
     if (bad) {
       setChatPhotoError(bad);
@@ -6279,7 +6279,8 @@ export default function Home() {
     setChatVideoBusy(true);
     try {
       const url = await uploadChatVideo(files[0], ac.signal);
-      if (!ac.signal.aborted) setChatVideo(url);
+      // One put back meanwhile (a refused send) stays.
+      if (!ac.signal.aborted) setChatVideo((cur) => cur ?? url);
     } catch (e) {
       if (!ac.signal.aborted) setChatPhotoError((e as Error).message || "動画を送れませんでした");
     } finally {

@@ -1089,6 +1089,12 @@ final class ChatStore {
             three.message.images = ["\(base)/photo2.jpg", "\(base)/photo3.jpg", "\(base)/photo4.jpg"]
             rows += [one, three]
         }
+        // BGURU_DEMO_CHAT_VIDEO=1: a video-only message, one with text, and mine.
+        if ProcessInfo.processInfo.environment["BGURU_DEMO_CHAT_VIDEO"] != nil {
+            var only = msg(7, "mazzo", "🎬 動画"), text = msg(8, "takuto", "散歩の動画です"), own = msg(9, "ドリキン", "🎬 動画", mine: true)
+            for i in [0, 1, 2] { let v = TimelineDemoMedia.video; if i == 0 { only.message.videoUrl = v } else if i == 1 { text.message.videoUrl = v } else { own.message.videoUrl = v } }
+            rows += [only, text, own]
+        }
         // BGURU_DEMO_UNREAD=1: a long backlog, read up to #4 (opens at the "ここから未読" line),
         // and one more message arriving 8 s later (the "↓ 新着" button when scrolled up).
         if ProcessInfo.processInfo.environment["BGURU_DEMO_UNREAD"] != nil {
@@ -1179,7 +1185,7 @@ final class ChatStore {
         // BGURU_DEMO_ALL_TABS=1: 📝 and 📜 too, as a paid member has them (their web pages stay empty without a login).
         let netaCaps = env["BGURU_DEMO_ALL_TABS"] == "1" ? #","neta":{"enabled":false,"tab":"/neta/app/enter","script_tab":"/neta/app/enter?to=script"}"# : ""
         if !netaCaps.isEmpty { onlineCount = 123 } // the title bar at its fullest (TabSwitchFitUITests)
-        let caps = #"{"api_version":1,"scopes":["read","read_state","chat","post"],"features":{"chat":{"send":true,"edit_own":true,"reactions":true,"images":true,"max_images":4,"beagle_ondevice":true,"catchup":"/api/agent/chat/catchup"},"posts":{"read":true,"publish":true,"upload":true,"reactions":true,"max_images":5\#(postOps)},"jukebox":{"enabled":\#(ProcessInfo.processInfo.arguments.contains("-demoJukebox") || ProcessInfo.processInfo.environment["BGURU_DEMO_JUKEBOX"] != nil),"path":"/api/agent/jukebox"}\#(shogiCaps)\#(minigameCaps)\#(offkaiCaps)\#(overlayCaps)\#(netaCaps),"mac_assistant":true}}"#
+        let caps = #"{"api_version":1,"scopes":["read","read_state","chat","post"],"features":{"chat":{"send":true,"edit_own":true,"reactions":true,"images":true,"max_images":4,"video":true,"max_media_mb":100,"beagle_ondevice":true,"catchup":"/api/agent/chat/catchup"},"posts":{"read":true,"publish":true,"upload":true,"reactions":true,"max_images":5\#(postOps)},"jukebox":{"enabled":\#(ProcessInfo.processInfo.arguments.contains("-demoJukebox") || ProcessInfo.processInfo.environment["BGURU_DEMO_JUKEBOX"] != nil),"path":"/api/agent/jukebox"}\#(shogiCaps)\#(minigameCaps)\#(offkaiCaps)\#(overlayCaps)\#(netaCaps),"mac_assistant":true}}"#
         let dec = JSONDecoder()
         dec.keyDecodingStrategy = .convertFromSnakeCase
         capabilities = try? dec.decode(Capabilities.self, from: Data(caps.utf8))
