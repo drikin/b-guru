@@ -511,6 +511,8 @@ struct PostVideo: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
+        // Fixed like ChatPhotos: in a row with a Spacer the box would be offered less and change height.
+        .frame(width: chatSide, height: chatSide)
         .modifier(SeenOnScreen(visible: $visible))
         .task(id: url) {
             InlinePlayback.jukebox = jukebox

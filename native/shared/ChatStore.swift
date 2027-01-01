@@ -1091,7 +1091,7 @@ final class ChatStore {
         }
         // BGURU_DEMO_CHAT_VIDEO=1: a video-only message, one with text, and mine.
         if ProcessInfo.processInfo.environment["BGURU_DEMO_CHAT_VIDEO"] != nil {
-            var only = msg(7, "mazzo", "🎬 動画"), text = msg(8, "takuto", "散歩の動画です"), own = msg(9, "ドリキン", "🎬 動画", mine: true)
+            var only = msg(21, "mazzo", "🎬 動画"), text = msg(22, "takuto", "散歩の動画です"), own = msg(23, "ドリキン", "🎬 動画", mine: true)
             for i in [0, 1, 2] { let v = TimelineDemoMedia.video; if i == 0 { only.message.videoUrl = v } else if i == 1 { text.message.videoUrl = v } else { own.message.videoUrl = v } }
             rows += [only, text, own]
         }
