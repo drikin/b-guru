@@ -27,10 +27,26 @@ class ChatAttachments {
     var loading by mutableIntStateOf(0); private set
     var error by mutableStateOf<String?>(null)
 
+    /** 🎬 The chat's video (one a message, the timeline's formats and size); never set for the DMs. */
+    var video by mutableStateOf<MediaFile?>(null); private set
+
+    val isEmpty get() = photos.isEmpty() && video == null
+
     fun remaining(max: Int) = (max - photos.size - loading).coerceAtLeast(0)
 
-    suspend fun add(context: Context, uris: List<Uri>, max: Int, maxSide: Int) {
-        val take = uris.take(remaining(max))
+    /** [videoMaxMb]: videos among [uris] are taken too (null: photos only). */
+    suspend fun add(context: Context, uris: List<Uri>, max: Int, maxSide: Int, videoMaxMb: Int? = null) {
+        val (videos, pictures) = if (videoMaxMb == null) emptyList<Uri>() to uris
+            else withContext(Dispatchers.IO) { uris.partition { MediaRules.isVideo(context.contentResolver.getType(it)) } }
+        var problem: String? = null
+        if (videoMaxMb != null) for (uri in videos) {
+            if (video != null) { problem = "動画は 1 本までです"; break }
+            val f = withContext(Dispatchers.IO) { runCatching { MediaFile.of(context, uri) }.getOrNull() }
+            problem = if (f == null) "動画を読み込めませんでした" else MediaRules.checkVideo(f.mime, f.name, f.bytes, videoMaxMb)
+            if (problem == null) video = f
+        }
+        error = problem
+        val take = pictures.take(remaining(max))
         if (take.isEmpty()) return
         var failed = 0
         loading += take.size
@@ -42,16 +58,21 @@ class ChatAttachments {
             }
         } finally { loading -= take.size }
         photos = (photos + loaded).take(max)
-        error = if (failed > 0) "画像を $failed 枚読み込めませんでした" else null
+        error = problem ?: if (failed > 0) "画像を $failed 枚読み込めませんでした" else null
     }
 
     fun remove(i: Int) { photos = photos.filterIndexed { idx, _ -> idx != i } }
+
+    fun removeVideo() { video = null; error = null }
+
+    /** Hands the video to a send. */
+    fun takeVideo(): MediaFile? = video.also { video = null }
 
     /** Hands the photos to a send and empties the composer. */
     fun take(): List<ChatPhoto> = photos.also { photos = emptyList(); error = null }
 
     /** A send was refused: put the photos back unless new ones were attached meanwhile. */
-    fun restore(p: List<ChatPhoto>) { if (photos.isEmpty()) photos = p }
+    fun restore(p: List<ChatPhoto>, v: MediaFile? = null) { if (photos.isEmpty()) photos = p; if (video == null) video = v }
 
     companion object {
         private const val PREVIEW_SIDE = 720

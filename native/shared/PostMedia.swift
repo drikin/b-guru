@@ -467,6 +467,9 @@ enum VideoPosters {
 /// the thread is closed. Stops when scrolled away or when another video / sound starts.
 struct PostVideo: View {
     let url: String
+    /// A chat bubble's: a square of this size that never changes (a row that grows when the frame comes would
+    /// move the chat), the frame filling it. nil: the post's, by the video's shape.
+    var chatSide: CGFloat? = nil
     @State private var model = VideoModel()
     @State private var poster: VideoPosters.Poster?
     @State private var pendingPoster: VideoPosters.Poster?
@@ -476,14 +479,15 @@ struct PostVideo: View {
     @Environment(\.jukebox) private var jukebox
 
     var body: some View {
-        FitBox(aspect: poster?.aspect ?? 16.0 / 9.0, maxWidth: TimelineRules.videoMaxWidth, maxHeight: TimelineRules.videoMaxHeight) {
+        FitBox(aspect: chatSide != nil ? 1 : poster?.aspect ?? 16.0 / 9.0, maxWidth: chatSide ?? TimelineRules.videoMaxWidth, maxHeight: chatSide ?? TimelineRules.videoMaxHeight) {
             ZStack {
                 Color.black
                 if let player = model.player {
                     VideoPlayer(player: player)
                 } else {
                     if let img = poster?.image {
-                        Image(decorative: img.image, scale: 1).resizable().aspectRatio(contentMode: .fit)
+                        Image(decorative: img.image, scale: 1).resizable().aspectRatio(contentMode: chatSide == nil ? .fit : .fill)
+                            .frame(width: chatSide, height: chatSide).clipped()
                     }
                     Button {
                         InlinePlayback.jukebox = jukebox
@@ -518,7 +522,7 @@ struct PostVideo: View {
         .onChange(of: mediaActive) { _, on in
             if on, let p = pendingPoster { pendingPoster = nil; poster = p }
         }
-        .onChange(of: visible && mediaActive && (visibility?.timeline ?? true)) { _, seen in
+        .onChange(of: visible && mediaActive && ((chatSide == nil ? visibility?.timeline : visibility?.chat) ?? true)) { _, seen in
             if !seen { model.pause() }
         }
         .onDisappear { model.pause() }

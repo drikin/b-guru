@@ -52,11 +52,11 @@ object OffkaiReadAloud {
         val name = if (omitName) null else callName(m.authorName)
         val text = body(m.visibleBody)
         if (text.isEmpty()) {
-            if (m.images.isEmpty()) return null
+            val what = if (m.images.isNotEmpty()) "写真" else if (m.videoUrl != null) "動画" else return null
             return when {
-                omitName -> "写真です"
-                name != null -> "${name}が写真を送りました"
-                else -> "写真が送られました"
+                omitName -> "${what}です"
+                name != null -> "${name}が${what}を送りました"
+                else -> "${what}が送られました"
             }
         }
         return if (name != null) "${name}、$text" else text

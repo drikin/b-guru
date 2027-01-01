@@ -220,12 +220,12 @@ final class RoomStore {
     }
 
     /// Someone said something in the chat: show it over their head.
-    func chatSaid(_ userId: String?, _ text: String, photos: Bool) {
+    func chatSaid(_ userId: String?, _ text: String, photos: Bool, video: Bool = false) {
         guard let userId, members[userId] != nil else { return }
         // Same as the web (room-logic.ts bubbleText).
         let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard !flat.isEmpty || photos else { return }
-        let t = flat.isEmpty ? "📷" : (flat.count > 48 ? String(flat.prefix(47)) + "…" : flat)
+        guard !flat.isEmpty || photos || video else { return }
+        let t = flat.isEmpty ? (photos ? "📷" : "🎬") : (flat.count > 48 ? String(flat.prefix(47)) + "…" : flat)
         bubbles[userId] = (t, Date().addingTimeInterval(4.5))
         revision += 1
     }

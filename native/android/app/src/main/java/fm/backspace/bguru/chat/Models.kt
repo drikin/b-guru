@@ -24,7 +24,7 @@ data class ChatReplyRef(val id: Long, val authorName: String? = null, val excerp
         /** The ref for replying to [m] now (the server sends the same once stored). */
         fun to(m: ChatMessage): ChatReplyRef {
             val t = m.visibleBody.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
-            val excerpt = if (t.isEmpty()) (if (m.images.isNotEmpty()) "📷 写真" else "") else if (t.length > 60) t.take(60) + "…" else t
+            val excerpt = if (t.isEmpty()) (if (m.images.isNotEmpty()) "📷 写真" else if (m.videoUrl != null) "🎬 動画" else "") else if (t.length > 60) t.take(60) + "…" else t
             return ChatReplyRef(m.id, m.authorName, excerpt)
         }
     }
@@ -48,6 +48,8 @@ data class ChatMessage(
     val reactions: List<Reaction>? = null,
     /** /api/media/… URLs of attached photos (always sent by new servers; empty when none). */
     val images: List<String> = emptyList(),
+    /** 🎬 Attached video (/api/media/chat-….mp4|webm|mov), at most one. */
+    val videoUrl: String? = null,
     /** "notice": a quiet one-line note from B-guru (who came into / left the room).
      *  "shogi": the ☗ 将棋 game card (`shogiGameId` is the game; the body reads fine as text). */
     val kind: String? = null,
@@ -65,11 +67,13 @@ data class ChatMessage(
     val isShogiCard: Boolean get() = kind == "shogi" && (shogiGameId ?: 0L) > 0L
 
     /** The text to show: a photo-only message carries "📷 写真" for apps that predate
-     *  photos, which this app replaces with the photos themselves. */
-    val visibleBody: String get() = if (images.isNotEmpty() && body == PHOTO_PLACEHOLDER) "" else body
+     *  photos (and a video-only one "🎬 動画"), which this app replaces with the photos / video themselves. */
+    val visibleBody: String get() =
+        if ((images.isNotEmpty() && body == PHOTO_PLACEHOLDER) || (videoUrl != null && body == VIDEO_PLACEHOLDER)) "" else body
 
     companion object {
         const val PHOTO_PLACEHOLDER = "📷 写真"
+        const val VIDEO_PLACEHOLDER = "🎬 動画"
     }
 }
 
@@ -89,6 +93,8 @@ data class ChatRow(
     val state: SendState = SendState.SENT,
     val key: String = message.clientId ?: "id-${message.id}",
     val localImages: List<androidx.compose.ui.graphics.ImageBitmap> = emptyList(),
+    /** 🎬 A video is going up with it (the bubble says so until the stored message brings it). */
+    val localVideo: Boolean = false,
 )
 
 /** `lastReadId`: the member's read cursor (servers before 2026-10-19 omit it). */
@@ -289,6 +295,8 @@ data class Capabilities(val scopes: List<String> = emptyList(), val features: Fe
         val imageUpload: String? = null,
         val maxImages: Int? = null,
         val imageMaxSide: Int? = null,
+        val video: Boolean? = null,
+        val maxMediaMb: Int? = null,
         /** 🐶 the server's Beagle (さくらの AI Engine) answers @ビーグル: POST beagle/ask. */
         val beagleServer: Boolean? = null,
         /** 🐶 読んでいない間のまとめ (POST { after_id }); absent or null → not offered. */
@@ -306,6 +314,8 @@ data class Capabilities(val scopes: List<String> = emptyList(), val features: Fe
     val maxBody get() = features?.chat?.maxBody ?: 1000
     /** Photos in chat: hidden until the server says it accepts them. */
     val canSendImages get() = canSend && (features?.chat?.images ?: false)
+    /** 🎬 One video a message: hidden until the server says so. null = no; otherwise the largest in MB. */
+    val chatVideoMaxMb: Int? get() = if (canSend && features?.chat?.video == true) features.chat.maxMediaMb?.takeIf { it > 0 } ?: 100 else null
     val maxChatImages get() = features?.chat?.maxImages?.takeIf { it > 0 } ?: 4
     val chatImageMaxSide get() = features?.chat?.imageMaxSide?.takeIf { it > 0 } ?: 1280
     /** Only paths on our own server: the upload carries the token. */

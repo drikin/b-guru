@@ -282,6 +282,7 @@ private struct ChatMessageList: View {
                             highlighted: store.highlightId == row.message.id,
                             editing: editingId == row.message.id,
                             localImages: row.message.clientId.flatMap { store.outgoingPhotos[$0]?.previews } ?? [],
+                            problem: row.message.clientId.flatMap { store.sendProblems[$0] },
                             onOpenImage: { i in viewing = ImageViewerItem(images: row.message.images ?? [], index: i) },
                             onJumpToReply: { store.reveal($0) },
                             onDM: store.dm.enabled ? dmTarget(row.message).map { peer in { store.dm.open(peer) } } : nil
@@ -366,9 +367,9 @@ private struct ChatComposerBar: View {
                             .contentShape(Rectangle())
                     }
                         .buttonStyle(.borderless)
-                        .disabled(photos.images.count >= photos.maxImages)
-                        .help("写真を付ける（ドラッグ＆ドロップ・⌘V でも）")
-                        .accessibilityLabel("写真を付ける")
+                        .disabled(photos.isFull)
+                        .help(photos.videoMaxMB == nil ? "写真を付ける（ドラッグ＆ドロップ・⌘V でも）" : "写真・動画を付ける（ドラッグ＆ドロップでも）")
+                        .accessibilityLabel(photos.videoMaxMB == nil ? "写真を付ける" : "写真・動画を付ける")
                 }
                 if !dictating, composer.editingId == nil, store.canAskBeagle {
                     BeagleCallButton(composer: composer, size: 15, height: Self.composerHeight)
@@ -425,7 +426,7 @@ private struct ChatComposerBar: View {
                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.12)))
                 // 🎤 音声入力。
                 DictationButton(text: $composer.draft, size: 15, height: Self.composerHeight, isOn: $dictating)
-                let canSubmit = !((composer.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (composer.editingId != nil || photos.images.isEmpty)) || !(store.capabilities?.canSend ?? true))
+                let canSubmit = !((composer.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (composer.editingId != nil || (photos.images.isEmpty && photos.media == nil))) || !(store.capabilities?.canSend ?? true))
                 Button(action: submit) {
                     Image(systemName: composer.editingId == nil ? "paperplane.fill" : "checkmark")
                         .font(.app(size: 14, weight: .semibold))
@@ -440,9 +441,10 @@ private struct ChatComposerBar: View {
             }
         }
         .padding(10)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: photos.videoMaxMB == nil ? [.image] : [.image] + MediaKind.video.contentTypes, allowsMultipleSelection: true) { result in
             if case let .success(urls) = result { photos.add(fileURLs: urls) }
         }
+        .onChange(of: store.capabilities, initial: true) { _, c in photos.videoMaxMB = c?.canSendChatVideo == true ? c?.chatMediaMaxMB : nil }
         .onAppear { composerFocused = true }
         // 🎮 pauses while the message box has the keys (a click on the game takes them back).
         .onChange(of: composerFocused) { _, f in if store.minigame.inputFocused != f { store.minigame.inputFocused = f } }
@@ -479,7 +481,7 @@ private struct ChatComposerBar: View {
             return
         }
         let text = composer.draft
-        let hasPhotos = composer.editingId == nil && !photos.images.isEmpty
+        let hasPhotos = composer.editingId == nil && (!photos.images.isEmpty || photos.media != nil)
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasPhotos else { return }
         if let id = composer.editingId {
             composer.editingId = nil

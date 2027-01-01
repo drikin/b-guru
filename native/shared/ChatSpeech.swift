@@ -69,15 +69,17 @@ enum ChatSpeech {
     /// read the text). No name → the body alone. `sameSpeaker` (the one read just before, within 60 s): the body
     /// alone, photos only → 「写真です」. nil: nothing to read.
     static func utterance(name rawName: String?, body rawBody: String, hasPhotos: Bool,
-                          sameSpeaker: Bool = false, nickname: String? = nil) -> String? {
+                          hasVideo: Bool = false, sameSpeaker: Bool = false, nickname: String? = nil) -> String? {
         // The server's stand-in body for a photo-only message (ChatMessage.displayBody).
-        let given = (hasPhotos && rawBody.trimmingCharacters(in: .whitespacesAndNewlines) == "📷 写真") ? "" : rawBody
+        let trimmed = rawBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        let given = (hasPhotos && trimmed == "📷 写真") || (hasVideo && trimmed == "🎬 動画") ? "" : rawBody
         let body = spokenBody(given)
         let call = sameSpeaker ? "" : (nickname.map(withHonorific) ?? callName(rawName ?? "").spoken)
         if body.isEmpty {
-            guard hasPhotos else { return nil }
-            if sameSpeaker { return "写真です" }
-            return call.isEmpty ? "写真が送られました" : "\(call)が写真を送りました"
+            guard hasPhotos || hasVideo else { return nil }
+            let what = hasPhotos ? "写真" : "動画"
+            if sameSpeaker { return "\(what)です" }
+            return call.isEmpty ? "\(what)が送られました" : "\(call)が\(what)を送りました"
         }
         return call.isEmpty ? body : "\(call)、\(body)"
     }
@@ -193,6 +195,7 @@ final class ChatSpeaker: NSObject {
         var name: String?
         var body: String
         var hasPhotos: Bool
+        var hasVideo = false
         var arrived = Date()
     }
 
@@ -220,7 +223,7 @@ final class ChatSpeaker: NSObject {
     var isBusy: Bool { current != nil || preparing || !queue.isEmpty }
 
     func enqueue(_ item: Item) {
-        guard ChatSpeech.utterance(name: item.name, body: item.body, hasPhotos: item.hasPhotos) != nil else { return }
+        guard ChatSpeech.utterance(name: item.name, body: item.body, hasPhotos: item.hasPhotos, hasVideo: item.hasVideo) != nil else { return }
         queue.append(item)
         askNickname(for: item) // starts now, so it is usually ready by its turn
         if current == nil, !preparing { speakNext() }
@@ -283,7 +286,7 @@ final class ChatSpeaker: NSObject {
     }
 
     private func say(_ item: Item, sameSpeaker: Bool, nickname: String?) {
-        guard let text = ChatSpeech.utterance(name: item.name, body: item.body, hasPhotos: item.hasPhotos,
+        guard let text = ChatSpeech.utterance(name: item.name, body: item.body, hasPhotos: item.hasPhotos, hasVideo: item.hasVideo,
                                               sameSpeaker: sameSpeaker, nickname: nickname) else {
             if !queue.isEmpty { speakNext() }
             return

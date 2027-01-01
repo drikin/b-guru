@@ -361,7 +361,7 @@ object InlineMedia {
  *  seek bar. At most 560 dp wide and 420 tall, black around it. Stops when scrolled away
  *  or when the app goes to the background. */
 @Composable
-fun PostVideo(url: String) {
+fun PostVideo(url: String, chatSide: androidx.compose.ui.unit.Dp? = null) {
     val context = LocalContext.current
     val abs = ApiClient.absolute(url) ?: return
     val active = InlineMedia.current == abs
@@ -372,9 +372,10 @@ fun PostVideo(url: String) {
     DisposableEffect(abs) { onDispose { if (InlineMedia.current == abs) InlineMedia.stop() } }
     LifecycleStartEffect(abs) { onStopOrDispose { if (InlineMedia.current == abs) InlineMedia.pause() } }
 
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val w = minOf(maxWidth.value, 560f)
-        val h = minOf(w / ratio, 420f)
+    // [chatSide]: in a chat bubble, a square that never changes (a row that grows when the frame comes would move the chat).
+    BoxWithConstraints(if (chatSide != null) Modifier.size(chatSide) else Modifier.fillMaxWidth()) {
+        val w = chatSide?.value ?: minOf(maxWidth.value, 560f)
+        val h = chatSide?.value ?: minOf(w / ratio, 420f)
         val shape = RoundedCornerShape(12.dp)
         Box(Modifier.size(w.dp, h.dp).clip(shape).background(Color.Black), contentAlignment = Alignment.Center) {
             Box(Modifier.aspectRatio(ratio), contentAlignment = Alignment.Center) {

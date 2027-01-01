@@ -739,7 +739,7 @@ class RoomStore(private val api: ApiClient, private val voice: VoiceStore) {
         if (!enabled) return
         val id = m.authorId ?: return
         val a = actors[id] ?: return
-        val text = bubbleText(m.visibleBody, m.images.size) ?: return
+        val text = bubbleText(m.visibleBody, m.images.size, m.videoUrl != null) ?: return
         a.bubble = Bubble(text, now() + 4500)
         wake()
     }
@@ -1019,9 +1019,9 @@ class RoomStore(private val api: ApiClient, private val voice: VoiceStore) {
         }
 
         /** Over-the-head text for a chat message (photo only → 📷), as room-logic.ts bubbleText. */
-        fun bubbleText(body: String, images: Int): String? {
+        fun bubbleText(body: String, images: Int, video: Boolean = false): String? {
             val t = body.replace(Regex("\\s+"), " ").trim()
-            if (t.isEmpty()) return if (images > 0) "📷" else null
+            if (t.isEmpty()) return if (images > 0) "📷" else if (video) "🎬" else null
             val cps = t.codePoints().toArray()
             return if (cps.size > 48) String(cps, 0, 47) + "…" else t
         }

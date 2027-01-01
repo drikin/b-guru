@@ -304,7 +304,8 @@ extension APIClient {
 
     /// A video or a sound file (§11: one per upload, 100 MB). Streams the file from disk into
     /// a multipart body on disk (a 100 MB file is never held in memory). Returns its /api/media/… URL.
-    func uploadMedia(file: URL, kind: MediaKind) async throws -> String {
+    /// `path`: the timeline's upload, or the chat's (/api/agent/chat/upload, video only).
+    func uploadMedia(file: URL, kind: MediaKind, path: String = "/api/agent/upload") async throws -> String {
         let boundary = "bguru-\(UUID().uuidString)"
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("upload-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -321,7 +322,7 @@ extension APIClient {
         } catch {
             throw APIError.transport("ファイルを読めませんでした")
         }
-        var req = request("POST", "/api/agent/upload")
+        var req = request("POST", path)
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 600
         struct R: Decodable { var videoUrl: String?; var audioUrl: String? }

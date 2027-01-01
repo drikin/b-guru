@@ -100,6 +100,9 @@ final class ChatSpeechTests: XCTestCase {
         XCTAssertEqual(ChatSpeech.utterance(name: "コバン", body: "📷 写真", hasPhotos: true, sameSpeaker: true), "写真です")
         XCTAssertEqual(ChatSpeech.utterance(name: "コバン", body: "乾杯", hasPhotos: true, sameSpeaker: true), "乾杯")
         XCTAssertNil(ChatSpeech.utterance(name: "コバン", body: "", hasPhotos: false, sameSpeaker: true))
+        // 🎬 動画だけ
+        XCTAssertEqual(ChatSpeech.utterance(name: "コバン", body: "🎬 動画", hasPhotos: false, hasVideo: true), "コバンさんが動画を送りました")
+        XCTAssertEqual(ChatSpeech.utterance(name: "コバン", body: "🎬 動画", hasPhotos: false, hasVideo: true, sameSpeaker: true), "動画です")
     }
 
     func testAcceptNickname() {

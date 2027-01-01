@@ -50,7 +50,7 @@ extension ReportTarget {
         let m = row.message
         guard SafetyLogic.canReport(id: m.id, mine: m.isAuthor, sent: row.state == .sent, kind: m.kind, authorId: m.authorId) else { return nil }
         self.init(kind: .chat, id: m.id, userId: m.authorId ?? "", name: m.authorName ?? "会員",
-                  excerpt: SafetyLogic.excerpt(m.displayBody, images: m.images?.count ?? 0))
+                  excerpt: SafetyLogic.excerpt(m.displayBody, images: m.images?.count ?? 0, video: m.videoUrl != nil))
     }
 
     init?(_ m: DMMessage, name: String) {

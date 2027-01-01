@@ -14,7 +14,7 @@ struct ChatReplyRef: Codable, Equatable, Hashable, Sendable {
     /// The ref for replying to `m` now (the server sends the same once stored).
     static func to(_ m: ChatMessage) -> ChatReplyRef {
         let t = m.displayBody.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        let excerpt = t.isEmpty ? ((m.images?.isEmpty == false) ? "📷 写真" : "") : (t.count > 60 ? String(t.prefix(60)) + "…" : t)
+        let excerpt = t.isEmpty ? ((m.images?.isEmpty == false) ? "📷 写真" : m.videoUrl != nil ? "🎬 動画" : "") : (t.count > 60 ? String(t.prefix(60)) + "…" : t)
         return ChatReplyRef(id: m.id, authorName: m.authorName, excerpt: excerpt)
     }
 }
@@ -34,6 +34,8 @@ struct ChatMessage: Codable, Equatable, Sendable, ChatDeltaItem {
     var reactions: [Reaction]?
     /// Attached photos (/api/media/chat-…).
     var images: [String]? = nil
+    /// 🎬 Attached video (/api/media/chat-….mp4|webm|mov), at most one. A file: URL while it is being sent.
+    var videoUrl: String? = nil
     /// "notice": a quiet one-line note from B-guru (who came into / left the room).
     var kind: String? = nil
     /// kind "shogi": the ☗ 将棋 game this card is about (docs/shogi-spec.md「チャットの対局中カード」).
@@ -53,9 +55,9 @@ struct ChatMessage: Codable, Equatable, Sendable, ChatDeltaItem {
     var isBeagleAI: Bool { kind == "beagle_ai" }
 
     /// The server gives a photo-only message the body "📷 写真" (for apps that predate
-    /// photos and for notifications); this app shows the photos instead.
+    /// photos and for notifications), and "🎬 動画" to a video-only one; this app shows them instead.
     var displayBody: String {
-        (images?.isEmpty == false && body == "📷 写真") ? "" : body
+        (images?.isEmpty == false && body == "📷 写真") || (videoUrl != nil && body == "🎬 動画") ? "" : body
     }
 }
 
@@ -129,6 +131,9 @@ struct Capabilities: Decodable, Sendable, Equatable {
         var imageUpload: String?
         var maxImages: Int?
         var imageMaxSide: Int?
+        /// 🎬 One video a message (absent on older servers, false for other keys → photos only).
+        var video: Bool?
+        var maxMediaMb: Int?
         /// 🐶 @ビーグル is answered by this device's AI (POST /api/agent/chat/beagle).
         var beagleOndevice: Bool?
         /// 🐶 the server's Beagle (さくらの AI Engine) answers: POST /api/agent/chat/beagle/ask.
@@ -336,6 +341,8 @@ struct Capabilities: Decodable, Sendable, Equatable {
     var macAssistantEnabled: Bool { features?.macAssistant?.enabled ?? false }
     /// Photos in the chat (servers from before them say nothing → off).
     var canSendChatImages: Bool { features?.chat?.images ?? false }
+    var canSendChatVideo: Bool { features?.chat?.video ?? false }
+    var chatMediaMaxMB: Int { features?.chat?.maxMediaMb ?? 100 }
     var maxChatImages: Int { features?.chat?.maxImages ?? 4 }
     var chatImageMaxSide: Int { features?.chat?.imageMaxSide ?? 1280 }
     var canEdit: Bool { features?.chat?.editOwn ?? false }
