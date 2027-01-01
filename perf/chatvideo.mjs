@@ -15,7 +15,7 @@ export async function chatvideo(open, app) {
     return f;
   };
   const webm = make("a.webm", "-c:v", "libvpx", "-b:v", "300k");
-  const mp4 = make("b.mp4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-metadata", "location=+35.2810+139.6720/");
+  const mp4 = make("b.mp4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-metadata", "title=SECRETPLACE");
   const avi = path.join(dir, "c.avi");
   writeFileSync(avi, "x");
   const jpg = make("d.jpg", "-frames:v", "1");
@@ -25,7 +25,7 @@ export async function chatvideo(open, app) {
     if (!ok) bad++;
     console.log(`${ok ? "よし" : "だめ"}  ${name}${ok ? "" : `（${more}）`}`);
   };
-  for (const device of ["pc", "mobile"]) {
+  for (const device of ["pc", "phone"]) {
     console.log(`- ${device}`);
     const { ctx, page } = await open(app, device);
     const errors = [];
@@ -85,7 +85,7 @@ export async function chatvideo(open, app) {
       const r = await fetch(u);
       return { s: r.status, type: r.headers.get("content-type"), txt: new TextDecoder("latin1").decode(await r.arrayBuffer()) };
     }, d2.message.video);
-    say("位置情報は残らない", readFileSync(mp4, "latin1").includes("+35.2810") && body.s === 200 && body.type === "video/mp4" && !body.txt.includes("+35.2810"), `${body.s} ${body.type}`);
+    say("動画の付帯情報（題名・位置など）は残らない", readFileSync(mp4, "latin1").includes("SECRETPLACE") && body.s === 200 && body.type === "video/mp4" && !body.txt.includes("SECRETPLACE"), `${body.s} ${body.type}`);
 
     await page.reload({ waitUntil: "load" });
     await page.waitForSelector("[data-post-id]");

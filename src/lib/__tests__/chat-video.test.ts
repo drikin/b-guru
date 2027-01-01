@@ -12,7 +12,7 @@ import { agentCapabilities, CHAT_VIDEO_ONLY_BODY, toAgentChatDto } from "../agen
 import { checkChatVideo, videoFiles } from "../chat-photos";
 import { bubbleText } from "../room-logic";
 import { speechText } from "../offkai-tts";
-import { LOCAL_IMAGE_RE } from "../publish";
+import { LOCAL_IMAGE_RE, publishPost } from "../publish";
 import { CHAT_UPLOAD, handleUpload } from "../upload";
 
 const IMG = "/api/media/chat-1792300000000-aaaaaaaaaaaa.jpg";
@@ -38,7 +38,10 @@ describe("送る内容の検査", () => {
     expect(bubbleText("", 0, true)).toBe("🎬");
     expect(speechText("たけし", "", 0, false, true)).toBe("たけしさんが動画を送りました");
   });
-  it("タイムラインの写真には使えない", () => expect(LOCAL_IMAGE_RE.test(VID)).toBe(false));
+  it("タイムラインの写真・動画には使えない（1 日で消えるため）", async () => {
+    expect(LOCAL_IMAGE_RE.test(VID)).toBe(false);
+    expect(await publishPost("me@example.com", { text: "x", videoUrl: VID } as never)).toMatchObject({ status: 400, body: { error: "不正な動画URLです" } });
+  });
 });
 
 describe("アプリ向けの形", () => {
