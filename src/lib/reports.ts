@@ -10,7 +10,7 @@ import path from "path";
 import { mkdir, readFile, readdir, rm, writeFile } from "fs/promises";
 import sharp from "sharp";
 import { ADMIN_EMAILS, isAdmin } from "./admin";
-import { CHAT_TTL, deleteChatMessage } from "./chat";
+import { CHAT_TTL, deleteChatMessage, splitChatMedia } from "./chat";
 import { pool } from "./db";
 import { resolveDisplayNames } from "./display-name";
 import { DM_TTL, dmEnabledFor, sendSystemDm } from "./dm";
@@ -70,7 +70,11 @@ async function loadContent(me: string, kind: ReportKind, id: number): Promise<Fo
     );
   } else return null;
   const x = r.rows[0] as { author: string | null; body: string; images: string[] | null } | undefined;
-  return x?.author ? { author: norm(x.author), body: x.body ?? "", images: x.images ?? [] } : null;
+  if (!x?.author) return null;
+  // 🎬 チャットの動画は写しを取らない（タイムラインと同じく、付いていたことだけ残す）。
+  const media = splitChatMedia(x.images);
+  const body = media.video ? [x.body, "（動画つき）"].filter(Boolean).join("\n") : x.body ?? "";
+  return { author: norm(x.author), body, images: media.images };
 }
 
 /** 通報する。`target`: 投稿・発言は番号、プロフィールは user_id。 */

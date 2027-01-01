@@ -495,6 +495,8 @@ const spec = {
                 properties: {
                   body: { type: "string", maxLength: 1000 },
                   client_id: { type: "string", pattern: "^[A-Za-z0-9_-]{1,64}$" },
+                  images: { type: "array", items: { type: "string" }, maxItems: 4 },
+                  video_url: { type: "string", description: "POST /api/agent/chat/upload（multipart video）の video_url。アプリの鍵だけ" },
                 },
               },
             },

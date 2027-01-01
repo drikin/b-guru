@@ -86,7 +86,8 @@ import {
 } from "@/lib/feed";
 import type { ChatMessage } from "@/lib/chat";
 import { type ChatRow, CHAT_BODY_LIMIT, newChatClientId, newChatTempId, reconcileChat, markChatFailed, markChatRetrying } from "@/lib/chat-optimistic";
-import { CHAT_MAX_PHOTOS, imageFiles, photoSlots, prepareChatPhoto, uploadChatPhotos } from "@/lib/chat-photos";
+import { CHAT_MAX_PHOTOS, CHAT_MEDIA_ACCEPT, checkChatVideo, imageFiles, photoSlots, prepareChatPhoto, uploadChatPhotos, uploadChatVideo, videoFiles } from "@/lib/chat-photos";
+import { ChatVideo } from "@/components/ChatVideo";
 import { normWs, isMentionedIn, mentionToken } from "@/lib/chat-mention";
 import { POST_PERMALINK_ORIGIN, appendQuote, postPermalink, quoteText, splitPostLinks } from "@/lib/chat-quote";
 import { splitChatUrls } from "@/lib/chat-links";
@@ -6050,6 +6051,12 @@ export default function Home() {
   const [chatPhotoBusy, setChatPhotoBusy] = useState(0);
   const chatPhotoBusyRef = useRef(0);
   const [chatPhotoError, setChatPhotoError] = useState<string | null>(null);
+  // 🎬 The composer's video (one a message): uploaded when picked, as in the timeline.
+  const [chatVideo, setChatVideo] = useState<string | null>(null);
+  const chatVideoRef = useRef(chatVideo);
+  chatVideoRef.current = chatVideo;
+  const [chatVideoBusy, setChatVideoBusy] = useState(false);
+  const chatVideoUploadRef = useRef<AbortController | null>(null);
   const [chatDragOver, setChatDragOver] = useState(false);
   const chatFileRef = useRef<HTMLInputElement | null>(null);
   // Photos of optimistic sends, by clientId: the resized blobs (for a retry),
@@ -6254,6 +6261,43 @@ export default function Home() {
     requestAnimationFrame(() => chatInputRef.current?.focus());
   }, []);
 
+  // 🎬 Attach a picked / dropped video (same formats and size as the timeline's).
+  const addChatVideo = useCallback(async (list: FileList | File[] | null | undefined) => {
+    const files = videoFiles(list);
+    if (files.length === 0) return;
+    if (files.length > 1 || chatVideoRef.current || chatVideoUploadRef.current) {
+      setChatPhotoError("動画は1本までです");
+      if (chatVideoRef.current || chatVideoUploadRef.current) return;
+    } else setChatPhotoError(null);
+    const bad = checkChatVideo(files[0]);
+    if (bad) {
+      setChatPhotoError(bad);
+      return;
+    }
+    const ac = new AbortController();
+    chatVideoUploadRef.current = ac;
+    setChatVideoBusy(true);
+    try {
+      const url = await uploadChatVideo(files[0], ac.signal);
+      if (!ac.signal.aborted) setChatVideo(url);
+    } catch (e) {
+      if (!ac.signal.aborted) setChatPhotoError((e as Error).message || "動画を送れませんでした");
+    } finally {
+      if (chatVideoUploadRef.current === ac) {
+        chatVideoUploadRef.current = null;
+        setChatVideoBusy(false);
+      }
+    }
+  }, []);
+
+  const removeChatVideo = useCallback(() => {
+    chatVideoUploadRef.current?.abort();
+    chatVideoUploadRef.current = null;
+    setChatVideoBusy(false);
+    setChatVideo(null);
+    setChatPhotoError(null);
+  }, []);
+
   const removeChatPhoto = useCallback((id: string) => {
     const p = chatPhotosRef.current.find((x) => x.id === id);
     if (p) URL.revokeObjectURL(p.preview);
@@ -6283,7 +6327,7 @@ export default function Home() {
     }
   }, []);
 
-  const postChat = useCallback(async (body: string, clientId: string, replyToId?: number) => {
+  const postChat = useCallback(async (body: string, clientId: string, replyToId?: number, video?: string) => {
     // Photos go up first (/api/chat/upload); the urls are kept on the job so a
     // retry after a failed POST does not upload them again.
     const job = chatPhotoJobsRef.current.get(clientId);
@@ -6301,6 +6345,7 @@ export default function Home() {
             setChatMessages((prev) => prev.filter((m) => !(m.id < 0 && m.clientId === clientId)));
             setChatText((cur) => cur || body);
             restoreChatPhotoJob(clientId);
+            if (video) setChatVideo((cur) => cur ?? video);
             const msg = status === 401 ? "ログインが切れました。再ログインしてください" : (e as Error).message || "写真を送れませんでした";
             setChatPhotoError(msg);
             mantineNotifications.show({ color: "red", message: msg });
@@ -6322,7 +6367,7 @@ export default function Home() {
       const r = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body, clientId, ...(images ? { images } : {}), ...(replyToId ? { replyToId } : {}) }),
+        body: JSON.stringify({ body, clientId, ...(images ? { images } : {}), ...(video ? { video } : {}), ...(replyToId ? { replyToId } : {}) }),
         cache: "no-store",
         signal: ac.signal,
       });
@@ -6337,9 +6382,12 @@ export default function Home() {
         setChatMessages((prev) => prev.filter((m) => !(m.id < 0 && m.clientId === clientId)));
         setChatText((cur) => cur || body);
         restoreChatPhotoJob(clientId);
+        // 動画がもうサーバに無い（付けてから 1 日以上たった）ときは戻さず、付け直してもらう。
+        const videoGone = d?.error === "bad video";
+        if (video && !videoGone) setChatVideo((cur) => cur ?? video);
         mantineNotifications.show({
           color: "red",
-          message: r.status === 401 ? "ログインが切れました。再ログインしてください" : "送信できませんでした",
+          message: r.status === 401 ? "ログインが切れました。再ログインしてください" : videoGone ? "動画が見つかりません。もう一度付けてください" : "送信できませんでした",
         });
         return;
       }
@@ -6356,7 +6404,8 @@ export default function Home() {
     const me = authRef.current;
     const photos = chatPhotosRef.current;
     // Wait for photos still being resized (the send button is disabled meanwhile).
-    if ((!body && photos.length === 0) || !me || chatPhotoBusyRef.current > 0) return;
+    const video = chatVideoRef.current ?? undefined;
+    if ((!body && photos.length === 0 && !video) || !me || chatPhotoBusyRef.current > 0 || chatVideoUploadRef.current) return;
     const clientId = newChatClientId();
     const reply = chatReplyTargetRef.current;
     const previews = photos.map((p) => p.preview);
@@ -6364,6 +6413,8 @@ export default function Home() {
       chatPhotoJobsRef.current.set(clientId, { blobs: photos.map((p) => p.blob), previews });
       setChatPhotos([]);
     }
+    chatVideoRef.current = null; // a second press before the redraw must not send it twice
+    setChatVideo(null);
     setChatPhotoError(null);
     setChatMessages((prev) => [
       ...prev,
@@ -6379,6 +6430,7 @@ export default function Home() {
         editedAt: null,
         clientId,
         images: previews.length ? previews : undefined,
+        video,
         ...(reply ? { replyTo: reply } : {}),
         pending: true,
       },
@@ -6388,13 +6440,13 @@ export default function Home() {
     setChatUnread(0); // our own message counts as read
     // Keep focus (and the mobile soft keyboard) on the composer after sending.
     requestAnimationFrame(() => chatInputRef.current?.focus());
-    void postChat(body, clientId, reply?.id);
+    void postChat(body, clientId, reply?.id, video);
   }, [postChat, setChatText]);
 
   const retryChat = useCallback((row: ChatRow) => {
     if (!row.clientId) return;
     setChatMessages((prev) => markChatRetrying(prev, row.clientId!));
-    void postChat(row.body, row.clientId, row.replyTo?.id);
+    void postChat(row.body, row.clientId, row.replyTo?.id, row.video);
   }, [postChat]);
 
   const discardChat = useCallback((row: ChatRow) => {
@@ -6405,10 +6457,10 @@ export default function Home() {
   // Reply to someone in chat: put `@name ` at the start of the composer (keeping
   // anything already typed) and focus it. drikin 2026-10-16「リプライしたい人の
   // メッセージを選んで、直接その人に @ でメンションをつけてリプライ」。
-  const replyChatTo = useCallback((name: string, target?: { id: number; body: string; images?: string[] }) => {
+  const replyChatTo = useCallback((name: string, target?: { id: number; body: string; images?: string[]; video?: string }) => {
     if (target && target.id > 0) {
       const t = (target.body ?? "").replace(/\s+/g, " ").trim();
-      const excerpt = t ? (t.length > 60 ? t.slice(0, 60) + "…" : t) : target.images?.length ? "📷 写真" : "";
+      const excerpt = t ? (t.length > 60 ? t.slice(0, 60) + "…" : t) : target.images?.length ? "📷 写真" : target.video ? "🎬 動画" : "";
       setChatReplyTarget({ id: target.id, authorName: name || null, excerpt });
     }
     const token = mentionToken(name);
@@ -7623,7 +7675,7 @@ export default function Home() {
         // A quiet note (room comings and goings): shown in the list, but no unread, no bark, no bubble.
         if (msg.kind === "notice" || msg.kind === "shogi") return; // ☗ 将棋の対局中カードも数えない
         // Club room: a speech bubble over the author on the map (📷 for photos only).
-        roomChatBubble(msg.authorId, bubbleText(msg.body, msg.images?.length ?? 0));
+        roomChatBubble(msg.authorId, bubbleText(msg.body, msg.images?.length ?? 0, !!msg.video));
         // 🍻 オフ会の音声に入っていれば読み上げる（自分の発言は読まない）。
         // チャットの読み上げ（🍻 を聞いているとき・チャット欄の 🔈 がオンのとき。自分と 🐶 の回答は読まない）。
         if (!isMine && msg.kind !== "beagle_ai") speakChat(msg);
@@ -11539,6 +11591,7 @@ export default function Home() {
         e.preventDefault();
         setChatDragOver(false);
         void addChatPhotos(Array.from(e.dataTransfer.files));
+        void addChatVideo(Array.from(e.dataTransfer.files));
       }}
       style={{
         display: "flex",
@@ -11738,6 +11791,11 @@ export default function Home() {
                             <ChatImageGrid urls={m.images} onOpen={openPreview} />
                           </div>
                         ) : null}
+                        {m.video && (
+                          <div style={{ marginBottom: 6 }}>
+                            <ChatVideo url={m.video} />
+                          </div>
+                        )}
                         <FitTextarea
                           ref={chatEditInputRef}
                           value={chatEditText}
@@ -11792,9 +11850,9 @@ export default function Home() {
                         {m.replyTo && <ChatReplyQuote reply={m.replyTo} mine={mine} />}
                         <Group gap={4} align="center" wrap="nowrap" justify={mine ? "flex-end" : "flex-start"}>
                           {mine && chatActions}
-                          {m.images?.length ? (
-                            // Photo message: the photos sit inside the bubble above
-                            // the text; with no text, only the photos are shown.
+                          {m.images?.length || m.video ? (
+                            // Photo / video message: they sit inside the bubble above
+                            // the text; with no text, only they are shown.
                             <div
                               style={
                                 m.body
@@ -11802,7 +11860,12 @@ export default function Home() {
                                   : { minWidth: 0 }
                               }
                             >
-                              <ChatImageGrid urls={m.images} onOpen={openPreview} />
+                              {m.images?.length ? <ChatImageGrid urls={m.images} onOpen={openPreview} /> : null}
+                              {m.video && (
+                                <div style={m.images?.length && !m.body ? { marginTop: 4 } : undefined}>
+                                  <ChatVideo url={m.video} />
+                                </div>
+                              )}
                               {m.body && <div>{renderChatBody(m.body, mentionMembers, auth?.userId || "", openPostFromChat)}</div>}
                             </div>
                           ) : (
@@ -11847,12 +11910,12 @@ export default function Home() {
           </div>
         </div>
       )}
-      {(chatPhotos.length > 0 || chatPhotoBusy > 0 || chatPhotoError || chatDragOver) && (
+      {(chatPhotos.length > 0 || chatPhotoBusy > 0 || chatVideo || chatVideoBusy || chatPhotoError || chatDragOver) && (
         <div style={{ padding: "8px 10px 0" }}>
           {chatDragOver && (
-            <Text size="xs" c="green.7" mb={4}>ここにドロップして写真を添付（{CHAT_MAX_PHOTOS}枚まで）</Text>
+            <Text size="xs" c="green.7" mb={4}>ここにドロップして添付（写真{CHAT_MAX_PHOTOS}枚・動画1本まで）</Text>
           )}
-          {(chatPhotos.length > 0 || chatPhotoBusy > 0) && (
+          {(chatPhotos.length > 0 || chatPhotoBusy > 0 || chatVideo || chatVideoBusy) && (
             <Group gap={6} wrap="nowrap">
               {chatPhotos.map((p) => (
                 <Box key={p.id} style={{ position: "relative", flexShrink: 0 }}>
@@ -11884,6 +11947,36 @@ export default function Home() {
                   <Loader size="xs" />
                 </Box>
               ))}
+              {(chatVideo || chatVideoBusy) && (
+                <Box style={{ position: "relative", flexShrink: 0 }} data-cx="chat-video-draft">
+                  {chatVideo ? (
+                    <video
+                      src={chatVideo}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      aria-label="添付する動画"
+                      style={{ width: 92, height: 52, objectFit: "cover", borderRadius: 8, display: "block", background: "#000" }}
+                    />
+                  ) : (
+                    <div style={{ width: 92, height: 52, borderRadius: 8, border: "1px dashed var(--border-green)", display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontSize: 12 }}>
+                      🎬 <Loader size="xs" />
+                    </div>
+                  )}
+                  <ActionIcon
+                    size={18}
+                    variant="filled"
+                    color="dark"
+                    radius="xl"
+                    aria-label="動画を外す"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={removeChatVideo}
+                    style={{ position: "absolute", top: -6, right: -6, fontSize: 11 }}
+                  >
+                    ×
+                  </ActionIcon>
+                </Box>
+              )}
             </Group>
           )}
           {chatPhotoError && (
@@ -11900,11 +11993,13 @@ export default function Home() {
         <input
           ref={chatFileRef}
           type="file"
-          accept="image/*"
+          accept={CHAT_MEDIA_ACCEPT}
           multiple
           hidden
           onChange={(e) => {
-            void addChatPhotos(e.currentTarget.files ? Array.from(e.currentTarget.files) : null);
+            const files = e.currentTarget.files ? Array.from(e.currentTarget.files) : null;
+            void addChatPhotos(files);
+            void addChatVideo(files);
             e.currentTarget.value = "";
           }}
         />
@@ -11912,9 +12007,9 @@ export default function Home() {
           variant="subtle"
           color="gray"
           size="md"
-          aria-label="写真を添付"
-          title={`写真を添付（${CHAT_MAX_PHOTOS}枚まで・貼り付け／ドロップも可）`}
-          disabled={chatPhotos.length + chatPhotoBusy >= CHAT_MAX_PHOTOS}
+          aria-label="写真・動画を添付"
+          title={`写真・動画を添付（写真${CHAT_MAX_PHOTOS}枚・動画1本100MBまで、ドロップも可）`}
+          disabled={chatPhotos.length + chatPhotoBusy >= CHAT_MAX_PHOTOS && (!!chatVideo || chatVideoBusy)}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => chatFileRef.current?.click()}
           style={{ flexShrink: 0, marginBottom: 4 }}
@@ -12026,7 +12121,7 @@ export default function Home() {
           onPointerDown={(e) => {
             if (e.pointerType !== "mouse") e.preventDefault();
           }}
-          disabled={(!chatHasText && chatPhotos.length === 0) || chatPhotoBusy > 0}
+          disabled={(!chatHasText && chatPhotos.length === 0 && !chatVideo) || chatPhotoBusy > 0 || chatVideoBusy}
           aria-label="送信"
           style={{ flexShrink: 0, marginBottom: 4 }}
         >

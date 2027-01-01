@@ -33,7 +33,8 @@ export function speechText(
   name: string | null | undefined,
   body: string | null | undefined,
   imageCount = 0,
-  sameAuthor = false
+  sameAuthor = false,
+  hasVideo = false
 ): string | null {
   const who = sameAuthor ? null : callName(name);
   let text = (body ?? "")
@@ -41,9 +42,10 @@ export function speechText(
     .replace(/\s+/g, " ")
     .trim();
   if (!text) {
-    if (imageCount <= 0) return null;
-    if (sameAuthor) return "写真です";
-    return who ? `${who}が写真を送りました` : "写真が送られました";
+    const what = imageCount > 0 ? "写真" : hasVideo ? "動画" : null;
+    if (!what) return null;
+    if (sameAuthor) return `${what}です`;
+    return who ? `${who}が${what}を送りました` : `${what}が送られました`;
   }
   const chars = Array.from(text);
   if (chars.length > MAX_CHARS) text = chars.slice(0, MAX_CHARS).join("").trimEnd() + "、以下略";
@@ -286,11 +288,12 @@ export function speakChat(msg: {
   authorName?: string | null;
   body?: string | null;
   images?: unknown[] | null;
+  video?: string | null;
 }): void {
   if (!supported() || !active() || msg.id <= 0 || spoken.has(msg.id)) return;
   const now = Date.now();
   const same = !!msg.authorId && lastAuthor?.id === msg.authorId && now - lastAuthor.at <= SAME_AUTHOR_MS;
-  const text = speechText(msg.authorName, msg.body, msg.images?.length ?? 0, same);
+  const text = speechText(msg.authorName, msg.body, msg.images?.length ?? 0, same, !!msg.video);
   if (!text) return;
   if (msg.authorId) lastAuthor = { id: msg.authorId, at: now };
   spoken.add(msg.id);

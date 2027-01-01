@@ -189,10 +189,10 @@ export function lookFor(userId: string): Look {
   };
 }
 
-/** The text over someone's head for a chat message (photo only → 📷). */
-export function bubbleText(body: string | null | undefined, images = 0): string | null {
+/** The text over someone's head for a chat message (photo only → 📷, video only → 🎬). */
+export function bubbleText(body: string | null | undefined, images = 0, video = false): string | null {
   const t = (body ?? "").replace(/\s+/g, " ").trim();
-  if (!t) return images > 0 ? "📷" : null;
+  if (!t) return images > 0 ? "📷" : video ? "🎬" : null;
   const chars = [...t];
   return chars.length > 48 ? chars.slice(0, 47).join("") + "…" : t;
 }

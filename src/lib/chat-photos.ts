@@ -111,3 +111,30 @@ export async function uploadChatPhotos(blobs: Blob[], signal?: AbortSignal, endp
   err.status = r.status;
   throw err;
 }
+
+/* 🎬 Chat video: one a message, the timeline's formats and size (lib/upload.ts). */
+export const CHAT_VIDEO_MAX_BYTES = 100 * 1024 * 1024;
+const CHAT_VIDEO_TYPES = ["video/mp4", "video/webm", "video/quicktime"];
+/** The chat's file picker: photos and videos behind one button. */
+export const CHAT_MEDIA_ACCEPT = ["image/*", ...CHAT_VIDEO_TYPES].join(",");
+
+/** Video files out of a FileList / array (whatever the format: checkChatVideo says which are refused). */
+export function videoFiles(files: FileList | File[] | null | undefined): File[] {
+  return files ? Array.from(files).filter((f) => f.type.startsWith("video/")) : [];
+}
+
+/** Why this video cannot be sent (the timeline's words), or null. */
+export function checkChatVideo(f: { size: number; type: string }): string | null {
+  if (f.size > CHAT_VIDEO_MAX_BYTES) return "動画は100MBまでです";
+  return CHAT_VIDEO_TYPES.includes(f.type) ? null : "対応形式: MP4 / WebM / MOV";
+}
+
+/** Upload the video as soon as it is picked (like the timeline) → its url for `video` of POST /api/chat. */
+export async function uploadChatVideo(file: File, signal?: AbortSignal): Promise<string> {
+  const form = new FormData();
+  form.append("video", file);
+  const r = await fetch("/api/chat/upload", { method: "POST", body: form, cache: "no-store", signal });
+  const d = await r.json().catch(() => null);
+  if (r.ok && typeof d?.videoUrl === "string") return d.videoUrl;
+  throw new Error(typeof d?.error === "string" ? d.error : "動画を送れませんでした");
+}
