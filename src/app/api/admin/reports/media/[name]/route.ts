@@ -1,16 +1,17 @@
-/* GET /api/admin/reports/media/[name] — 通報の写しの写真（管理者だけ）。lib/reports.ts */
+/* GET /api/admin/reports/media/[name] — 通報の写しの写真・動画（管理者だけ）。lib/reports.ts */
+import { stat } from "node:fs/promises";
 import { NextResponse } from "next/server";
-import { readReportImage } from "@/lib/reports";
+import { serveRange } from "@/lib/file-stream";
+import { reportMediaFile } from "@/lib/reports";
 import { getSessionEmail } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export async function GET(_req: Request, { params }: { params: Promise<{ name: string }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ name: string }> }) {
   const email = await getSessionEmail();
-  const buf = email ? await readReportImage(email, (await params).name).catch(() => null) : null;
-  if (!buf) return NextResponse.json({ error: "見つかりません" }, { status: 404, headers: { "Cache-Control": "no-store" } });
-  return new NextResponse(new Uint8Array(buf), {
-    headers: { "Content-Type": "image/webp", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
-  });
+  const file = email ? await reportMediaFile(email, (await params).name).catch(() => null) : null;
+  const size = file && (await stat(/*turbopackIgnore: true*/ file.path).then((s) => s.size, () => null));
+  if (!file || !size) return NextResponse.json({ error: "見つかりません" }, { status: 404, headers: { "Cache-Control": "no-store" } });
+  return serveRange(req, file.path, size, { "Content-Type": file.type, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
 }

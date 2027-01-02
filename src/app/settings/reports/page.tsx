@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Badge, Button, Container, Group, Loader, Modal, Paper, Stack, Text, Title } from "@mantine/core";
 import Link from "next/link";
+import { ChatVideo } from "@/components/ChatVideo";
 import type { ReportDto } from "@/lib/reports";
 
 const KIND: Record<string, string> = { post: "投稿", chat: "チャット", dm: "DM", gdm: "グループ DM の発言", user: "プロフィール", voice: "ボイスルーム" };
@@ -101,6 +102,12 @@ export default function ReportsPage() {
                       </a>
                     ))}
                   </Group>
+                )}
+                {r.video && <ChatVideo url={r.video} />}
+                {r.videoMissing && (
+                  <Text size="sm" c="dimmed">
+                    （動画の写しはありません）
+                  </Text>
                 )}
                 {(r.kind === "dm" || r.kind === "gdm") && (
                   <Text size="xs" c="dimmed">

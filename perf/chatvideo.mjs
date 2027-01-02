@@ -1,5 +1,6 @@
 /**
- * 🎬 チャットの動画（node perf/run.mjs --chatvideo）: 付ける → 送る → 出る → 再生、外す、断る、返信の引用、位置情報が残らない。
+ * 🎬 チャットの動画（node perf/run.mjs --chatvideo）: 付ける → 送る → 出る → 再生、外す、断る、返信の引用、位置情報が残らない、
+ * 通報すると写しが残り、発言を消しても管理者が再生できる。
  * 動画はその場で ffmpeg で作る（検査用の chromium は H.264 を再生できないので、再生は WebM で見る）。
  */
 import { execFileSync } from "node:child_process";
@@ -96,6 +97,34 @@ export async function chatvideo(open, app) {
     say("JS のエラーなし", errors.length === 0, errors[0]);
     await ctx.close();
   }
+  // ⚑ 通報の写し: 別の会員が通報 → 管理者が一覧で再生 → 発言を消しても写しは残る
+  console.log("- 通報");
+  const pg = (db, q) => execFileSync("docker", ["exec", `bguru-perf-pg-${process.pid}`, "psql", "-U", "postgres", "-d", db, "-Atqc", q], { encoding: "utf8" }).trim();
+  const admin = /"([^"\s]+@[^"\s]+)"/.exec(readFileSync(path.join(app.dir, "src/lib/admin.ts"), "utf8"))[1];
+  for (const db of pg("postgres", "SELECT datname FROM pg_database WHERE datname LIKE 'perf_%'").split("\n")) {
+    pg(db, `INSERT INTO sessions(token,email,expires_at) VALUES ('tokadmin','${admin}',now()+interval '1 day') ON CONFLICT DO NOTHING`);
+  }
+  const as = (tok, p, init = {}) => fetch(app.url + p, { ...init, headers: { cookie: `bsm_session=${tok}`, "Content-Type": "application/json", origin: app.url, ...init.headers } });
+  const msg = (await (await as("tok2", "/api/chat")).json()).messages.filter((m) => /\.webm$/.test(m.video ?? "")).at(-1);
+  const rep = await as("tok2", "/api/reports", { method: "POST", body: JSON.stringify({ kind: "chat", id: msg.id, reason: "spam" }) });
+  say("会員が通報できる", rep.ok, `${rep.status} ${await rep.text()}`);
+  const { ctx, page } = await open(app, "phone");
+  await ctx.addCookies([{ name: "bsm_session", value: "tokadmin", url: app.url }]);
+  await page.goto(`${app.url}/settings/reports`, { waitUntil: "load" });
+  const copy = page.locator('[data-cx="report-card"] [data-cx="chat-video"]').first();
+  await copy.waitFor({ timeout: 15000 });
+  await page.getByRole("button", { name: "発言を消す" }).first().click();
+  await page.getByRole("button", { name: "消す", exact: true }).click();
+  await page.getByText("消しました").first().waitFor({ timeout: 15000 });
+  say("元の動画は消える", (await as("tok2", msg.video)).status === 404);
+  await page.reload({ waitUntil: "load" });
+  await copy.getByRole("button", { name: "動画を再生" }).click();
+  await page.waitForTimeout(1200);
+  const src = await copy.locator("video").getAttribute("src");
+  say("管理者は写しを再生できる", (await copy.locator("video").evaluate((v) => v.currentTime)) > 0);
+  say("ほかの会員は写しを開けない", (await as("tok2", src)).status === 404);
+  await page.screenshot({ path: path.join(dir, "report.png") });
+  await ctx.close();
   console.log(`画面: ${dir}`);
   return bad;
 }
