@@ -8,7 +8,7 @@
  *   - 写しは、対応してから 90 日、対応しなくても 180 日で消す
  * 写しの本文は会員が書いたもの。AI には渡さない。 */
 import path from "path";
-import { constants, copyFile, link, mkdir, readdir, rm, writeFile } from "fs/promises";
+import { constants, copyFile, link, mkdir, readdir, rm, statfs, writeFile } from "fs/promises";
 import sharp from "sharp";
 import { ADMIN_EMAILS, isAdmin } from "./admin";
 import { CHAT_TTL, CHAT_VIDEO_RE, deleteChatMessage, splitChatMedia } from "./chat";
@@ -27,6 +27,8 @@ import { emailToUserIds, userIdToEmail } from "./user";
 export type ReportKind = "post" | "chat" | "dm" | "gdm" | "user" | "voice";
 export const REPORTS_PER_HOUR = 20;
 const REPORT_MAX_IMAGES = 5;
+/** ディスクの空きがこれより少なければ、動画の写しは取らない（わざと溜められてもサーバを止めない）。 */
+const REPORT_VIDEO_MIN_FREE = 10 * 1024 ** 3;
 const REPORTS_URL = "https://bsm.backspace.fm/settings/reports";
 
 type Out = { status: number; body: Record<string, unknown>; headers: Record<string, string> };
@@ -170,6 +172,8 @@ async function saveVideo(reportId: number, url: string): Promise<string | null> 
   const name = `r${reportId}-v${path.extname(f)}`;
   try {
     await mkdir(/*turbopackIgnore: true*/ reportMediaDir(), { recursive: true });
+    const disk = await statfs(/*turbopackIgnore: true*/ reportMediaDir());
+    if (disk.bavail * disk.bsize < REPORT_VIDEO_MIN_FREE) throw new Error("ディスクの空きが少ないので写しを取らない");
     await link(from, filePath(name)).catch((e) => {
       if ((e as { code?: string }).code === "ENOENT") throw e;
       return copyFile(from, filePath(name), constants.COPYFILE_FICLONE);
@@ -183,7 +187,9 @@ async function saveVideo(reportId: number, url: string): Promise<string | null> 
 
 async function saveMedia(reportId: number, { images: urls, video }: Found): Promise<void> {
   const names: string[] = [];
+  const save = (list: string[]) => pool.query(`UPDATE content_reports SET images = $2 WHERE id = $1`, [reportId, list]);
   const videoName = video ? await saveVideo(reportId, video) : null; // 先に（消される前に）
+  if (videoName) await save([videoName]); // 写真の途中で落ちても、動画の写しは見えるように
   for (const u of urls.slice(0, REPORT_MAX_IMAGES)) {
     const f = /^\/api\/media\/([A-Za-z0-9_.-]+)$/.exec(u)?.[1];
     if (!f || f.includes("..")) continue;
@@ -201,8 +207,7 @@ async function saveMedia(reportId: number, { images: urls, video }: Found): Prom
       console.error("[reports] image:", (e as Error)?.message);
     }
   }
-  if (videoName) names.push(videoName);
-  if (names.length) await pool.query(`UPDATE content_reports SET images = $2 WHERE id = $1`, [reportId, names]);
+  if (names.length) await save(videoName ? [...names, videoName] : names);
 }
 
 /** 写しの写真・動画の場所と型（管理者だけ。自分が通報されたものは見られない）。 */
