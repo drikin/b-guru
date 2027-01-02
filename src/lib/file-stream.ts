@@ -18,3 +18,39 @@ export function streamFile(
   file.once("close", () => req.signal.removeEventListener("abort", close));
   return Readable.toWeb(file) as ReadableStream;
 }
+
+/** ファイル全体か、Range で頼まれた所だけを返す（動画・音声の早送りに要る。無いと再生できないブラウザもある）。 */
+export function serveRange(
+  req: { method: string; signal: AbortSignal; headers: Headers },
+  filePath: string,
+  size: number,
+  headers: Record<string, string>
+): Response {
+  const base = { ...headers, "Accept-Ranges": "bytes" };
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get("range")?.trim() ?? "");
+  if (m) {
+    let start: number;
+    let end: number;
+    if (m[1] !== "") {
+      start = Number(m[1]);
+      end = m[2] !== "" ? Number(m[2]) : size - 1;
+    } else {
+      // Suffix range: "bytes=-N" → last N bytes
+      start = Math.max(0, size - Number(m[2]));
+      end = size - 1;
+    }
+    // Clamp to the file bounds; an unsatisfiable range → 416.
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) {
+      return new Response(null, { status: 416, headers: { ...base, "Content-Range": `bytes */${size}` } });
+    }
+    if (end >= size) end = size - 1;
+    return new Response(streamFile(req, filePath, { start, end }), {
+      status: 206,
+      headers: { ...base, "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": String(end - start + 1) },
+    });
+  }
+  return new Response(streamFile(req, filePath, { start: 0, end: size - 1 }), {
+    status: 200,
+    headers: { ...base, "Content-Length": String(size) },
+  });
+}

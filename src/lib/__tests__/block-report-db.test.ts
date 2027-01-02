@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import os from "os";
 import path from "path";
-import { mkdtemp, mkdir, readdir, rm, writeFile } from "fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "fs/promises";
 import sharp from "sharp";
 
 const pushed: { to: string; payload: any }[] = [];
@@ -421,15 +421,68 @@ d("ブロックと通報（DB）", () => {
     await m.blocks.setUserBlocked(ME, BAD, true);
     expect(await media.canViewDmMedia(ME, name)).toBe(false);
     expect(await media.canViewDmMedia(BAD, name)).toBe(true);
-    expect(await m.rep.readReportImage(ADMIN, f)).toBeInstanceOf(Buffer);
-    expect(await m.rep.readReportImage(EVE, f)).toBeNull();
-    expect(await m.rep.readReportImage(ADMIN, `../${f}`)).toBeNull();
+    const file = await m.rep.reportMediaFile(ADMIN, f);
+    expect(file?.type).toBe("image/webp");
+    expect((await sharp(await readFile(file!.path)).metadata()).format).toBe("webp");
+    expect(await m.rep.reportMediaFile(EVE, f)).toBeNull();
+    expect(await m.rep.reportMediaFile(ADMIN, `../${f}`)).toBeNull();
     await m.rep.actOnReport(ADMIN, x.id, "handled");
     await sql(`UPDATE content_reports SET handled_at = now() - interval '89 days'`);
     expect(await m.rep.purgeOldReports()).toBe(0);
     await sql(`UPDATE content_reports SET handled_at = now() - interval '91 days'`);
     expect(await m.rep.purgeOldReports()).toBe(1);
     expect(await readdir(process.env.REPORT_MEDIA_DIR!)).toEqual([]);
+  });
+
+  it("チャットの動画も写しを取る。元が消えても管理者だけが見られ、期限で消える", async () => {
+    const uploads = path.join(process.cwd(), "public", "uploads");
+    await mkdir(uploads, { recursive: true });
+    const name = `chat-br${stamp}.mp4`;
+    const src = path.join(uploads, name);
+    await writeFile(src, "0123456789");
+    try {
+      const say = async (body: string, images: string[], by = BAD) =>
+        (await sql(`INSERT INTO chat_messages (author_email, author_name, body, images) VALUES ($1, 'x', $2, $3) RETURNING id`, [by, body, images])).rows[0].id as number;
+      const id = await say("", [`/api/media/${name}`]);
+      await report(me, "chat", id);
+      await report(eve, "chat", id);
+      const gone = await say("もう無い", ["/api/media/chat-brgone.mp4"]);
+      await report(me, "chat", gone);
+      const list = (await m.rep.listReports(ADMIN)).reports;
+      const [x, y] = list.filter((r) => r.body === "（動画つき）");
+      expect([x.video, y.video].every((v) => /^\/api\/admin\/reports\/media\/r\d+-v\.mp4$/.test(v ?? ""))).toBe(true);
+      expect(x).toMatchObject({ images: [], videoMissing: false });
+      expect(list.find((r) => r.body.startsWith("もう無い"))).toMatchObject({ video: null, videoMissing: true });
+      // 発言を消しても（元のファイルも消える）写しは残る
+      expect((await m.rep.actOnReport(ADMIN, x.id, "delete")).status).toBe(200);
+      await expect(readFile(src)).rejects.toThrow();
+      const f = x.video!.split("/").pop()!;
+      const file = await m.rep.reportMediaFile(ADMIN, f);
+      expect(file?.type).toBe("video/mp4");
+      expect(await readFile(file!.path, "utf8")).toBe("0123456789");
+      expect(await m.rep.reportMediaFile(EVE, f)).toBeNull();
+      // 窓口: 途中からも返す・管理者でなければ 404
+      const { GET } = await import("../../app/api/admin/reports/media/[name]/route");
+      const get = (as: string) => {
+        viewer = as;
+        return GET(new Request("http://x/", { headers: { Range: "bytes=2-4" } }), { params: Promise.resolve({ name: f }) });
+      };
+      const part = await get(ADMIN);
+      expect([part.status, part.headers.get("content-range"), part.headers.get("cache-control"), await part.text()]).toEqual([206, "bytes 2-4/10", "private, no-store", "234"]);
+      expect((await get(EVE)).status).toBe(404);
+      expect((await get("")).status).toBe(404);
+      // 管理者が通報されたとき、その本人には見えない
+      await writeFile(src, "0123456789");
+      await report(me, "chat", await say("", [`/api/media/${name}`], ADMIN));
+      const z = (await m.rep.listReports(ADMIN2)).reports[0].video!.split("/").pop()!;
+      expect(await m.rep.reportMediaFile(ADMIN2, z)).not.toBeNull();
+      expect(await m.rep.reportMediaFile(ADMIN, z)).toBeNull();
+      await sql(`UPDATE content_reports SET created_at = now() - interval '181 days'`);
+      await m.rep.purgeOldReports();
+      expect(await readdir(process.env.REPORT_MEDIA_DIR!)).toEqual([]);
+    } finally {
+      await rm(src, { force: true });
+    }
   });
 
   it("通報は 1 時間に 20 回まで（同時に送っても）", async () => {

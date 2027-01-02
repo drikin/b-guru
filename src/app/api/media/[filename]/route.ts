@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { stat } from "fs/promises";
 import path from "path";
 import { mediaViewer } from "@/lib/download-auth";
-import { streamFile } from "@/lib/file-stream";
+import { serveRange, streamFile } from "@/lib/file-stream";
 import { mediaVariant } from "@/lib/media-variants";
 import { canViewDmMedia, dmMediaDir } from "@/lib/dm-media";
 
@@ -74,66 +74,13 @@ export async function GET(
         },
       });
     }
-    const size = s.size;
-
-    const baseHeaders: Record<string, string> = {
+    return serveRange(req, filePath, s.size, {
       "Content-Type": contentType,
       // private: the response needs a login (session or app token) — never let a
       // shared cache (CDN / proxy) store it and hand it to anyone.
       "Cache-Control": cacheControl,
-      "Accept-Ranges": "bytes",
       // 上げられたファイルを宣言どおりの型としてだけ扱わせる（中身から HTML 等と推測させない）。
       "X-Content-Type-Options": "nosniff",
-    };
-
-    // ---- Range request (seek/scrub) ----
-    const range = req.headers.get("range");
-    if (range) {
-      const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
-      if (m) {
-        const hasStart = m[1] !== "";
-        const hasEnd = m[2] !== "";
-        let start: number;
-        let end: number;
-        if (hasStart) {
-          start = Number(m[1]);
-          end = hasEnd ? Number(m[2]) : size - 1;
-        } else {
-          // Suffix range: "bytes=-N" → last N bytes
-          const suffix = Number(m[2]);
-          start = Math.max(0, size - suffix);
-          end = size - 1;
-        }
-        // Clamp to the file bounds; an unsatisfiable range → 416.
-        if (
-          !Number.isFinite(start) ||
-          !Number.isFinite(end) ||
-          start > end ||
-          start >= size
-        ) {
-          return new NextResponse(null, {
-            status: 416,
-            headers: { ...baseHeaders, "Content-Range": `bytes */${size}` },
-          });
-        }
-        if (end >= size) end = size - 1;
-
-        const length = end - start + 1;
-        return new NextResponse(streamFile(req, filePath, { start, end }), {
-          status: 206,
-          headers: {
-            ...baseHeaders,
-            "Content-Range": `bytes ${start}-${end}/${size}`,
-            "Content-Length": String(length),
-          },
-        });
-      }
-    }
-
-    // ---- Full response ----
-    return new NextResponse(streamFile(req, filePath, { start: 0, end: size - 1 }), {
-      status: 200,
-      headers: { ...baseHeaders, "Content-Length": String(size) },
     });
   } catch {
     return NextResponse.json({ error: "メディアが見つかりません" }, { status: 404 });

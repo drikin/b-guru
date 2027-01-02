@@ -4,13 +4,14 @@
  *   - DM・グループ DM は、通報された 1 通だけを写す（前後の会話は管理者にも見せない）
  *   - 見られるのは管理者だけ。通報された人が管理者なら、その人には知らせず、一覧にも出さず、操作もさせない。相手には知らせない
  *   - 管理者にはビーグルからの DM で知らせる（種類と一覧の場所だけ。中身と名前は書かない）
+ *   - 写真とチャットの動画は写しを取る（動画: オーナー 2027-01-01「残す」。1 日で消えるため）。タイムラインの動画は付いていたことだけ
  *   - 写しは、対応してから 90 日、対応しなくても 180 日で消す
  * 写しの本文は会員が書いたもの。AI には渡さない。 */
 import path from "path";
-import { mkdir, readFile, readdir, rm, writeFile } from "fs/promises";
+import { constants, copyFile, link, mkdir, readdir, rm, writeFile } from "fs/promises";
 import sharp from "sharp";
 import { ADMIN_EMAILS, isAdmin } from "./admin";
-import { CHAT_TTL, deleteChatMessage, splitChatMedia } from "./chat";
+import { CHAT_TTL, CHAT_VIDEO_RE, deleteChatMessage, splitChatMedia } from "./chat";
 import { pool } from "./db";
 import { resolveDisplayNames } from "./display-name";
 import { DM_TTL, dmEnabledFor, sendSystemDm } from "./dm";
@@ -34,7 +35,7 @@ const bad = (error: string) => out(400, { error, code: "invalid_request" });
 const missing = () => out(404, { error: "見つかりません", code: "not_found" });
 const norm = (e: string) => (e || "").trim().toLowerCase();
 
-type Found = { author: string; body: string; images: string[] };
+type Found = { author: string; body: string; images: string[]; video?: string };
 
 /** 通報された中身（通報する人が読めるものだけ）。 */
 async function loadContent(me: string, kind: ReportKind, id: number): Promise<Found | null> {
@@ -71,10 +72,10 @@ async function loadContent(me: string, kind: ReportKind, id: number): Promise<Fo
   } else return null;
   const x = r.rows[0] as { author: string | null; body: string; images: string[] | null } | undefined;
   if (!x?.author) return null;
-  // 🎬 チャットの動画は写しを取らない（付いていたことだけ残す。動画そのものは 1 日で消える）。
+  // 🎬 動画が付いていたことは本文にも残す（写しが取れなかったときのため）。
   const media = splitChatMedia(x.images);
   const body = media.video ? [x.body, "（動画つき）"].filter(Boolean).join("\n") : x.body ?? "";
-  return { author: norm(x.author), body, images: media.images };
+  return { author: norm(x.author), body, ...media };
 }
 
 /** 通報する。`target`: 投稿・発言は番号、プロフィールは user_id。 */
@@ -134,7 +135,7 @@ export async function addReport(me: string, kind: ReportKind, id: number, found:
     client.release();
   }
   if (reportId != null) {
-    await saveImages(reportId, found.images).catch((e) => console.error("[reports] images:", (e as Error)?.message));
+    await saveMedia(reportId, found).catch((e) => console.error("[reports] media:", (e as Error)?.message));
     void tellAdmins(me, norm(found.author), reason).catch((e) => console.error("[reports] notify:", (e as Error)?.message));
   }
   return out(200, { apiVersion: 1, ok: true });
@@ -149,21 +150,45 @@ async function tellAdmins(reporter: string, target: string, reason: ReportReason
   }
 }
 
-// ---- 写真の写し（管理者だけが見る。public の外） ----
+// ---- 写真と動画の写し（管理者だけが見る。public の外） ----
 
 export function reportMediaDir(): string {
   return process.env.REPORT_MEDIA_DIR || path.join(process.cwd(), "data", "report-media");
 }
-const REPORT_FILE_RE = /^r(\d+)-\d+\.webp$/;
+const REPORT_FILE_RE = /^r(\d+)-(?:\d+\.webp|v\.(?:mp4|webm|mov))$/;
+const REPORT_TYPES: Record<string, string> = { ".webp": "image/webp", ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime" };
+const isVideoName = (name: string) => !name.endsWith(".webp");
+const uploadsDir = () => path.join(process.cwd(), "public", "uploads");
 const filePath = (name: string) => path.join(/*turbopackIgnore: true*/ reportMediaDir(), name);
 
-async function saveImages(reportId: number, urls: string[]): Promise<void> {
+/** チャットの動画の写し。同じファイルに別の名前を付けるだけ（ハードリンク）なので、100MB でも一瞬で、何人が通報しても場所を取らない。
+ *  元の名前が 1 日で消えても、写しを消すまで中身は残る。別のディスクなら本当に写す。 */
+async function saveVideo(reportId: number, url: string): Promise<string | null> {
+  if (!CHAT_VIDEO_RE.test(url)) return null;
+  const f = url.slice("/api/media/".length);
+  const from = path.join(/*turbopackIgnore: true*/ uploadsDir(), f);
+  const name = `r${reportId}-v${path.extname(f)}`;
+  try {
+    await mkdir(/*turbopackIgnore: true*/ reportMediaDir(), { recursive: true });
+    await link(from, filePath(name)).catch((e) => {
+      if ((e as { code?: string }).code === "ENOENT") throw e;
+      return copyFile(from, filePath(name), constants.COPYFILE_FICLONE);
+    });
+    return name;
+  } catch (e) {
+    console.error("[reports] video:", (e as { code?: string }).code ?? (e as Error)?.message);
+    return null;
+  }
+}
+
+async function saveMedia(reportId: number, { images: urls, video }: Found): Promise<void> {
   const names: string[] = [];
+  const videoName = video ? await saveVideo(reportId, video) : null; // 先に（消される前に）
   for (const u of urls.slice(0, REPORT_MAX_IMAGES)) {
     const f = /^\/api\/media\/([A-Za-z0-9_.-]+)$/.exec(u)?.[1];
     if (!f || f.includes("..")) continue;
     try {
-      const from = path.join(/*turbopackIgnore: true*/ f.startsWith("dm-") ? dmMediaDir() : path.join(process.cwd(), "public", "uploads"), f);
+      const from = path.join(/*turbopackIgnore: true*/ f.startsWith("dm-") ? dmMediaDir() : uploadsDir(), f);
       // 縮めて書き直す（位置情報を落とす。写しに元の大きさは要らない）。
       const buf = await withImageSlot(() =>
         sharp(from, { autoOrient: true, limitInputPixels: 100_000_000 }).resize(1600, 1600, { fit: "inside", withoutEnlargement: true }).webp({ quality: 80 }).toBuffer()
@@ -176,16 +201,16 @@ async function saveImages(reportId: number, urls: string[]): Promise<void> {
       console.error("[reports] image:", (e as Error)?.message);
     }
   }
+  if (videoName) names.push(videoName);
   if (names.length) await pool.query(`UPDATE content_reports SET images = $2 WHERE id = $1`, [reportId, names]);
 }
 
-/** 写しの写真（管理者だけ。自分が通報されたものは見られない）。 */
-export async function readReportImage(admin: string, name: string): Promise<Buffer | null> {
+/** 写しの写真・動画の場所と型（管理者だけ。自分が通報されたものは見られない）。 */
+export async function reportMediaFile(admin: string, name: string): Promise<{ path: string; type: string } | null> {
   const m = REPORT_FILE_RE.exec(name);
   if (!m || !isAdmin(admin)) return null;
   const r = await pool.query(`SELECT 1 FROM content_reports WHERE id = $1 AND $2 = ANY(images) AND target_email <> $3`, [Number(m[1]), name, norm(admin)]);
-  if (!r.rows.length) return null;
-  return readFile(filePath(name)).catch(() => null);
+  return r.rows.length ? { path: filePath(name), type: REPORT_TYPES[path.extname(name)] } : null;
 }
 
 // ---- 管理者の一覧と操作 ----
@@ -197,6 +222,10 @@ export type ReportDto = {
   detail: string | null;
   body: string;
   images: string[];
+  /** 🎬 チャットの動画の写し。 */
+  video: string | null;
+  /** 動画が付いていたのに、写しが無い。 */
+  videoMissing: boolean;
   target: { userId: string | null; name: string; suspended: boolean; admin: boolean };
   reporter: { userId: string | null; name: string };
   createdAt: string;
@@ -228,13 +257,18 @@ export async function listReports(admin: string): Promise<{ open: number; report
   const name = (e: string | null) => (e ? names.get(e) || "（名前なし）" : "");
   return {
     open: c.rows[0].n,
-    reports: r.rows.map((x) => ({
+    reports: r.rows.map((x) => {
+      const media = x.images as string[];
+      const video = media.find(isVideoName);
+      return {
       id: x.id,
       kind: x.kind,
       reason: REPORT_REASONS[x.reason as ReportReason] ?? x.reason,
       detail: x.detail,
       body: x.body,
-      images: (x.images as string[]).map((n) => `/api/admin/reports/media/${n}`),
+      images: media.filter((n) => !isVideoName(n)).map((n) => `/api/admin/reports/media/${n}`),
+      video: video ? `/api/admin/reports/media/${video}` : null,
+      videoMissing: x.kind === "chat" && !video && /(^|\n)（動画つき）$/.test(x.body),
       target: { userId: ids.get(x.target_email) ?? null, name: name(x.target_email), suspended: x.suspended, admin: isAdmin(x.target_email) },
       reporter: { userId: ids.get(x.reporter_email) ?? null, name: name(x.reporter_email) },
       createdAt: new Date(x.created_at).toISOString(),
@@ -243,7 +277,8 @@ export async function listReports(admin: string): Promise<{ open: number; report
       contentDeleted: !!x.content_deleted_at,
       openPostId: x.post_id ? (x.parent_id ?? x.post_id) : null,
       canDelete: !x.content_deleted_at && ["post", "chat", "dm", "gdm"].includes(x.kind),
-    })),
+      };
+    }),
   };
 }
 
